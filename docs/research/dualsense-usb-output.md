@@ -267,7 +267,9 @@ Shared mode is the better default. Exclusive mode skips the Windows mixer but bl
 
 ### Latency
 
-**We found no published measurement for a DualSense.** Expect roughly 10 to 25 ms from sample to actuator in shared mode (**inferred**):
+**Plan for about 90 ms until we measure it ourselves.** The only measurement found, from `ds5-native`, is a median of 92 to 96 ms from "play" to motion over USB, against 30 ms over Bluetooth ([reported](https://github.com/iamkaf/ds5-native/blob/ce587bb26db7a48f0cc6768bb66cd84ec214e673/docs/limitations.md#usb-haptics-latency-is-about-90-ms), firmware 06.30, two controllers). Its author suspects buffering inside the controller, but has not established the cause.
+
+The Windows side alone should add only about 10 to 25 ms (**inferred**), so most of that delay would have to come from somewhere else:
 
 - The Windows audio engine adds 1.3 ms, and the default buffer is about 10 ms ([Low latency audio](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/low-latency-audio)).
 - Smaller buffers work only if the driver offers them. Whether the built-in USB audio driver does for this device is **untested**. `IAudioClient3::GetSharedModeEnginePeriod` will tell us.
@@ -383,7 +385,7 @@ Record the controller model, firmware version, Windows build, and whether Steam 
 
 11. **Channels.** Play a tone on one channel at a time. Confirm 3 is left and 4 is right, and that the speaker stays silent.
 12. **Default setup.** On a clean Windows 10 and 11 PC, is the endpoint 4-channel without changes? Does Windows make it the default playback device?
-13. **Latency.** Read `GetSharedModeEnginePeriod`. Measure from write to movement with a microphone or accelerometer, in shared and exclusive mode. Measure a trigger write the same way.
+13. **Latency.** Read `GetSharedModeEnginePeriod`. Measure from write to movement with a microphone or accelerometer, in shared and exclusive mode, and compare with the reported 90 ms. Measure a trigger write the same way.
 
 ### Robustness
 
