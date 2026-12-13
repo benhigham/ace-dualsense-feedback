@@ -1,0 +1,22 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Local agent settings
+.claude/settings.local.json
+.claude/worktrees/
