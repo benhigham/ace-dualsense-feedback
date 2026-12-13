@@ -9,6 +9,8 @@ ACE publishes enough telemetry for every effect we have planned, and the data is
 - **There is official documentation:** a [Steam guide][guide] from April 2026, with the full structs. It is wrong about several fields we care about, and it hasn't been updated since 0.6.
 - **Slip ratio is usable, and it is negative under braking.** It is positive on driven wheels under power.
 - **ABS and TC activity are in the fields named `abs` and `tc`.** The fields called `absInAction` and `tcInAction` read 0 in every recording I checked.
+- **`slipRatio` and `wheelSlip` are different things.** `wheelSlip` mixes lengthways and sideways slip and has no sign. Use `slipRatio` for the triggers.
+- **The shift-up and rev-limiter flags work in one car from 0.9.1,** but they are simple RPM thresholds. The per-tyre lock flag never came on.
 - **The four vibration values are signed waveforms from -1 to +1,** not 0 to 1 strengths as documented.
 - **Physics updates at about 333 Hz.** Half-written frames are rare but appear to be possible, so read the counter before and after copying.
 - **Pausing is not clean.** Values fade out over about a second while the counter stands still. Leaving to the menu keeps the last driving values in memory. Output must depend on the `status` field.
@@ -105,6 +107,7 @@ Wheel order is front left, front right, rear left, rear right.
 | Graphics | `tc_active`, `abs_active` | 45, 46 | bool |
 | Graphics | `gear_int` | 68 | int16 |
 | Graphics | `rpm_percent` | 72 | float |
+| Graphics | Tyre `slip`, `lock` (front left) | 220, 224; add 256 for each further wheel | float, bool |
 | Graphics | `car_damage` | 1260 | 128-byte struct |
 | Graphics | `car_model` | 3086 | char[33] |
 | Static | `sm_version`, `ac_evo_version` | 0, 15 | char[15] |
@@ -123,7 +126,7 @@ The array is real. IRMS's [0.6.2 capture][irms-fix] already has the player's car
 
 | Field | Who says what | What the recordings show |
 | --- | --- | --- |
-| `abs`, `tc` against `absInAction`, `tcInAction` | [live-telemetry-evo][lte-aids]: the first pair are strength settings, the second pair are live. [ac-evo-pedal-telemetry][hk-aids]: the second pair are always 0 | The second project is right |
+| `abs`, `tc` against `absInAction`, `tcInAction` | [Guide][dsy-tc]: the first pair are intensity, the second pair are on/off. [live-telemetry-evo][lte-aids]: the first pair are strength settings, the second pair are live. [ac-evo-pedal-telemetry][hk-aids]: the second pair are always 0 | The second pair are always 0. The first pair are the live signal, but only ever 0 or 1 |
 | `accG` order | [Guide][dsy-accg]: lateral, longitudinal, vertical. [live-telemetry-evo][lte-accg]: lateral, vertical, longitudinal | live-telemetry-evo is right |
 | Vibration values | [Guide][dsy-vib]: "intensity". [live-telemetry-evo][lte-vib]: 0 to 1 | Signed, -1 to +1 |
 | `steerAngle` | Guide: -1 to +1. [live-telemetry-evo][lte-steer]: radians | The guide is right |
@@ -134,7 +137,7 @@ The array is real. IRMS's [0.6.2 capture][irms-fix] already has the player's car
 The map uses Race Element as the counter-example, so I checked why its triggers feel the way they do. This is from reading the code; I haven't run it.
 
 - Its generic trigger code reads only [pedal position and slip][re-haptics]. With slip below a threshold it sends "normal", meaning no resistance at all. ABS isn't used.
-- For ACE, its "slip ratio" is [actually `wheelSlip`][re-slip], which is combined slip with no sign. The brake trigger therefore also reacts to cornering slip.
+- For ACE, its "slip ratio" is [actually `wheelSlip`][re-slip], which is [combined slip with no sign](#wheelslip-is-not-slip-ratio). The brake trigger therefore also reacts to cornering slip.
 - It reads ABS and TC activity from [the two fields that are always 0][re-aids].
 - **Inferred:** much of its graphics page is probably misread. Its [boolean fields][re-bool] have no explicit one-byte size, and .NET treats them as four bytes by default.
 
@@ -148,7 +151,9 @@ All of this is **Measured** unless marked otherwise. "Moving" means status is li
 | --- | --- | --- |
 | `slipRatio` | Yes | Signed. Negative when braking, positive under power |
 | `slipAngle` | Yes | Radians, opposite sign to steering |
-| `wheelSlip` | Yes | Combined slip, never negative, no upper limit |
+| `wheelSlip` | Yes | Lengthways and sideways slip combined; never negative, no upper limit |
+| Tyre `slip` (graphics) | Yes | Follows `wheelSlip` |
+| Tyre `lock` (graphics) | **No** | Always 0, even with a wheel stopped |
 | `abs`, `tc` | Yes | Exactly 0 or 1: working right now or not |
 | `absInAction`, `tcInAction` | **No** | Always 0 |
 | `abs_active`, `tc_active` (graphics) | Only from 0.9.1 | Same signal, slightly late |
@@ -156,7 +161,7 @@ All of this is **Measured** unless marked otherwise. "Moving" means status is li
 | `suspensionTravel` | Yes | Metres, compression is positive, rest point differs by car |
 | `wheelLoad` | Yes | Newtons, 0 when a wheel is in the air |
 | `rpms`, `currentMaxRpm` | Yes | Redline is fixed per car |
-| `is_rpm_limiter_on`, `is_change_up_rpm` (graphics) | Only from 0.9.1 | Limiter and shift light |
+| `is_rpm_limiter_on`, `is_change_up_rpm`, `is_change_down_rpm` (graphics) | Only from 0.9.1 | RPM thresholds, with a gap in third gear |
 | `gear` | Yes | 0 reverse, 1 neutral, 2 first |
 | `accG` | Yes | Lateral, vertical, longitudinal, with gravity removed |
 | `carDamage`, `suspensionDamage` | Yes | Two different scales |
@@ -179,11 +184,31 @@ Hard braking means more than 50% brake and less than 5% throttle. Full throttle 
 
 - **It blows up at low speed.** Values reach 24 below 20 km/h. Clamp it, and fade slip effects out below about 20 km/h.
 - **Grip limit:** while ABS is working, the typical value is about -0.04 to -0.10. While TC is working, it is about +0.04 to +0.135.
-- **`wheelSlip` can spike into the millions in a crash.** Don't use it without a clamp.
 
 Slip angle has the opposite sign to steering, where positive steering is right. It is limited to ±π/2 and also means little at walking pace.
 
+### `wheelSlip` is not slip ratio
+
+The guide describes `wheelSlip` only as a ["tyre slip value"][dsy-slip]. The recordings show it is a combined figure:
+
+- It was never negative in any moving frame, while `slipRatio` was negative in more than half of them.
+- **In a straight line** it follows the size of `slipRatio` (correlation 0.88 to 0.99), at about 9 to 12 times the value.
+- **In corners with almost no slip ratio** it follows the size of `slipAngle` (correlation 0.77 to 0.96), at about 8 to 12 times the value.
+- A rough formula is 10 × √(`slipRatio`² + `slipAngle`²), with the angle in radians. It is an approximation and fits some recordings much better than others.
+
+So `wheelSlip` can't tell braking from wheelspin, or either from cornering. It also spikes into the millions in a crash. `slipRatio` is the right input for both triggers. `wheelSlip` could still suit a general "near the limit" haptic effect, if clamped.
+
 ### ABS and TC
+
+| Recording | Moving frames with `abs` on | With `tc` on | Any frame with `absInAction` or `tcInAction` on |
+| --- | --- | --- | --- |
+| 0.6 | 368 | 1,705 | 0 |
+| 0.6.2 | 686 | 958 | 0 |
+| 0.8.0.1 | 34 | 73 | 0 |
+| 0.9.1 | 5,507 | 12,384 | 0 |
+| 0.10.1 | 1,073 | 2,486 | 0 |
+
+ac-evo-pedal-telemetry [found the same][hk-aids] independently. ACC's TC flag is reportedly unused too, but I didn't check that.
 
 `abs` and `tc` are only ever exactly 0 or 1, so they say when an aid is working but not how hard. The ABS and TC level settings are elsewhere, in the graphics page's electronics struct.
 
@@ -217,8 +242,26 @@ MarvinsAIRARefactored reached the same conclusion about [axis order, signs and g
 
 - `currentMaxRpm` gives a redline per car: 9,400 (Porsche), 8,600 (Audi), 7,000 (AMG GT2). The engine can go slightly past it: 9,500 in the Porsche.
 - `rpm_percent` is RPM divided by `currentMaxRpm`. It reaches about 1.05, so don't assume it stops at 1.
-- In the AMG GT2, the shift-up flag comes on from about 5,800 RPM and the limiter flag from about 6,700.
 - Every gear change passes through neutral for a few frames. A gear-shift effect must ignore that. Also, `gear` reads 0 (reverse) once a pause has zeroed the page.
+
+### Shift, limiter and tyre lock flags
+
+**The RPM flags work in the AMG GT2 on 0.9.1 and 0.10.1.** They behaved identically in both recordings, with no exceptions to these rules:
+
+| Flag | On when | Never on in |
+| --- | --- | --- |
+| `is_rpm_limiter_on` | 6,700 RPM and above | Any frame below that |
+| `is_change_up_rpm` | 6,800 RPM and above | **Third gear** (0 of 2,086 frames above 6,800) |
+| `is_change_down_rpm` | Below 4,300 RPM, from second gear up | Reverse, neutral and first |
+
+- **The limiter flag doesn't mean the limiter is cutting,** despite its [description][dsy-lim]. It comes on 300 RPM below `currentMaxRpm` and before the shift-up flag, even off the throttle.
+- **The third-gear gap is unexplained.** It could be a fault in the game or in that car's data.
+- **They never came on in the 0.6, 0.6.2 and 0.8.0.1 recordings,** even though those cars reached or came close to their redline. I can't tell whether the version or the car is the reason.
+- They are on the slower graphics page, so they may arrive a few hundredths of a second late.
+
+They are a promising source of shift points per car, but one car isn't enough to rely on. A fixed fraction of `currentMaxRpm` is a sound fallback, because that field was filled in for every car and version. No hand-made table looks necessary for a basic redline.
+
+**The tyre lock flag doesn't work in any recording.** It stayed 0 for all four wheels, including hundreds of frames where a wheel had almost stopped under braking above 20 km/h. `slipRatio` near -1 detects the same thing.
 
 ### Damage
 
@@ -331,6 +374,7 @@ If a check keeps failing, release the triggers, stop haptics and tell the user. 
 - The true frequencies of the vibration waveforms.
 - Whether front-wheel-drive, all-wheel-drive, electric and aid-free cars fill in the same fields.
 - Why the graphics flags were empty before 0.9.1: the game version or the cars.
+- Why the shift-up flag is missing in third gear, and whether the tyre lock flag ever works.
 - Any promise from Kunos to keep the layout stable.
 
 ## What a real recording must confirm
@@ -343,6 +387,7 @@ The recorder should save all three whole pages, unmodified, with a precise times
 - [ ] `slipRatio` approaches -1 on a locked wheel, in a car without ABS.
 - [ ] `abs` and `tc` switch between 0 and 1 in a road car, and stay 0 in a car without them or with them turned off.
 - [ ] `absInAction` and `tcInAction` are still always 0.
+- [ ] The tyre `lock` flag: does it come on for a fully locked wheel, with ABS off or not fitted?
 - [ ] All of these fields are filled in when playing on a gamepad.
 
 **Must confirm before building haptics**
@@ -354,7 +399,9 @@ The recorder should save all three whole pages, unmodified, with a precise times
 
 **Must confirm before building the lightbar**
 
-- [ ] `currentMaxRpm` and the shift and limiter flags across several cars, including an electric one.
+- [ ] `currentMaxRpm` is sensible across several cars, including an electric one.
+- [ ] The shift-up and limiter flags come on in several cars, in every gear. Hold each gear to the limiter, including third.
+- [ ] Whether the flags match the car's own shift lights.
 
 **Must confirm before relying on failure handling**
 
@@ -383,6 +430,9 @@ The recorder should save all three whole pages, unmodified, with a precise times
 [dsy-pack]: https://github.com/dSyncro/acevo-shared-memory/blob/9d54c2fea714e407e0bd3b8f8192a733b2df900f/src/bindings/source/wrapper.hpp#L86-L90
 [dsy-status]: https://github.com/dSyncro/acevo-shared-memory/blob/9d54c2fea714e407e0bd3b8f8192a733b2df900f/src/bindings/source/wrapper.hpp#L8-L17
 [dsy-accg]: https://github.com/dSyncro/acevo-shared-memory/blob/9d54c2fea714e407e0bd3b8f8192a733b2df900f/src/bindings/source/wrapper.hpp#L109-L110
+[dsy-slip]: https://github.com/dSyncro/acevo-shared-memory/blob/9d54c2fea714e407e0bd3b8f8192a733b2df900f/src/bindings/source/wrapper.hpp#L111-L112
+[dsy-tc]: https://github.com/dSyncro/acevo-shared-memory/blob/9d54c2fea714e407e0bd3b8f8192a733b2df900f/src/bindings/source/wrapper.hpp#L239-L242
+[dsy-lim]: https://github.com/dSyncro/acevo-shared-memory/blob/9d54c2fea714e407e0bd3b8f8192a733b2df900f/src/bindings/source/wrapper.hpp#L564-L569
 [dsy-vib]: https://github.com/dSyncro/acevo-shared-memory/blob/9d54c2fea714e407e0bd3b8f8192a733b2df900f/src/bindings/source/wrapper.hpp#L267-L274
 [dsy-carids]: https://github.com/dSyncro/acevo-shared-memory/blob/9d54c2fea714e407e0bd3b8f8192a733b2df900f/src/bindings/source/wrapper.hpp#L861-L862
 [sc-header]: https://github.com/SeriousOldMan/Simulator-Controller/blob/5a15418ad86e30ecceaf973473307b4d6a69bddd/Sources/Special/ACE%20SHM%20Provider/ACE%20SHM%20Provider/SharedFileOut.h#L48
