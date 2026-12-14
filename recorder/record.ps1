@@ -330,28 +330,28 @@ public class AceRecorder {
 '@
 
 $drives = @(
-  @('pilot', 'Any car. Sit 10 s, drive about 2 min with one hard stop and one kerb, pause 5 s, resume, leave to the menu.')
-  @('amg-idle', 'AMG GT2, parked, engine on. 30 s: steer fully left then right, press each pedal fully, rev the engine.')
-  @('amg-lap', 'AMG GT2. One clean lap with your normal settings.')
-  @('amg-abs-on', 'AMG GT2, ABS on. Three full stops from about 150 km/h in a straight line.')
-  @('amg-abs-off', 'AMG GT2, ABS 0. Three full stops from about 150 km/h, locking the wheels.')
-  @('amg-tc-on', 'AMG GT2, TC on, stability control off. Five full-throttle launches or slow corner exits.')
-  @('amg-tc-off', 'AMG GT2, TC 0, stability control off. Five full-throttle launches or slow corner exits.')
-  @('amg-kerbs-left', 'AMG GT2, vibration on. Left wheels only: flat, raised and sausage kerbs if there are any.')
-  @('amg-kerbs-right', 'AMG GT2, vibration on. Right wheels only, same kerbs as before if you can.')
-  @('amg-kerbs-no-vibration', 'AMG GT2, Vibrations and Rumble Effects at 0. Left then right kerbs. Turn them back on after.')
-  @('amg-slide', 'AMG GT2, TC 0, stability control off. Several slides, held as long as you can.')
-  @('amg-gears', 'AMG GT2, manual gears. Hold every gear on the limiter for 3 s, including third. Then downshift through them all.')
-  @('amg-collision-light', 'AMG GT2, damage on. Stop, then touch a wall gently.')
-  @('amg-collision-heavy', 'AMG GT2, damage on. Hit a wall hard.')
-  @('amg-pause', 'AMG GT2. While driving: pause 10 s, resume 10 s, alt-tab 10 s, back 10 s. Then open the setup page for 10 s, then the main menu for 10 s.')
-  @('amg-replay', 'AMG GT2. Watch a replay for 30 s, including a pause and a rewind.')
-  @('amg-quit', 'Close ACE first. Start this, start ACE, drive 30 s, quit ACE normally, wait 10 s.')
-  @('amg-kill', 'Close ACE first. Start this, start ACE, drive 30 s, end ACE in Task Manager, wait 10 s.')
-  @('i30n', 'Hyundai i30 N manual. One lap, two hard stops, two launches with TC off, every gear to the limiter.')
-  @('rs3', 'Audi RS 3, manual gears. One lap, two hard stops, two launches with TC off, every gear to the limiter.')
-  @('junior', 'Alfa Romeo Junior Elettrica. One lap, two hard stops, two full-throttle launches, top speed.')
-  @('caterham', 'Caterham Academy. One lap, two stops locking the wheels, two launches, every gear to the limiter.')
+  , @('pilot', 'Any car. Sit 10 s, drive about 2 min with one hard stop and one kerb, pause 5 s, resume, leave to the menu.')
+  , @('amg-idle', 'AMG GT2, parked, engine on. 30 s: steer fully left then right, press each pedal fully, rev the engine.')
+  , @('amg-lap', 'AMG GT2. One clean lap with your normal settings.')
+  , @('amg-abs-on', 'AMG GT2, ABS on. Three full stops from about 150 km/h in a straight line.')
+  , @('amg-abs-off', 'AMG GT2, ABS 0. Three full stops from about 150 km/h, locking the wheels.')
+  , @('amg-tc-on', 'AMG GT2, TC on, stability control off. Five full-throttle launches or slow corner exits.')
+  , @('amg-tc-off', 'AMG GT2, TC 0, stability control off. Five full-throttle launches or slow corner exits.')
+  , @('amg-kerbs-left', 'AMG GT2, vibration on. Left wheels only: flat, raised and sausage kerbs if there are any.')
+  , @('amg-kerbs-right', 'AMG GT2, vibration on. Right wheels only, same kerbs as before if you can.')
+  , @('amg-kerbs-no-vibration', 'AMG GT2, Vibrations and Rumble Effects at 0. Left then right kerbs. Turn them back on after.')
+  , @('amg-slide', 'AMG GT2, TC 0, stability control off. Several slides, held as long as you can.')
+  , @('amg-gears', 'AMG GT2, manual gears. Hold every gear on the limiter for 3 s, including third. Then downshift through them all.')
+  , @('amg-collision-light', 'AMG GT2, damage on. Stop, then touch a wall gently.')
+  , @('amg-collision-heavy', 'AMG GT2, damage on. Hit a wall hard.')
+  , @('amg-pause', 'AMG GT2. While driving: pause 10 s, resume 10 s, alt-tab 10 s, back 10 s. Then open the setup page for 10 s, then the main menu for 10 s.')
+  , @('amg-replay', 'AMG GT2. Watch a replay for 30 s, including a pause and a rewind.')
+  , @('amg-quit', 'Close ACE first. Start this, start ACE, drive 30 s, quit ACE normally, wait 10 s.')
+  , @('amg-kill', 'Close ACE first. Start this, start ACE, drive 30 s, end ACE in Task Manager, wait 10 s.')
+  , @('i30n', 'Hyundai i30 N manual. One lap, two hard stops, two launches with TC off, every gear to the limiter.')
+  , @('rs3', 'Audi RS 3, manual gears. One lap, two hard stops, two launches with TC off, every gear to the limiter.')
+  , @('junior', 'Alfa Romeo Junior Elettrica. One lap, two hard stops, two full-throttle launches, top speed.')
+  , @('caterham', 'Caterham Academy. One lap, two stops locking the wheels, two launches, every gear to the limiter.')
 )
 
 $statusNames = @{ -1 = 'no data'; 0 = 'off'; 1 = 'replay'; 2 = 'live'; 3 = 'paused' }
@@ -373,17 +373,19 @@ function Invoke-Recording([string]$Name, [int]$Limit) {
     while ($true) {
       Start-Sleep -Milliseconds 250
       if ($r.Failure) { break }
+      $line = if (-not $r.GameRunning) { 'waiting for ACE to start' }
+      elseif (-not $r.PagesOpen) { "ACE is running, no telemetry yet ($($r.LastEvent))" }
+      else {
+        '{0} | {1} | gear {2} | {3:0} km/h | ABS {4} TC {5} ESC {6} | missed {7}' -f `
+          $statusNames[$r.Status], $r.CarModel, ($r.Gear - 1), $r.Speed, $r.AbsLevel, `
+          $r.TcLevel, $r.EscLevel, $r.Missed
+      }
+      $line = '{0,5:0}s  {1}' -f $r.Elapsed, $line
       if ($Limit -gt 0) {
+        Write-Host $line
         if ($r.Elapsed -ge $Limit) { break }
+        Start-Sleep -Seconds 2
       } else {
-        $line = if (-not $r.GameRunning) { 'waiting for ACE to start' }
-        elseif (-not $r.PagesOpen) { "ACE is running, no telemetry yet ($($r.LastEvent))" }
-        else {
-          '{0} | {1} | gear {2} | {3:0} km/h | ABS {4} TC {5} ESC {6} | missed {7}' -f `
-            $statusNames[$r.Status], $r.CarModel, ($r.Gear - 1), $r.Speed, $r.AbsLevel, `
-            $r.TcLevel, $r.EscLevel, $r.Missed
-        }
-        $line = '{0,5:0}s  {1}' -f $r.Elapsed, $line
         $width = [Math]::Max(20, [Console]::WindowWidth - 1)
         Write-Host ("`r" + $line.PadRight($width).Substring(0, $width)) -NoNewline
         if ([Console]::KeyAvailable -and [Console]::ReadKey($true).Key -eq 'Enter') { break }

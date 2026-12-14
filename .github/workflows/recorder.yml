@@ -33,3 +33,8 @@ jobs:
           $file = (Get-ChildItem recordings/*.acetrec).FullName
           python test_fake.py $file $frames
           if ($LASTEXITCODE) { exit 1 }
+      - name: Show the drive menu
+        run: |
+          $menu = 'q' | powershell -ExecutionPolicy Bypass -File record.ps1 | Out-String
+          $menu
+          if ($menu -notmatch ' 1  pilot' -or $menu -notmatch '22  caterham') { exit 1 }
