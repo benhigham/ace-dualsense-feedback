@@ -16,6 +16,18 @@ _Avoid_: Mod, plugin
 The live car and session data that **ACE** publishes while driving.
 _Avoid_: Game data, shared memory
 
+**Recording**:
+A saved file of **telemetry** from one drive.
+_Avoid_: Capture, log, replay
+
+**Playback**:
+Feeding a **recording** into the **companion app** as if **ACE** were running.
+_Avoid_: Replay, simulation
+
+**Replay**:
+**ACE**'s own feature for watching a past drive in the game. Not the **playback** of a **recording**.
+_Avoid_: Playback
+
 **Adaptive trigger**:
 The motorised L2 or R2 trigger on a DualSense, whose resistance and vibration can be controlled.
 _Avoid_: Haptic trigger, impulse trigger
