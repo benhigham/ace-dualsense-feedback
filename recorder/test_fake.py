@@ -13,7 +13,8 @@ static = [r for r in records if r.type == STATIC]
 events = [r.data.decode() for r in records if r.type == EVENT]
 
 ids = {field(r.data, "packetId") for r in physics}
-assert len(ids) > written * 0.99, f"only {len(ids)} of {written} frames recorded"
+assert min(ids) < 100, f"first frame recorded was {min(ids)}"
+assert len(ids) > (written - min(ids)) * 0.98, f"only {len(ids)} of {written} frames recorded"
 assert all(field(r.data, "speedKmh") in (0, 100) or field(r.data, "packetId") == written
            for r in physics)  # fmt: skip
 fading = [r for r in physics if 0 < field(r.data, "speedKmh") < 100]

@@ -299,7 +299,7 @@ public class AceRecorder {
         if (now >= nextOpen) {
           foreach (Page p in pages)
             if (p.View == IntPtr.Zero && (!lost || openPid == gamePid)) TryOpen(p);
-          nextOpen = now + Stopwatch.Frequency / 2;
+          nextOpen = now + Stopwatch.Frequency / 10;
         }
 
         foreach (Page p in pages)
