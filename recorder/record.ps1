@@ -342,8 +342,9 @@ $drives = @(
   , @('amg-kerbs-no-vibration', 'AMG GT2, Vibrations and Rumble Effects at 0. Left then right kerbs. Turn them back on after.')
   , @('amg-slide', 'AMG GT2, TC 0, stability control off. Several slides, held as long as you can.')
   , @('amg-gears', 'AMG GT2, manual gears. Hold every gear on the limiter for 3 s, including third. Then downshift through them all.')
-  , @('amg-collision-light', 'AMG GT2, damage on. Stop, then touch a wall gently.')
-  , @('amg-collision-heavy', 'AMG GT2, damage on. Hit a wall hard.')
+  , @('amg-collision-light', 'AMG GT2, damage 100%. Stop, then touch a wall gently.')
+  , @('amg-collision-heavy', 'AMG GT2, damage 100%. Hit a wall hard.')
+  , @('amg-collision-no-damage', 'AMG GT2, damage 0%. Touch a wall gently, then hit one hard.')
   , @('amg-pause', 'AMG GT2. While driving: pause 10 s, resume 10 s, alt-tab 10 s, back 10 s. Then open the setup page for 10 s, then the main menu for 10 s.')
   , @('amg-replay', 'AMG GT2. Watch a replay for 30 s, including a pause and a rewind.')
   , @('amg-quit', 'Close ACE first. Start this, start ACE, drive 30 s, quit ACE normally, wait 10 s.')
@@ -419,6 +420,7 @@ while ($true) {
     $done = if (Test-Path (Join-Path $OutDir ($drives[$i][0] + $stamp))) { 'x' } else { ' ' }
     Write-Host ('[{0}] {1,2}  {2}' -f $done, ($i + 1), $drives[$i][0])
   }
+  Write-Host 'Set damage to 0% unless the drive says otherwise.'
   $choice = Read-Host 'Number to record, or q to quit'
   if ($choice -eq 'q') { return }
   $n = 0

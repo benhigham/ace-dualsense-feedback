@@ -37,4 +37,4 @@ jobs:
         run: |
           $menu = 'q' | powershell -ExecutionPolicy Bypass -File record.ps1 | Out-String
           $menu
-          if ($menu -notmatch ' 1  pilot' -or $menu -notmatch '22  caterham') { exit 1 }
+          if ($menu -notmatch ' 1  pilot' -or $menu -notmatch '23  caterham') { exit 1 }
