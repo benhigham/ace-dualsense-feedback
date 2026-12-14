@@ -21,11 +21,12 @@ const THROTTLE: [u8; 10] = [1, 1, 2, 2, 2, 3, 3, 3, 4, 4];
 const MAGENTA: [u8; 3] = [255, 0, 160];
 const UNKNOWN: u32 = 999;
 
-/// The trigger-only report to send, in case the plain one turns out to stop rumble.
-const VARIANTS: [(&str, u8, u8); 3] = [
-    ("triggers only (0C/00)", 0x0C, 0x00),
-    ("triggers + improved rumble bit, not selected (0C/04)", 0x0C, 0x04),
-    ("triggers + rumble bit 0 only (0D/00)", 0x0D, 0x00),
+/// The desk test showed that any report without rumble flags stops rumble. So the choices are to
+/// leave the grips alone and accept that, or to own the grips and send our own rumble every time.
+/// Name, flags 0, flags 2, motor strength.
+const VARIANTS: [(&str, u8, u8, u8); 2] = [
+    ("triggers only", 0x0C, 0x00, 0),
+    ("triggers + our own gentle, steady rumble", 0x0E, 0x04, 0x50),
 ];
 
 struct Core {
@@ -121,8 +122,8 @@ fn send(mut out: Out) -> u32 {
 }
 
 fn triggers(left: [u8; 11], right: [u8; 11]) -> Out {
-    let (_, flags0, flags2) = VARIANTS[core().variant.load(SeqCst) as usize];
-    Out { flags0, flags2, ..Out::triggers(left, right) }
+    let (_, flags0, flags2, motor) = VARIANTS[core().variant.load(SeqCst) as usize];
+    Out { flags0, flags2, motors: (motor, motor), ..Out::triggers(left, right) }
 }
 
 fn release() {
@@ -574,9 +575,14 @@ fn compare(ui: &Ui) {
     let order: [u64; 8] = [0, 60, 1, 250, 1, 0, 250, 60];
     let each: u64 = if c.sim.is_some() { 1 } else { 12 };
     println!("\nThis runs 8 phases of {each} seconds. I won't say which ones write to the triggers.");
-    println!("1. Go to ACE and drive somewhere that rumbles all the time, such as on grass.");
+    if c.variant.load(SeqCst) == 0 {
+        println!("1. Go to ACE and drive somewhere that rumbles all the time, such as on grass.");
+    } else {
+        println!("0. In ACE, set both vibration sliders to 0. The rumble you feel will be ours.");
+        println!("1. Go to ACE and drive anywhere, including some kerbs and grass.");
+    }
     println!("2. Press the controller's mute button to begin. A voice counts the phases.");
-    println!("3. Keep on the grass, and keep pressing and releasing both triggers.");
+    println!("3. Keep going, and keep pressing and releasing both triggers.");
     println!("4. Press mute whenever the rumble stutters, weakens or stops.");
     c.poll_ace.store(true, SeqCst);
     label("compare-wait");
@@ -615,6 +621,7 @@ fn compare(ui: &Ui) {
     release();
     label("idle");
     c.poll_ace.store(false, SeqCst);
+    ui.ask("What were ACE's two vibration sliders set to?");
     ui.ask("Which phases felt wrong, and how?");
     ui.ask("Did ACE ever miss or delay a trigger, stick or button press?");
     say(format!("Results, sending {}:", VARIANTS[c.variant.load(SeqCst) as usize].0));
@@ -799,7 +806,7 @@ fn main() {
         println!("  5  Crash with stiff triggers");
         println!("  6  Crash with stiff triggers, with a watchdog to release them");
         println!("  r  Release the triggers now");
-        println!("  v  Change the trigger report for tests 2, 3, 5 and 6 (now: {})", VARIANTS[v].0);
+        println!("  v  Change what tests 2 and 3 send (now: {})", VARIANTS[v].0);
         println!("  q  Quit\n");
         let choice = ui.line();
         if "123456".contains(&choice) && !choice.is_empty() {

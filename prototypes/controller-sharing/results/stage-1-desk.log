@@ -1,0 +1,45 @@
+0.089s 21:04:11.224 Running: programs [GameInputRedistService.exe, XboxService.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+0.158s 21:04:11.292 Controller 1: DualSense, reports 64 in / 48 out, attached as HID\VID_054C&PID_0CE6&MI_03\8&F6B74CB&0&0000 < USB\VID_054C&PID_0CE6&MI_03\7&11BDA599&1&0003 < USB\VID_054C&PID_0CE6\6&28CF390B&0&7 < USB\ROOT_HUB30\5&201A262C&0&0
+0.162s 21:04:11.296 Firmware 0630
+0.165s 21:04:11.299 Controller connected. Active effects: L2 off, R2 off. Last signature: 00000000
+48.587s 21:04:59.720 === Test 1. Running: programs [GameInputRedistService.exe, XboxService.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+64.107s 21:05:15.241 --- 1. Does the controller report our effects and signature back?
+64.410s 21:05:15.544 sent off       -> active L2 off, R2 off, status L 09 R 09, signature ours
+64.714s 21:05:15.848 sent weight    -> active L2 weight, R2 weight, status L 10 R 10, signature ours
+65.018s 21:05:16.152 sent click     -> active L2 click, R2 click, status L 02 R 02, signature ours
+65.322s 21:05:16.456 sent vibration -> active L2 vibration, R2 vibration, status L 06 R 06, signature ours
+65.625s 21:05:16.760 sent off       -> active L2 off, R2 off, status L 09 R 09, signature ours
+65.625s 21:05:16.760 --- 2. How long until a trigger write takes effect?
+69.564s 21:05:20.698 signature came back: median 14.9 ms, worst 15.8 ms, seen 60 times
+69.564s 21:05:20.698 effect became active: median 14.9 ms, worst 15.8 ms, seen 60 times
+69.564s 21:05:20.698 --- 3. Can we tell when someone else replaces our effect? (expect warnings here)
+69.829s 21:05:20.963 Another program wrote to the controller (signature 00000000)
+69.829s 21:05:20.963 Active effects changed to L2 off, R2 off, but we asked for L2 weight, R2 weight
+71.037s 21:05:22.171 Another program wrote to the controller (signature 00000000) (+1 more)
+71.037s 21:05:22.171 Active effects changed to L2 off, R2 off, but we asked for L2 weight, R2 weight (+1 more)
+72.245s 21:05:23.379 Another program wrote to the controller (signature 00000000) (+1 more)
+72.583s 21:05:23.717 of 5 replacements, spotted 5 by signature and 3 of 3 by active effect
+72.885s 21:05:24.020 --- 4. Which reports stop another program's rumble?
+72.885s 21:05:24.020 shake = accelerometer movement: at rest / rumbling / after the extra report
+72.886s 21:05:24.020 rumble started with new flags:
+77.701s 21:05:28.835   nothing (control)           22/6192/6141 kept going   23/6217/6188 kept going
+82.519s 21:05:33.653   triggers only 0C/00         24/6273/24 STOPPED   24/6087/22 STOPPED
+87.334s 21:05:38.468   lightbar only               24/6088/24 STOPPED   24/6099/23 STOPPED
+92.150s 21:05:43.284   triggers 0C/04              25/6091/23 STOPPED   23/6094/23 STOPPED
+96.966s 21:05:48.100   triggers 0D/00              24/6087/20 STOPPED   24/6081/22 STOPPED
+101.781s 21:05:52.916   no flags at all             23/6065/25 STOPPED   22/6067/24 STOPPED
+107.789s 21:05:58.924   triggers only, 60 a second  27/6099/25 STOPPED   24/6075/23 STOPPED
+107.791s 21:05:58.925 rumble started with old flags:
+112.607s 21:06:03.742   nothing (control)           23/10948/11047 kept going   24/11010/11063 kept going
+117.425s 21:06:08.559   triggers only 0C/00         22/10986/23 STOPPED   26/11325/22 STOPPED
+122.240s 21:06:13.374   lightbar only               22/11305/22 STOPPED   22/11317/23 STOPPED
+127.056s 21:06:18.191   triggers 0C/04              24/11277/23 STOPPED   19/11295/23 STOPPED
+131.873s 21:06:23.007   triggers 0D/00              23/11270/21 STOPPED   24/11354/25 STOPPED
+136.688s 21:06:27.822   no flags at all             23/11310/22 STOPPED   23/11307/23 STOPPED
+142.696s 21:06:33.830   triggers only, 60 a second  22/11251/21 STOPPED   22/11277/23 STOPPED
+142.697s 21:06:33.831 rumble sent once, then nothing for 8 seconds:
+151.102s 21:06:42.236   shake each second: 4494 4493 4525 4522 3957 54 23 24
+151.605s 21:06:42.739 --- 5. Does writing as fast as possible disturb input?
+154.605s 21:06:45.739 not writing:  250 input reports/s, 0 missed, longest gap 4.2 ms
+159.608s 21:06:50.742 250 writes/s:  250 input reports/s, 0 missed, longest gap 4.1 ms
+159.612s 21:06:50.746 Bench test finished.
