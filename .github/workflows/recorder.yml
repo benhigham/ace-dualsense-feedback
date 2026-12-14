@@ -1,0 +1,35 @@
+name: Recorder
+
+on:
+  push:
+    branches: [prototype/telemetry-recorder]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        # Windows PowerShell 5.1, the version that ships with Windows
+        shell: powershell
+        working-directory: recorder
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Record the fake game
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "PowerShell $($PSVersionTable.PSVersion)"
+          $rec = Start-Process powershell -PassThru -NoNewWindow -ArgumentList `
+            '-ExecutionPolicy Bypass -File record.ps1 -Label fake -Seconds 45 -GameProcess pwsh'
+          Start-Sleep 6
+          pwsh -File fake-ace.ps1 | Tee-Object -Variable out
+          $rec.WaitForExit()
+          $frames = ($out -match 'frames written: (\d+)')[0] -replace '\D', ''
+          $file = (Get-ChildItem recordings/*.acetrec).FullName
+          python test_fake.py $file $frames
+          if ($LASTEXITCODE) { exit 1 }
