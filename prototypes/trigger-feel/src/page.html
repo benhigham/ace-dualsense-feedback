@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trigger feel (prototype)</title>
+<style>
+  :root { --accent: #2f6fdf; --ink: #1d232b; --muted: #6b7480; --line: #e3e6ea; --bg: #f7f8fa; --vib: #d9822b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 18px 28px 12px; background: #fff; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  h3 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .question { color: var(--muted); margin: 0; max-width: 980px; }
+  .status { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; font-size: 13px; }
+  .status b { font-weight: 600; }
+  .warn { color: #b3261e; }
+  main { display: grid; grid-template-columns: minmax(420px, 1fr) minmax(460px, 1.1fr); gap: 20px; padding: 20px 28px 40px; align-items: start; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-bottom: 16px; }
+  .bar { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .row { display: grid; grid-template-columns: 110px 1fr 52px; align-items: center; gap: 10px; margin: 5px 0; }
+  .row .v { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  canvas { width: 100%; height: 110px; display: block; margin: 8px 0; }
+  code { font: 12px ui-monospace, Consolas, monospace; color: var(--muted); }
+  .owner { font-weight: 600; }
+  .tele { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .tele span { color: var(--muted); }
+  label.ctl { display: grid; grid-template-columns: 1fr 160px 48px; gap: 10px; align-items: center; margin: 6px 0; }
+  label.ctl.sel { grid-template-columns: 1fr minmax(200px, 270px); }
+  label.ctl.sel select { width: 100%; }
+  label.ctl .v { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  select, input[type=text], button { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: #fff; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .events { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  textarea { width: 100%; height: 160px; font: 12px ui-monospace, Consolas, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Trigger feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issue #9</span></h1>
+  <p class="question">What should the brake (L2) and throttle (R2) feel like? Compare how weight is made, how ABS, wheel lock, traction control and wheelspin feel, and what happens when they coincide. Hold the controller; every change applies at once.</p>
+  <div class="status" id="status"></div>
+</header>
+<main>
+  <section>
+    <div class="card" id="trig-l"></div>
+    <div class="card" id="trig-r"></div>
+    <div class="card">
+      <h2>Telemetry the triggers see</h2>
+      <div class="tele" id="tele"></div>
+    </div>
+  </section>
+  <section>
+    <div class="card">
+      <h2>Where events come from</h2>
+      <div class="seg" id="source"></div>
+      <div id="bench"></div>
+    </div>
+    <div class="card">
+      <h2>Presets</h2>
+      <div class="presets">
+        <select id="preset-list"></select>
+        <button id="preset-load">Load</button>
+        <input type="text" id="preset-name" placeholder="Name" size="18">
+        <button id="preset-save" class="primary">Save as</button>
+        <button id="preset-delete">Delete</button>
+      </div>
+      <p class="hint">The controller's <b>mute button</b> loads the next preset and a voice says its name, so you can compare while driving. Unsaved changes are lost when it does. Presets are kept in trigger-feel-presets.json next to the program.</p>
+      <label style="display:block;margin-top:10px"><input type="checkbox" id="release"> Triggers off (no feedback at all, for comparison)</label>
+    </div>
+    <div class="card" id="weight"></div>
+    <div class="card"><h2>Events</h2><div class="events" id="events"></div></div>
+    <div class="card" id="other"></div>
+    <div class="card">
+      <h2>Record the answer</h2>
+      <button id="copy">Copy these settings</button>
+      <p class="hint">Copies the current settings as JSON, to paste into the issue.</p>
+      <textarea id="json" hidden></textarea>
+    </div>
+  </section>
+</main>
+<script>
+const EVENTS = ['ABS', 'Lock', 'TC', 'Wheelspin'];
+const KEYS = ['abs', 'lock', 'tc', 'spin'];
+const SIDES = { l: { title: 'L2 · brake', curve: 'brake', events: [0, 1], pos: 'l2' }, r: { title: 'R2 · throttle', curve: 'throttle', events: [2, 3], pos: 'r2' } };
+
+const CURVE = [
+  ['start', 'Force just off rest', 0, 1, .01],
+  ['before_wall', 'Force where the wall begins', 0, 1, .01],
+  ['wall_at', 'Wall begins at travel', .05, 1, .01],
+  ['end', 'Force at full press', 0, 1, .01],
+  ['strength', 'Overall strength', 0, 1.5, .01],
+];
+const STYLES = { Off: 'Off', Pulse: 'Pulses of weight', Vibrate: 'Vibration along the travel', FallAway: 'Weight falls away', Grips: 'Trigger keeps weight, grips buzz' };
+const EVENT = [
+  ['hz', 'Beats per second (Hz)', 0, 60, 1, ['Pulse', 'Vibrate', 'Grips']],
+  ['peak', { Pulse: 'Force at each catch', Vibrate: 'Strength at the top', Grips: 'Grip strength' }, 0, 1, .01, ['Pulse', 'Vibrate', 'Grips']],
+  ['peak_end', 'Strength at full press', 0, 1, .01, ['Vibrate']],
+  ['drop', { Pulse: 'Weight let go between catches', FallAway: 'Weight that falls away' }, 0, 1, .01, ['Pulse', 'FallAway']],
+  ['duty', 'Share of each beat caught', .05, .95, .01, ['Pulse', 'Grips']],
+  ['attack_ms', 'Fade in (ms)', 0, 500, 5],
+  ['release_ms', 'Fade out (ms)', 0, 1000, 5],
+  ['hold_ms', 'Keep going at least (ms)', 0, 500, 5],
+];
+const THRESH = [
+  ['lock_from', 'Lock felt from braking slip', 0, 1, .01],
+  ['lock_full', 'Lock full at braking slip', 0, 1, .01],
+  ['spin_from', 'Wheelspin felt from slip', 0, 1.5, .01],
+  ['spin_full', 'Wheelspin full at slip', 0, 1.5, .01],
+  ['min_speed', 'Slip effects fade below (km/h)', 0, 60, 1],
+];
+
+let S = null, version = -1, pending = null;
+
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const fmt = (v, step) => step >= 1 ? String(Math.round(v)) : v.toFixed(2);
+
+function post(url, body) { return fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json()); }
+function push() { clearTimeout(pending); pending = setTimeout(() => post('/settings', S), 40); }
+
+function slider(obj, key, label, min, max, step, onchange = push) {
+  const v = el('span', { className: 'v', textContent: fmt(obj[key], step) });
+  const input = el('input', { type: 'range', min, max, step, value: obj[key] });
+  input.oninput = () => { obj[key] = +input.value; v.textContent = fmt(obj[key], step); onchange(); };
+  return el('label', { className: 'ctl' }, el('span', { textContent: label }), input, v);
+}
+function select(obj, key, label, options, onchange = push) {
+  const s = el('select');
+  for (const [k, t] of Object.entries(options)) s.append(el('option', { value: k, textContent: t, selected: obj[key] === k }));
+  s.onchange = () => { obj[key] = s.value; onchange(); };
+  return el('label', { className: 'ctl sel' }, el('span', { textContent: label }), s);
+}
+function check(obj, key, label) {
+  const c = el('input', { type: 'checkbox', checked: obj[key] });
+  c.onchange = () => { obj[key] = c.checked; push(); };
+  return el('label', { style: 'display:block;margin:8px 0 2px' }, c, ' ' + label);
+}
+
+function renderSettings(data) {
+  S = data.settings; version = data.version;
+  const src = document.getElementById('source'); src.replaceChildren();
+  for (const [k, t] of [['Bench', 'Bench: no game'], ['Live', 'Live ACE']]) {
+    const b = el('button', { textContent: t, className: S.source === k ? 'on' : '' });
+    b.onclick = () => { S.source = k; push(); renderSettings({ settings: S, presets: data.presets, version }); };
+    src.append(b);
+  }
+  const bench = document.getElementById('bench'); bench.replaceChildren();
+  if (S.source === 'Bench') {
+    const B = S.bench;
+    bench.append(
+      el('p', { className: 'hint', textContent: 'Press a trigger past the point set here and the event happens, as if ACE had reported it. Slip moves as it would in a car.' }),
+      slider(B, 'speed', 'Speed (km/h)', 0, 250, 1),
+      check(B, 'abs', 'ABS kicks in when the brake passes'), slider(B, 'abs_at', 'brake travel', 0, 1, .01),
+      check(B, 'lock', 'Wheels lock (no ABS) when the brake passes'), slider(B, 'lock_at', 'brake travel', 0, 1, .01),
+      check(B, 'tc', 'Traction control cuts in when the throttle passes'), slider(B, 'tc_at', 'throttle travel', 0, 1, .01),
+      check(B, 'spin', 'Wheels spin (no TC) when the throttle passes'), slider(B, 'spin_at', 'throttle travel', 0, 1, .01),
+    );
+  } else {
+    bench.append(el('p', { className: 'hint', textContent: 'Reads ACE on this PC. Set both ACE vibration sliders to 0. Feedback stops when ACE is paused, in a replay, or not sending.' }));
+  }
+
+  const list = document.getElementById('preset-list'); list.replaceChildren();
+  for (const n of data.presets) list.append(el('option', { value: n, textContent: n }));
+  document.getElementById('release').checked = S.release;
+
+  const P = S.params;
+  const w = document.getElementById('weight'); w.replaceChildren(el('h2', { textContent: 'Weight' }));
+  w.append(
+    select(P, 'weight_mode', 'How weight is made', { Held: 'Curve held in the controller', Follow: 'Force the app updates as the trigger moves' }, () => { push(); renderSettings({ settings: S, presets: data.presets, version }); }),
+  );
+  if (P.weight_mode === 'Follow') w.append(select(P, 'steps', 'Force steps', { Zones: '8 steps (official mode)', Fine: '255 steps (unofficial mode)' }));
+  for (const side of ['brake', 'throttle']) {
+    w.append(el('h3', { textContent: side === 'brake' ? 'Brake (L2)' : 'Throttle (R2)' }));
+    for (const [k, label, min, max, step] of CURVE) w.append(slider(P[side], k, label, min, max, step));
+  }
+
+  const evs = document.getElementById('events'); evs.replaceChildren();
+  KEYS.forEach((key, i) => {
+    const E = P[key];
+    const box = el('div');
+    const redraw = () => { push(); renderSettings({ settings: S, presets: data.presets, version }); };
+    box.append(el('h3', { textContent: EVENTS[i] + (i < 2 ? ' · L2' : ' · R2') }), select(E, 'style', 'Feels like', STYLES, redraw));
+    for (const [k, label, min, max, step, only] of EVENT) {
+      if (E.style === 'Off' || (only && !only.includes(E.style))) continue;
+      box.append(slider(E, k, typeof label === 'string' ? label : label[E.style], min, max, step));
+    }
+    evs.append(box);
+  });
+
+  const o = document.getElementById('other'); o.replaceChildren(el('h2', { textContent: 'When events coincide, and when slip counts' }));
+  o.append(select(P, 'coincide', 'Two events on one trigger', { Strongest: 'The stronger one wins', Priority: 'ABS before lock, TC before wheelspin' }));
+  o.append(el('p', { className: 'hint', textContent: 'Grip-buzz events never compete for a trigger, so they can play alongside one that does.' }));
+  for (const [k, label, min, max, step] of THRESH) o.append(slider(P.thresholds, k, label, min, max, step));
+}
+
+function triggerCard(side, st) {
+  const cfg = SIDES[side], t = st.out[side === 'l' ? 'left' : 'right'];
+  const card = document.getElementById('trig-' + side);
+  if (!card.dataset.built) {
+    card.dataset.built = 1;
+    card.append(el('h2', { textContent: cfg.title }), el('div', { className: 'row' }, el('span', { textContent: 'Position' }), el('div', { className: 'bar' }, el('i')), el('span', { className: 'v' })), el('canvas'), el('div', { className: 'mode' }), el('div', { className: 'evs' }), el('code'));
+  }
+  const pos = st[cfg.pos];
+  card.querySelector('.bar > i').style.width = (pos * 100) + '%';
+  card.querySelector('.row .v').textContent = Math.round(pos * 100) + '%';
+  const vib = t.kind === 'vibration';
+  card.querySelector('.mode').innerHTML = `Sending <b>${t.kind || 'nothing'}</b>` + (t.owner ? ` · owned by <span class="owner">${t.owner}</span>` : '') + (st.out.motor ? ` · grips at ${st.out.motor}/255` : '');
+  const evs = card.querySelector('.evs');
+  evs.replaceChildren(...cfg.events.map(i => el('div', { className: 'row' }, el('span', { textContent: EVENTS[i] }), el('div', { className: 'bar' }, el('i', { style: `width:${st.out.levels[i] * 100}%` })), el('span', { className: 'v', textContent: st.out.targets[i] > 0 ? 'on' : '' }))));
+  card.querySelector('code').textContent = t.effect.map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+
+  // Ten zones along the travel: the force (or vibration) the controller applies in each.
+  const c = card.querySelector('canvas'), dpr = devicePixelRatio || 1;
+  c.width = c.clientWidth * dpr; c.height = c.clientHeight * dpr;
+  const g = c.getContext('2d'); g.scale(dpr, dpr);
+  const W = c.clientWidth, H = c.clientHeight - 16, bw = W / 10;
+  g.clearRect(0, 0, W, H + 16);
+  g.fillStyle = '#6b7480'; g.font = '11px system-ui';
+  g.fillText('released', 2, H + 13); g.fillText('fully pressed', W - 72, H + 13);
+  t.zones.forEach((z, n) => {
+    const q = Math.round(Math.min(1, z) * 8) / 8;
+    g.fillStyle = vib ? '#f3d5b5' : '#d5e2f8'; g.fillRect(n * bw + 2, H - z * H, bw - 4, z * H);
+    g.fillStyle = vib ? getComputedStyle(document.body).getPropertyValue('--vib') : '#2f6fdf'; g.fillRect(n * bw + 2, H - q * H, bw - 4, 2);
+  });
+  g.fillStyle = '#1d232b'; g.fillRect(Math.min(W - 2, pos * W), 0, 2, H);
+}
+
+async function tick() {
+  try {
+    const st = await (await fetch('/state')).json();
+    if (st.version !== version) renderSettings(await (await fetch('/settings')).json());
+    const s = document.getElementById('status');
+    const bad = st.controller !== 'connected' && st.controller !== 'simulated';
+    s.innerHTML = `<span>Controller: <b class="${bad ? 'warn' : ''}">${st.controller || '…'}</b></span>` +
+      `<span>Events from: <b>${st.telemetry}</b></span>` +
+      `<span>Preset: <b>${st.preset}</b>${st.changed ? ' (changed)' : ''}</span>` +
+      `<span>Controller says: ${st.active}</span>` +
+      `<span>Writes: ${st.writes_per_s}/s</span>` +
+      `<span class="${st.other_writers ? 'warn' : ''}">Other programs' writes: ${st.other_writers}</span>`;
+    if (S) { triggerCard('l', st); triggerCard('r', st); }
+    const T = st.tele;
+    document.getElementById('tele').innerHTML =
+      `<div><span>Speed</span> ${T.speed.toFixed(0)} km/h</div><div><span>Brake</span> ${(T.brake * 100).toFixed(0)}%</div><div><span>Gas</span> ${(T.gas * 100).toFixed(0)}%</div><div><span>ABS / TC</span> ${T.abs ? 'on' : 'off'} / ${T.tc ? 'on' : 'off'}</div>` +
+      ['FL', 'FR', 'RL', 'RR'].map((w, i) => `<div><span>Slip ${w}</span> ${T.slip[i].toFixed(2)}</div>`).join('');
+  } catch (e) {
+    document.getElementById('status').innerHTML = '<b class="warn">The prototype isn\'t running.</b>';
+  }
+  setTimeout(tick, 80);
+}
+
+document.getElementById('release').onchange = e => { S.release = e.target.checked; push(); };
+document.getElementById('preset-load').onclick = () => post('/preset/load', { name: document.getElementById('preset-list').value });
+document.getElementById('preset-save').onclick = () => {
+  const name = document.getElementById('preset-name').value.trim() || document.getElementById('preset-list').value;
+  if (name) post('/preset/save', { name });
+};
+document.getElementById('preset-delete').onclick = () => {
+  const name = document.getElementById('preset-list').value;
+  if (name && confirm(`Delete the preset "${name}"?`)) post('/preset/delete', { name });
+};
+document.getElementById('copy').onclick = async () => {
+  const text = JSON.stringify(S.params, null, 2), box = document.getElementById('json');
+  box.value = text; box.hidden = false;
+  try { await navigator.clipboard.writeText(text); document.getElementById('copy').textContent = 'Copied'; } catch { box.select(); }
+};
+tick();
+</script>
+</body>
+</html>
