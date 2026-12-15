@@ -27,6 +27,15 @@ For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **
 
 - **The held curve's steps are felt as events.** The controller holds 10 zones of 8 strengths each. Crossing into a new zone feels as if something has happened to the car. The hardware can't make it smoother. Only the app-updated force, with 255 steps, gives a smooth gradient.
 
+## Weight falling away
+
+- **Not felt at full press.** In a full-throttle launch in ACE, wheelspin set to "weight falls away" was felt as nothing; set to "pulses of weight" it was felt. The app did send the drop (throttle force 153 down to 73 of 255). The trigger is against its end stop, so less weight can't move the finger further. A pulse is felt because the weight returns on each beat and pushes the finger back up.
+- **So falling away only suits events where the pedal is part-way down,** such as wheel lock under braking.
+
+## Launches
+
+- **The start of a launch gets no wheelspin feedback.** Slip effects fade out below 20 km/h and are silent below 10 km/h, because slip values blow up at low speed. That's where the tyres screech most. Whether ACE's slip is usable that slow is untested.
+
 ## Still to settle
 
 Weight in normal driving (held curve against app force), wheel lock, TC and wheelspin on their own and together, fades, and everything in live ACE.
