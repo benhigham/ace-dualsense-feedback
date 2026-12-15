@@ -1,6 +1,6 @@
 # Findings: what the triggers should feel like
 
-For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **In progress:** these are bench results only. Live ACE hasn't been tried yet.
+For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **Bench results are in.** Live ACE has only been tried in a few launches; a full live drive is still to come.
 
 **Setup:** the maintainer's DualSense on USB (firmware 0630, per issue #8), on the Windows PC, using the bench mode with no game.
 
@@ -21,7 +21,7 @@ For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **
 
 - **Gamepad Assist's pulses are subtler at 100%, and that is fine as it is.** The ACC-style vibration grows with travel and keeps hammering at 100%. The reason the maintainer gave: at full throttle the driver means it, and wants to know about wheelspin without an aggressive reminder.
 - **Don't fade events over the last part of the travel.** Any change belongs at 100% only, and is fine tuning for much later.
-- **Where the subtlety comes from:** a catch rises to a fixed force. Once the resting weight is above that force, the catch adds nothing and the pulse only lets go. In Gamepad Assist that happens only in the last few percent of the wall. In "Held weight, pulsed events" (catch 0.85) it spread over the last tenth of the brake travel, and felt like a step back.
+- **Where the subtlety comes from:** a catch rises to a fixed force. Once the resting weight is above that force, the catch adds nothing and the pulse only lets go. In Gamepad Assist that happens only in the last few percent of the wall. In "Held weight, pulsed events" (ABS catch 0.8) it spreads over the last eighth of the brake travel, and felt like a step back.
 
 ## Held curve steps
 
@@ -36,6 +36,59 @@ For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **
 
 - **The start of a launch gets no wheelspin feedback.** Slip effects fade out below 20 km/h and are silent below 10 km/h, because slip values blow up at low speed. That's where the tyres screech most. Whether ACE's slip is usable that slow is untested.
 
-## Still to settle
+## Weight in normal driving
 
-Weight in normal driving (held curve against app force), wheel lock, TC and wheelspin on their own and together, fades, and everything in live ACE.
+- **The held curve is preferred.** It felt smoother than the app-updated force and gave a better amount of resistance. (Earlier, with pulses handed over in 8 steps, the held curve's steps were felt as events; see above.)
+- **The same curve numbers feel very different in each mode.** The app-updated force is much stiffer. A curve tuned for one mode doesn't carry over to the other.
+- **The ACC app's curves felt best on their own, but not with events.** With ABS, TC, lock and wheelspin all running, the curves of "Held weight, pulsed events" felt the most cohesive.
+
+## Pulses need 255 steps
+
+- **Pulses and falling away only work with the 255-step app force** (unofficial mode `0x01`). Handed over as 8-step held zones (`0x21`), they aren't felt. So pulsed events depend on the unofficial mode.
+
+## ABS
+
+- **Pulses of weight keep the weight; vibration and falling away don't.**
+- **16 Hz in "Held weight, pulsed events" feels right:** noticeable but smooth, without interrupting the pressure much. 12 Hz also felt good. The Gamepad Assist preset's pulse is a little too prominent.
+
+## Resistance with vibration
+
+- **Vibration along the travel leaves the trigger essentially slack,** even with full strength at full press. Some resistance is felt within the vibration, no more.
+- **Vibration suits events to avoid** (wheel lock, wheelspin) better than ones that help (ABS, TC). A mix felt interesting: pulses for ABS and TC, vibration for lock and wheelspin. When ABS turned into lock, the resistance went out of the trigger but the pulse went on; the same for TC into wheelspin. "Held weight, pulsed events" was still more cohesive overall.
+
+## Wheel lock
+
+- **Undecided.** Weight falling away fits if weight stands for grip. A slow 8 Hz pulse seems practical, and may make the limit easier to find. Needs track time.
+
+## TC and wheelspin
+
+- **"The stronger one wins"** beats priority when both are on. The preset's TC and wheelspin settings feel great.
+
+## Starting and stopping
+
+- **The preset's fades feel rounded off,** with no snapping.
+
+## Chosen: "Held weight, pulsed events"
+
+Weight as a curve held in the controller; events as pulses of the app's 255-step force; the stronger event wins. Values (forces 0 to 1 of the trigger's maximum, positions 0 to 1 of travel):
+
+| | Start | Before wall | Wall at | End |
+| --- | --- | --- | --- | --- |
+| Brake | 0.35 | 0.75 | 0.85 | 1.0 |
+| Throttle | 0.2 | 0.45 | 0.9 | 0.6 |
+
+| Event | Style | Rate | Catch force | Weight let go | Share caught | Fade in | Fade out | Keep going |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ABS | Pulse | 16 Hz | 0.8 | 0.8 | 0.4 | 30 ms | 100 ms | |
+| Wheel lock | Weight falls away | | | 0.85 | | 50 ms | 135 ms | |
+| TC | Pulse | 25 Hz | 0.55 | 0.6 | 0.5 | 10 ms | 60 ms | 100 ms |
+| Wheelspin | Pulse | 20 Hz | 0.6 | 0.7 | 0.4 | 18 ms | 100 ms | |
+
+Lock is felt from a braking slip of 0.3 and is full at 0.8; wheelspin from 0.2, full at 0.6. Slip effects fade out between 10 and 20 km/h.
+
+## Still open
+
+- **Wheel lock:** falling away or an 8 Hz pulse, on track.
+- **A full live drive** in ACE.
+- **Launches:** whether slip below 10 km/h is usable.
+- **Full press:** the ABS pulse eases from about 88% of the brake travel, because the weight there passes the catch force (see "At full press"). Any change goes at 100% only, much later.
