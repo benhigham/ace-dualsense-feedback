@@ -52,7 +52,7 @@ Eight writes from another program appeared about 7 s after the second rumble tes
 | --- | --- |
 | Quit from the menu | Released |
 | Window closed with the X | Released by the console close handler |
-| Killed, no cleanup | Stayed stiff while driving, until the controller was unplugged. Quitting ACE or Steam wasn't tried |
+| Killed, no cleanup | Stayed stiff through driving, quitting ACE and quitting Steam. Only unplugging the controller released them |
 | Killed, with a watchdog process | The watchdog released them 92 ms after the kill |
 
 The watchdog is a copy of the program started with `--watchdog`, which waits for the main process to end and then sends trigger-off.
