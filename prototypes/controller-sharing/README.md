@@ -1,6 +1,6 @@
 # Prototype: sharing the controller with ACE
 
-**Throwaway code.** It answers [issue #8](https://github.com/benhigham/ace-dualsense-feedback/issues/8): can our app write to a USB DualSense while ACE uses it through Steam Input, with no virtual controller?
+**Throwaway code.** Results: [FINDINGS.md](FINDINGS.md). It answers [issue #8](https://github.com/benhigham/ace-dualsense-feedback/issues/8): can our app write to a USB DualSense while ACE uses it through Steam Input, with no virtual controller?
 
 ## Build
 

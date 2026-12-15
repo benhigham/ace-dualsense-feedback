@@ -1,0 +1,8 @@
+0.068s 13:17:11.871 Running: programs [AssettoCorsaEVO.exe, GameBar.exe, GameBarFTServer.exe, GameBarPresenceWriter.exe, GameInputRawInputProxy.exe, GameInputRedistService.exe, XboxService.exe, gameoverlayui64.exe, steam.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+0.135s 13:17:11.938 Controller 1: DualSense, reports 64 in / 48 out, attached as HID\VID_054C&PID_0CE6&MI_03\8&F6B74CB&0&0000 < USB\VID_054C&PID_0CE6&MI_03\7&11BDA599&1&0003 < USB\VID_054C&PID_0CE6\6&28CF390B&0&7 < USB\ROOT_HUB30\5&201A262C&0&0
+0.138s 13:17:11.941 Firmware 0630
+0.143s 13:17:11.946 Controller connected. Active effects: L2 off, R2 off. Last signature: 00000000
+23.374s 13:17:35.177 === Test 2. Running: programs [AssettoCorsaEVO.exe, GameBar.exe, GameBarFTServer.exe, GameBarPresenceWriter.exe, GameInputRawInputProxy.exe, GameInputRedistService.exe, XboxService.exe, gameoverlayui64.exe, steam.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+23.386s 13:17:35.189 Wrote once: stiff brake, light throttle, magenta lightbar. Now only watching.
+23.572s 13:17:35.375 Found ACE's telemetry
+27.790s 13:17:39.593 Released the triggers from the window-close handler (event 2)

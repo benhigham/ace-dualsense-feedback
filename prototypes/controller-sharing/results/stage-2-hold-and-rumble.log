@@ -1,0 +1,135 @@
+0.059s 12:56:10.614 Running: programs [GameInputRawInputProxy.exe, GameInputRedistService.exe, XboxService.exe, steam.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+0.125s 12:56:10.677 Controller 1: DualSense, reports 64 in / 48 out, attached as HID\VID_054C&PID_0CE6&MI_03\8&F6B74CB&0&0000 < USB\VID_054C&PID_0CE6&MI_03\7&11BDA599&1&0003 < USB\VID_054C&PID_0CE6\6&28CF390B&0&7 < USB\ROOT_HUB30\5&201A262C&0&0
+0.129s 12:56:10.685 Firmware 0630
+0.130s 12:56:10.685 Controller connected. Active effects: L2 off, R2 off. Last signature: 00000000
+13.847s 12:56:24.401 === Test 2. Running: programs [GameInputRawInputProxy.exe, GameInputRedistService.exe, XboxService.exe, steam.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+13.858s 12:56:24.410 Wrote once: stiff brake, light throttle, magenta lightbar. Now only watching.
+42.052s 12:56:52.608 Another program wrote to the controller (signature 00000000)
+67.491s 12:57:18.048 Found ACE's telemetry
+241.973s 13:00:12.529 After 228 s: our effect was active in 100.0% of reports. Other writers seen 1, effect replaced 0 times. 250 input reports/s, 0 missed, longest gap 4.8 ms
+274.368s 13:00:44.923 Q: Was the brake still stiff at the end? Did it ever go soft? A: From what I could tell it was stiff the whole time
+293.070s 13:01:03.627 Q: What colour was the lightbar at the end, and when did it change? A: It started pink, it changed to blue when I launched ACE
+306.445s 13:01:16.999 === Test 2. Running: programs [GameBar.exe, GameBarFTServer.exe, GameInputRawInputProxy.exe, GameInputRedistService.exe, XboxService.exe, steam.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+306.454s 13:01:16.999 Wrote once: stiff brake, light throttle, magenta lightbar. Now only watching.
+318.442s 13:01:28.998 Another program wrote to the controller (signature 00000000)
+348.530s 13:01:59.087 Found ACE's telemetry
+446.652s 13:03:37.207 After 140 s: our effect was active in 100.0% of reports. Other writers seen 1, effect replaced 0 times. 250 input reports/s, 0 missed, longest gap 9.9 ms
+457.364s 13:03:47.920 Q: Was the brake still stiff at the end? Did it ever go soft? A: Stiff the entire test, it never went soft
+482.719s 13:04:13.274 Q: What colour was the lightbar at the end, and when did it change? A: It started pink, changed to blue when I launched ACE and stayed blue the entire time.
+501.974s 13:04:32.524 === Test 3. Running: programs [GameInputRawInputProxy.exe, GameInputRedistService.exe, XboxService.exe, steam.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+575.203s 13:05:45.760 Found ACE's telemetry
+604.623s 13:06:15.179 ** mute button pressed (marker)
+604.624s 13:06:15.181 [voice] Phase 1
+616.641s 13:06:27.197 [voice] Phase 2
+616.666s 13:06:27.223 Another program wrote to the controller (signature 00000000)
+617.690s 13:06:28.246 Another program wrote to the controller (signature 00000000) (+19 more)
+618.710s 13:06:29.266 Another program wrote to the controller (signature 00000000) (+16 more)
+619.738s 13:06:30.294 Another program wrote to the controller (signature 00000000) (+19 more)
+620.782s 13:06:31.338 Another program wrote to the controller (signature 00000000) (+19 more)
+621.834s 13:06:32.390 Another program wrote to the controller (signature 00000000) (+19 more)
+622.838s 13:06:33.394 Another program wrote to the controller (signature 00000000) (+18 more)
+623.862s 13:06:34.418 Another program wrote to the controller (signature 00000000) (+19 more)
+624.914s 13:06:35.470 Another program wrote to the controller (signature 00000000) (+19 more)
+625.942s 13:06:36.498 Another program wrote to the controller (signature 00000000) (+19 more)
+626.994s 13:06:37.550 Another program wrote to the controller (signature 00000000) (+19 more)
+628.046s 13:06:38.602 Another program wrote to the controller (signature 00000000) (+19 more)
+628.641s 13:06:39.198 [voice] Phase 3
+629.666s 13:06:40.222 Another program wrote to the controller (signature 00000000) (+12 more)
+630.690s 13:06:41.246 Another program wrote to the controller (signature 00000000)
+632.682s 13:06:43.238 Another program wrote to the controller (signature 00000000) (+1 more)
+634.673s 13:06:45.230 Another program wrote to the controller (signature 00000000) (+1 more)
+635.705s 13:06:46.261 Another program wrote to the controller (signature 00000000)
+637.677s 13:06:48.234 Another program wrote to the controller (signature 00000000) (+1 more)
+639.697s 13:06:50.254 Another program wrote to the controller (signature 00000000) (+1 more)
+640.641s 13:06:51.198 [voice] Phase 4
+640.717s 13:06:51.273 Another program wrote to the controller (signature 00000000) (+1 more)
+641.741s 13:06:52.297 Another program wrote to the controller (signature 00000000) (+19 more)
+642.769s 13:06:53.326 Another program wrote to the controller (signature 00000000) (+19 more)
+643.813s 13:06:54.369 Another program wrote to the controller (signature 00000000) (+19 more)
+644.857s 13:06:55.413 Another program wrote to the controller (signature 00000000) (+19 more)
+645.885s 13:06:56.441 Another program wrote to the controller (signature 00000000) (+19 more)
+646.909s 13:06:57.465 Another program wrote to the controller (signature 00000000) (+19 more)
+647.961s 13:06:58.517 Another program wrote to the controller (signature 00000000) (+19 more)
+648.993s 13:06:59.549 Another program wrote to the controller (signature 00000000) (+19 more)
+650.033s 13:07:00.588 Another program wrote to the controller (signature 00000000) (+19 more)
+651.073s 13:07:01.628 Another program wrote to the controller (signature 00000000) (+19 more)
+652.109s 13:07:02.664 Another program wrote to the controller (signature 00000000) (+19 more)
+652.645s 13:07:03.201 [voice] Phase 5
+653.684s 13:07:04.241 Another program wrote to the controller (signature 00000000) (+12 more)
+655.708s 13:07:06.265 Another program wrote to the controller (signature 00000000) (+1 more)
+657.708s 13:07:08.264 Another program wrote to the controller (signature 00000000) (+1 more)
+659.684s 13:07:10.241 Another program wrote to the controller (signature 00000000) (+1 more)
+660.692s 13:07:11.248 Another program wrote to the controller (signature 00000000)
+662.680s 13:07:13.236 Another program wrote to the controller (signature 00000000) (+1 more)
+663.696s 13:07:14.252 Another program wrote to the controller (signature 00000000)
+664.645s 13:07:15.202 [voice] Phase 6
+676.665s 13:07:27.221 [voice] Phase 7
+676.715s 13:07:27.271 Another program wrote to the controller (signature 00000000)
+677.731s 13:07:28.287 Another program wrote to the controller (signature 00000000) (+18 more)
+678.755s 13:07:29.312 Another program wrote to the controller (signature 00000000) (+19 more)
+679.803s 13:07:30.359 Another program wrote to the controller (signature 00000000) (+19 more)
+680.831s 13:07:31.387 Another program wrote to the controller (signature 00000000) (+19 more)
+681.863s 13:07:32.420 Another program wrote to the controller (signature 00000000) (+19 more)
+682.891s 13:07:33.447 Another program wrote to the controller (signature 00000000) (+19 more)
+683.915s 13:07:34.471 Another program wrote to the controller (signature 00000000) (+19 more)
+684.935s 13:07:35.491 Another program wrote to the controller (signature 00000000) (+19 more)
+685.943s 13:07:36.499 Another program wrote to the controller (signature 00000000) (+18 more)
+686.955s 13:07:37.511 Another program wrote to the controller (signature 00000000) (+19 more)
+687.999s 13:07:38.554 Another program wrote to the controller (signature 00000000) (+19 more)
+688.667s 13:07:39.223 [voice] Phase 8
+689.023s 13:07:39.579 Another program wrote to the controller (signature 00000000) (+19 more)
+690.059s 13:07:40.615 Another program wrote to the controller (signature 00000000) (+19 more)
+691.087s 13:07:41.643 Another program wrote to the controller (signature 00000000) (+19 more)
+692.119s 13:07:42.675 Another program wrote to the controller (signature 00000000) (+19 more)
+693.142s 13:07:43.698 Another program wrote to the controller (signature 00000000) (+18 more)
+694.170s 13:07:44.727 Another program wrote to the controller (signature 00000000) (+19 more)
+695.190s 13:07:45.747 Another program wrote to the controller (signature 00000000) (+18 more)
+696.218s 13:07:46.774 Another program wrote to the controller (signature 00000000) (+19 more)
+697.246s 13:07:47.803 Another program wrote to the controller (signature 00000000) (+19 more)
+698.278s 13:07:48.835 Another program wrote to the controller (signature 00000000) (+19 more)
+699.314s 13:07:49.870 Another program wrote to the controller (signature 00000000) (+19 more)
+700.354s 13:07:50.910 Another program wrote to the controller (signature 00000000) (+19 more)
+700.667s 13:07:51.224 [voice] Finished. You can stop.
+727.150s 13:08:17.706 Q: What were ACE's two vibration sliders set to? A: Vibrations and Rumble Effects were set to 100%
+750.750s 13:08:41.306 Q: Which phases felt wrong, and how? A: 4, 7, and 8. The rumble dropped out completely.
+761.618s 13:08:52.174 Q: Did ACE ever miss or delay a trigger, stick or button press? A: Not that I noticed.
+761.618s 13:08:52.174 Results, sending triggers only:
+761.618s 13:08:52.174   phase 1:   0 writes/s | mute presses 0 | shake  2024 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.2 ms
+761.618s 13:08:52.175   phase 2:  60 writes/s | mute presses 0 | shake   121 | other writers  228 | 250 input reports/s, 0 missed, longest gap 4.2 ms
+761.618s 13:08:52.175   phase 3:   1 writes/s | mute presses 0 | shake  2386 | other writers   12 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+761.618s 13:08:52.175   phase 4: 250 writes/s | mute presses 0 | shake   115 | other writers  232 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+761.618s 13:08:52.175   phase 5:   1 writes/s | mute presses 0 | shake  3055 | other writers   13 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+761.618s 13:08:52.175   phase 6:   0 writes/s | mute presses 0 | shake  3919 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+761.618s 13:08:52.175   phase 7: 250 writes/s | mute presses 0 | shake   108 | other writers  232 | 250 input reports/s, 0 missed, longest gap 4.2 ms
+761.619s 13:08:52.175   phase 8:  60 writes/s | mute presses 0 | shake    99 | other writers  231 | 250 input reports/s, 0 missed, longest gap 4.2 ms
+833.766s 13:10:04.323 === Test 3. Running: programs [AssettoCorsaEVO.exe, GameBar.exe, GameBarFTServer.exe, GameBarPresenceWriter.exe, GameInputRawInputProxy.exe, GameInputRedistService.exe, XboxService.exe, gameoverlayui64.exe, steam.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+833.858s 13:10:04.414 Found ACE's telemetry
+854.022s 13:10:24.579 ** mute button pressed (marker)
+854.033s 13:10:24.589 [voice] Phase 1
+861.306s 13:10:31.862 ** mute button pressed (marker)
+866.049s 13:10:36.606 [voice] Phase 2
+878.050s 13:10:48.606 [voice] Phase 3
+890.050s 13:11:00.606 [voice] Phase 4
+902.050s 13:11:12.607 [voice] Phase 5
+914.051s 13:11:24.607 [voice] Phase 6
+922.267s 13:11:32.823 ** mute button pressed (marker)
+926.059s 13:11:36.616 [voice] Phase 7
+938.060s 13:11:48.616 [voice] Phase 8
+950.060s 13:12:00.617 [voice] Finished. You can stop.
+957.357s 13:12:07.914 Another program wrote to the controller (signature 00000000) (+7 more)
+962.688s 13:12:13.244 Q: What were ACE's two vibration sliders set to? A: 0% for both
+993.723s 13:12:44.279 Q: Which phases felt wrong, and how? A: 1: no trigger resistance or vibration. 5: no vibration.
+998.614s 13:12:49.170 Q: Did ACE ever miss or delay a trigger, stick or button press? A: Not that I noticed.
+998.614s 13:12:49.170 Results, sending triggers + our own gentle, steady rumble:
+998.614s 13:12:49.170   phase 1:   0 writes/s | mute presses 1 | shake   122 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.2 ms
+998.614s 13:12:49.170   phase 2:  60 writes/s | mute presses 0 | shake  2529 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.2 ms
+998.614s 13:12:49.170   phase 3:   1 writes/s | mute presses 0 | shake  2533 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+998.614s 13:12:49.170   phase 4: 250 writes/s | mute presses 0 | shake  2538 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+998.614s 13:12:49.171   phase 5:   1 writes/s | mute presses 0 | shake  2476 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+998.614s 13:12:49.171   phase 6:   0 writes/s | mute presses 1 | shake   939 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+998.614s 13:12:49.171   phase 7: 250 writes/s | mute presses 0 | shake  2502 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+998.614s 13:12:49.171   phase 8:  60 writes/s | mute presses 0 | shake  2526 | other writers    0 | 250 input reports/s, 0 missed, longest gap 4.1 ms
+1058.375s 13:13:48.931 === Test 5. Running: programs [AssettoCorsaEVO.exe, GameBarPresenceWriter.exe, GameInputRawInputProxy.exe, GameInputRedistService.exe, XboxService.exe, gameoverlayui64.exe, steam.exe], services [XboxService running, XboxGipSvc stopped, GameInputSvc stopped, GameInputRedistService running, HidHide running, ViGEmBus running]
+1061.892s 13:13:52.448 Another program wrote to the controller (signature 00000000)
+1078.377s 13:14:08.933 [voice] Crashing now.
+1081.877s 13:14:12.434 Killing this process without any cleanup
