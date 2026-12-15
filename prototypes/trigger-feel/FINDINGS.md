@@ -1,6 +1,6 @@
 # Findings: what the triggers should feel like
 
-For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **Bench results are in.** Live ACE has only been tried in a few launches; a full live drive is still to come.
+For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **Resolved.** Tuned on the bench, then checked in live ACE.
 
 **Setup:** the maintainer's DualSense on USB (firmware 0630, per issue #8), on the Windows PC, using the bench mode with no game.
 
@@ -30,7 +30,7 @@ For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **
 ## Weight falling away
 
 - **Not felt at full press.** In a full-throttle launch in ACE, wheelspin set to "weight falls away" was felt as nothing; set to "pulses of weight" it was felt. The app did send the drop (throttle force 153 down to 73 of 255). The trigger is against its end stop, so less weight can't move the finger further. A pulse is felt because the weight returns on each beat and pushes the finger back up.
-- **So falling away only suits events where the pedal is part-way down,** such as wheel lock under braking.
+- **So falling away could only suit events where the pedal is part-way down,** such as wheel lock under braking. In ACE it wasn't felt well enough there either (see "Wheel lock"), so no event uses it.
 
 ## Launches
 
@@ -58,7 +58,7 @@ For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **
 
 ## Wheel lock
 
-- **Undecided.** Weight falling away fits if weight stands for grip. A slow 8 Hz pulse seems practical, and may make the limit easier to find. Needs track time.
+- **An 8 Hz pulse.** On the bench, weight falling away fitted the idea of weight as grip, and a slow pulse seemed more practical for finding the limit. In ACE, the weight falling away couldn't be felt well enough to be meaningful feedback, so lock pulses too.
 
 ## TC and wheelspin
 
@@ -70,7 +70,7 @@ For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **
 
 ## Chosen: "Held weight, pulsed events"
 
-Weight as a curve held in the controller; events as pulses of the app's 255-step force; the stronger event wins. Values (forces 0 to 1 of the trigger's maximum, positions 0 to 1 of travel):
+Weight as a curve held in the controller; events as pulses of the app's 255-step force; the stronger event wins. The one change from the preset: wheel lock pulses at 8 Hz instead of the weight falling away. Values (forces 0 to 1 of the trigger's maximum, positions 0 to 1 of travel):
 
 | | Start | Before wall | Wall at | End |
 | --- | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ Weight as a curve held in the controller; events as pulses of the app's 255-step
 | Event | Style | Rate | Catch force | Weight let go | Share caught | Fade in | Fade out | Keep going |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ABS | Pulse | 16 Hz | 0.8 | 0.8 | 0.4 | 30 ms | 100 ms | |
-| Wheel lock | Weight falls away | | | 0.85 | | 50 ms | 135 ms | |
+| Wheel lock | Pulse | 8 Hz | 0.8 | 0.85 | 0.4 | 50 ms | 135 ms | |
 | TC | Pulse | 25 Hz | 0.55 | 0.6 | 0.5 | 10 ms | 60 ms | 100 ms |
 | Wheelspin | Pulse | 20 Hz | 0.6 | 0.7 | 0.4 | 18 ms | 100 ms | |
 
@@ -88,7 +88,7 @@ Lock is felt from a braking slip of 0.3 and is full at 0.8; wheelspin from 0.2, 
 
 ## Still open
 
-- **Wheel lock:** falling away or an 8 Hz pulse, on track.
-- **A full live drive** in ACE.
+- **Wheel lock's other values** (catch, let go, share caught) are the preset's; only the style and rate were chosen in ACE.
+- **Pulses depend on the unofficial mode `0x01`,** which Sony could change.
 - **Launches:** whether slip below 10 km/h is usable.
 - **Full press:** the ABS pulse eases from about 88% of the brake travel, because the weight there passes the catch force (see "At full press"). Any change goes at 100% only, much later.
