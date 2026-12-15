@@ -2,6 +2,7 @@
 //!
 //! Run `trigger-feel.exe`. It opens a page at http://127.0.0.1:8737 to tune the feel while you hold
 //! the controller. `--sim` fakes a controller, so the page can be tried with no hardware (and on Linux).
+//! `--port N` serves the page on another port.
 //! Only `feel.rs` is meant to outlive this prototype.
 
 mod feel;
@@ -16,7 +17,6 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const ADDR: &str = "127.0.0.1:8737";
 const PRESETS_FILE: &str = "trigger-feel-presets.json";
 const PAGE: &str = include_str!("page.html");
 
@@ -94,7 +94,7 @@ fn ev(style: Style, hz: f32, peak: f32, peak_end: f32, drop: f32, duty: f32, att
 
 /// Starting points for the comparisons the ticket asks for. Numbers from the existing-apps research.
 fn builtin_presets() -> Vec<Preset> {
-    let a = Params::default();
+    let a = Params { steps: Steps::Fine, ..Params::default() };
     let acc = Params {
         coincide: Coincide::Priority,
         brake: Curve { start: 0.375, before_wall: 0.875, wall_at: 0.78, end: 1.0, strength: 1.0 },
@@ -387,8 +387,8 @@ fn control_loop() {
 
 // ---------- The page ----------
 
-fn serve() {
-    let server = tiny_http::Server::http(ADDR).expect("port 8737 is busy: is the prototype already running?");
+fn serve(addr: &str) {
+    let server = tiny_http::Server::http(addr).expect("the port is busy: is the prototype already running?");
     let json = |v: String| {
         tiny_http::Response::from_string(v)
             .with_header("Content-Type: application/json".parse::<tiny_http::Header>().unwrap())
@@ -496,9 +496,11 @@ fn main() {
         *app().voice.lock().unwrap() = Some(win::speaker());
     }
     std::thread::spawn(control_loop);
-    let url = format!("http://{ADDR}");
+    let port = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).map_or("8737", |p| p.as_str());
+    let addr = format!("127.0.0.1:{port}");
+    let url = format!("http://{addr}");
     println!("Open {url} to tune the triggers. Close this window to quit; the triggers are released.");
     #[cfg(windows)]
     win::open_browser(&url);
-    serve();
+    serve(&addr);
 }

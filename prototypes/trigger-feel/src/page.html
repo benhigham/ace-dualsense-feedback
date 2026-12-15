@@ -176,7 +176,8 @@ function renderSettings(data) {
   w.append(
     select(P, 'weight_mode', 'How weight is made', { Held: 'Curve held in the controller', Follow: 'Force the app updates as the trigger moves' }, () => { push(); renderSettings({ settings: S, presets: data.presets, version }); }),
   );
-  if (P.weight_mode === 'Follow') w.append(select(P, 'steps', 'Force steps', { Zones: '8 steps (official mode)', Fine: '255 steps (unofficial mode)' }));
+  w.append(select(P, 'steps', P.weight_mode === 'Follow' ? 'Force steps' : 'Force steps while an event pulses', { Zones: '8 steps (official mode)', Fine: '255 steps (unofficial mode)' }));
+  if (P.weight_mode === 'Held') w.append(el('p', { className: 'hint', textContent: 'A still finger can\'t feel a held curve change, so while an event pulses or falls away, the app takes over the force. Notice any bump as it does.' }));
   for (const side of ['brake', 'throttle']) {
     w.append(el('h3', { textContent: side === 'brake' ? 'Brake (L2)' : 'Throttle (R2)' }));
     for (const [k, label, min, max, step] of CURVE) w.append(slider(P[side], k, label, min, max, step));

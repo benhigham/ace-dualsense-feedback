@@ -310,12 +310,16 @@ impl Feel {
                 }
             }
         };
+        // Issue #9, on hardware: changing a held curve's strengths isn't felt by a still finger
+        // (only heard), while the app-updated force physically moves the trigger. So a held curve
+        // hands over to the app's force for as long as a pulse or fall-away event owns the trigger.
+        let handover = owner.is_some_and(|i| matches!(events[i].style, Style::Pulse | Style::FallAway));
         match p.weight_mode {
-            WeightMode::Held => {
+            WeightMode::Held if !handover => {
                 let zones: [f32; 10] = std::array::from_fn(|n| shape(curve.at(n as f32 / 9.0)));
                 TriggerOut { effect: weight(zones.map(q8)), kind: "weight", owner: name, zones }
             }
-            WeightMode::Follow => {
+            WeightMode::Held | WeightMode::Follow => {
                 let f = shape(curve.at(pos));
                 let effect = match p.steps {
                     Steps::Zones => weight([q8(f); 10]),
