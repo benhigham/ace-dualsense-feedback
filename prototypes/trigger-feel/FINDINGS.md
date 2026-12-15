@@ -19,8 +19,13 @@ For [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9). **
 
 ## At full press
 
-- **Gamepad Assist's events are subtler at full press,** and the maintainer prefers that. The ACC-style vibration grows with travel and keeps hammering at 100%.
-- **The reasoning:** at 100% throttle the driver means it, and wants to know about wheelspin, but doesn't need an aggressive reminder.
+- **Gamepad Assist's pulses are subtler at 100%, and that is fine as it is.** The ACC-style vibration grows with travel and keeps hammering at 100%. The reason the maintainer gave: at full throttle the driver means it, and wants to know about wheelspin without an aggressive reminder.
+- **Don't fade events over the last part of the travel.** Any change belongs at 100% only, and is fine tuning for much later.
+- **Where the subtlety comes from:** a catch rises to a fixed force. Once the resting weight is above that force, the catch adds nothing and the pulse only lets go. In Gamepad Assist that happens only in the last few percent of the wall. In "Held weight, pulsed events" (catch 0.85) it spread over the last tenth of the brake travel, and felt like a step back.
+
+## Held curve steps
+
+- **The held curve's steps are felt as events.** The controller holds 10 zones of 8 strengths each. Crossing into a new zone feels as if something has happened to the car. The hardware can't make it smoother. Only the app-updated force, with 255 steps, gives a smooth gradient.
 
 ## Still to settle
 
