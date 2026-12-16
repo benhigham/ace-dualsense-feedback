@@ -92,3 +92,54 @@ Lock is felt from a braking slip of 0.3 and is full at 0.8; wheelspin from 0.2, 
 - **Pulses depend on the unofficial mode `0x01`,** which Sony could change.
 - **Launches:** whether slip below 10 km/h is usable.
 - **Full press:** the ABS pulse eases from about 88% of the brake travel, because the weight there passes the catch force (see "At full press"). Any change goes at 100% only, much later.
+
+# Issue #15: without the force mode
+
+For [issue #15](https://github.com/benhigham/ace-dualsense-feedback/issues/15). **Resolved.** Same controller (firmware 0630, USB), bench only. Raw results: the readback sequence run twice (hands off, then triggers held lightly) and notes on each fallback preset.
+
+## What the controller reports
+
+| Sent | Effect (byte 48) | Felt, trigger held |
+| --- | --- | --- |
+| Off `0x05` | 0 | No weight |
+| Zero `0x00` | 0 | No weight |
+| Held weight `0x21` | 1 | Weight |
+| Force mode `0x01` | **0** | Weight |
+| Force mode pulsing `0x01` | **0** | Weight, pulsing |
+| Unknown `0x07` | **0**, from 1 after held weight | No weight: the previous weight is gone |
+| Vibration `0x26` | 3 | Vibration |
+
+- **`0x01` reads as off**, as documented. Nothing in byte 48 says it is running.
+- **An unknown mode is treated as Off, not ignored.** After held weight, `0x07` drops the effect to 0 and the weight goes. So "`0x01` running" and "`0x01` not understood" read the same. The research's "stays at 1, so ignored" outcome doesn't happen.
+- **The status nibble (bytes 42/43) says nothing useful.** It read 1 for Off, held weight, `0x01` and `0x07` alike, hands off or held. Hands off, it read 0 after vibration until the next held weight.
+- **Wobble is the only positive signal.** With a finger on the trigger, `0x01` pulsing at 8 Hz (strength 0.6, letting go to a fifth) moved it 12-15 of 255 in half a second. Held weight or still `0x01`: 1-2. Vibration also wobbles (27-35), so wobble proves the trigger is moving, not which mode moved it. Hands off, nothing wobbles.
+- **A firmware that dropped `0x01` would probably behave like `0x07`** (inferred): each event would make the trigger go slack. That would be felt, not silent.
+
+## Official-only fallbacks
+
+| Preset | Felt |
+| --- | --- |
+| Vibration (`0x26` for the event) | No weight, more aggressive movement than pulsed weight |
+| Gaps of Off (15 ms per beat) | Like vibration on the brake. Not felt on the throttle: the weight drops away, though the controller is heard working. Wheelspin only came through above 90% |
+| Vibration bursts (20 ms of 60 Hz per beat) | **Keeps the weight.** Closest to pulsed weight, but subtler: it taps the finger "like knocking on a door rather than pushing on it" |
+| Power pulses (byte 37, 8 of 10, half of each beat) | **Nothing felt** on any event |
+| ABS in the grips | Viable for ABS and doesn't interrupt the trigger travel, but would get muddied with surface feedback in the grips (kerbs, grass, gravel) |
+
+Per event:
+
+- **ABS:** bursts. Vibration is too aggressive.
+- **TC:** bursts. Vibration was OK but slightly too aggressive, since the weight drops away.
+- **Wheel lock:** vibration, with bursts close. Vibration gives a better sense of the wall and a more dramatic arrival at lock; bursts keep the weight, which makes modulating easier.
+- **Wheelspin:** vibration. Bursts feel good as an escalation of TC but may be too subtle; vibration gives a better gradient and a more dramatic weight drop.
+
+This matches issue #9: vibration suits events to avoid, and pulses or weight-keeping beats suit events that help.
+
+## Chosen
+
+- **Fallback, per event:** ABS and TC as vibration bursts over the held curve; wheel lock and wheelspin as vibration. No grips, no gaps of Off, no power pulses.
+- **No automatic switch.** Default to `0x01` pulses. The readback can only prove the path (a `0x21` reads 1 and our timestamp comes back), not the mode. A setting chooses pulses or official only, and a guided trigger test (hold the trigger; the app pulses and looks for wobble) is the only proof. It offers the switch if no wobble is seen.
+
+## Still open
+
+- **Fallback values are untuned:** bursts are 20 ms of 60 Hz at full strength; vibration is 0.9 flat along the travel. Not driven in ACE.
+- **The trigger test's threshold:** measured only at 8 Hz with a deep let-go. Noise was 1-2 with weight, but up to 11 with no weight while the hand settled.
