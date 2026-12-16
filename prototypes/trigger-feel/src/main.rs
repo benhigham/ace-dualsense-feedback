@@ -1,4 +1,6 @@
 //! PROTOTYPE, throwaway. Answers issue #9: what should the brake and throttle triggers feel like?
+//! Extended for issue #15: what trigger events feel like without the unofficial mode 0x01, and
+//! what the controller reports back about it (the **Probe** source).
 //!
 //! Run `trigger-feel.exe`. It opens a page at http://127.0.0.1:8737 to tune the feel while you hold
 //! the controller. `--sim` fakes a controller, so the page can be tried with no hardware (and on Linux).
@@ -11,7 +13,7 @@ mod report;
 mod win;
 
 use feel::{Coincide, Curve, Event, Feel, Params, Steps, Style, Telemetry, WeightMode};
-use report::{Input, Out, TAG, TAG_MASK};
+use report::{Input, OFF, Out, TAG, TAG_MASK};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
@@ -34,7 +36,93 @@ enum Source {
     Bench,
     /// ACE's telemetry.
     Live,
+    /// Issue #15: raw trigger modes, to see what the controller reports back.
+    Probe,
 }
+
+/// Modes the probe can send. Never 0xFC-0xFE: they corrupt the trigger state until a reset.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+enum Raw {
+    /// Official Off, 0x05.
+    Off,
+    /// 0x00, which pydualsense sends as Off.
+    Zero,
+    /// Official feedback 0x21, the same strength in every zone.
+    Weight,
+    /// Unofficial 0x01 from the top of the travel.
+    Force,
+    /// 0x01 switching between full and a fifth of the strength, at the probe rate.
+    ForcePulse,
+    /// 0x07, a mode no source lists, with all parameters 0. What a dropped 0x01 might look like.
+    Unknown7,
+    /// Official vibration 0x26 at 20 Hz.
+    Vibrate,
+}
+
+impl Raw {
+    fn name(self) -> &'static str {
+        match self {
+            Raw::Off => "off",
+            Raw::Zero => "zero mode",
+            Raw::Weight => "held weight",
+            Raw::Force => "force mode",
+            Raw::ForcePulse => "force mode pulsing",
+            Raw::Unknown7 => "unknown mode seven",
+            Raw::Vibrate => "vibration",
+        }
+    }
+    fn effect(self, strength: f32, phase: f32) -> [u8; 11] {
+        let s8 = ((strength * 8.0).round() as u8).clamp(1, 8);
+        let s255 = (strength * 255.0).round() as u8;
+        match self {
+            Raw::Off => OFF,
+            Raw::Zero => [0; 11],
+            Raw::Weight => report::weight([s8; 10]),
+            Raw::Force => report::simple_feedback(s255),
+            Raw::ForcePulse => report::simple_feedback(if phase < 0.4 { s255 } else { s255 / 5 }),
+            Raw::Unknown7 => [0x07, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            Raw::Vibrate => report::vibrate([s8; 10], 20),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct Probe {
+    left: Raw,
+    right: Raw,
+    strength: f32,
+    hz: f32,
+}
+
+impl Default for Probe {
+    fn default() -> Self {
+        Probe { left: Raw::Off, right: Raw::Off, strength: 0.6, hz: 8.0 }
+    }
+}
+
+/// The scripted readback sequence: each step goes to both triggers. Covers every transition the
+/// startup check needs: into and out of 0x01, and an unknown mode after each kind of effect.
+const SEQUENCE: [Raw; 17] = [
+    Raw::Off,
+    Raw::Weight,
+    Raw::Force,
+    Raw::ForcePulse,
+    Raw::Weight,
+    Raw::Unknown7,
+    Raw::Off,
+    Raw::Unknown7,
+    Raw::Force,
+    Raw::Unknown7,
+    Raw::Vibrate,
+    Raw::Force,
+    Raw::Zero,
+    Raw::Weight,
+    Raw::Zero,
+    Raw::Unknown7,
+    Raw::Off,
+];
+const STEP: Duration = Duration::from_millis(2500);
 
 /// Made-up telemetry for the desk. Each event happens once its trigger passes `*_at` (0 to 1).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -80,6 +168,11 @@ struct Settings {
     params: Params,
     /// Triggers off, for comparing with no feedback at all.
     release: bool,
+    #[serde(default)]
+    probe: Probe,
+    /// Presets the mute button cycles through. Empty: all of them.
+    #[serde(default)]
+    cycle: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -89,7 +182,36 @@ struct Preset {
 }
 
 fn ev(style: Style, hz: f32, peak: f32, peak_end: f32, drop: f32, duty: f32, attack: f32, release: f32, hold: f32) -> Event {
-    Event { style, hz, peak, peak_end, drop, duty, attack_ms: attack, release_ms: release, hold_ms: hold }
+    Event { style, hz, peak, peak_end, drop, duty, attack_ms: attack, release_ms: release, hold_ms: hold, ..Event::default() }
+}
+
+/// Issue #15: the chosen preset, with every event made by official modes only. Rates, fades and
+/// thresholds stay as chosen in issue #9, so only how the beat is made changes.
+fn fallback(style: Style, f: impl Fn(&mut Event)) -> Params {
+    let mut p = Params::default();
+    for e in [&mut p.abs, &mut p.lock, &mut p.tc, &mut p.spin] {
+        e.style = style;
+        f(e);
+    }
+    p
+}
+
+const REFERENCE: &str = "Held weight, pulsed events";
+
+fn fallback_presets() -> Vec<Preset> {
+    let vib = fallback(Style::Vibrate, |e| (e.peak, e.peak_end) = (0.9, 0.9));
+    let mut grips = vib.clone();
+    grips.abs = ev(Style::Grips, 16.0, 0.5, 0.5, 0.0, 0.4, 30.0, 100.0, 0.0);
+    vec![
+        Preset { name: "Fallback: vibration".into(), params: vib },
+        Preset { name: "Fallback: gaps of off".into(), params: fallback(Style::OffGap, |e| e.gap_ms = 15.0) },
+        Preset {
+            name: "Fallback: vibration bursts".into(),
+            params: fallback(Style::BurstGap, |e| (e.gap_ms, e.burst_hz, e.peak) = (20.0, 60.0, 1.0)),
+        },
+        Preset { name: "Fallback: power pulses".into(), params: fallback(Style::PowerPulse, |e| (e.drop, e.duty) = (0.8, 0.5)) },
+        Preset { name: "Fallback: ABS in the grips".into(), params: grips },
+    ]
 }
 
 /// Starting points for the comparisons the ticket asks for. Numbers from the existing-apps research.
@@ -123,11 +245,14 @@ fn builtin_presets() -> Vec<Preset> {
         ..Params::default()
     };
     vec![
-        Preset { name: "Held weight, pulsed events".into(), params: a },
+        Preset { name: REFERENCE.into(), params: a },
         Preset { name: "Like the ACC app".into(), params: acc },
         Preset { name: "Like Gamepad Assist".into(), params: assist },
         Preset { name: "Weight with grip buzz".into(), params: grips },
     ]
+    .into_iter()
+    .chain(fallback_presets())
+    .collect()
 }
 
 // ---------- Shared state ----------
@@ -143,6 +268,15 @@ struct View {
     writes_per_s: u32,
     /// What the controller says its triggers are doing, from input byte 48.
     active: String,
+    /// Input bytes 43 (L2) and 42 (R2), 48, decoded.
+    readback: Readback,
+    /// Peak-to-peak trigger movement over the last half second, 0-255: L2, R2.
+    wobble: (u8, u8),
+    /// Changes in what the controller reports, newest last.
+    log: Vec<String>,
+    /// The readback sequence: the step running (or None), and a line per finished step.
+    sequence_step: Option<usize>,
+    sequence: Vec<String>,
     other_writers: u32,
     preset: String,
     changed: bool,
@@ -150,8 +284,40 @@ struct View {
     version: u64,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+struct Readback {
+    /// Active effect, byte 48: 0 off, 1 feedback, 2 weapon, 3 vibration.
+    effect_l: u8,
+    effect_r: u8,
+    /// Trigger status, high nibble of bytes 43 and 42.
+    status_l: u8,
+    status_r: u8,
+    /// Stop location, low nibble: the zone the trigger is in.
+    stop_l: u8,
+    stop_r: u8,
+}
+
+impl Readback {
+    fn of(i: &Input) -> Self {
+        Readback {
+            effect_l: i.effect >> 4,
+            effect_r: i.effect & 15,
+            status_l: i.status_l >> 4,
+            status_r: i.status_r >> 4,
+            stop_l: i.status_l & 15,
+            stop_r: i.status_r & 15,
+        }
+    }
+    /// The part that says what the effect is doing, not where the trigger is.
+    fn state(&self) -> String {
+        format!("effect L{} R{}, status L{} R{}", self.effect_l, self.effect_r, self.status_l, self.status_r)
+    }
+}
+
 struct App {
     sim: bool,
+    /// When the readback sequence started, or None.
+    sequence: Mutex<Option<Instant>>,
     settings: Mutex<Settings>,
     presets: Mutex<Vec<Preset>>,
     preset: Mutex<(String, bool)>, // name, changed since loaded
@@ -183,7 +349,15 @@ fn load_preset(name: &str) -> bool {
 
 /// The mute button: load the next preset and say its name.
 fn next_preset() {
-    let names: Vec<String> = app().presets.lock().unwrap().iter().map(|p| p.name.clone()).collect();
+    let cycle = app().settings.lock().unwrap().cycle.clone();
+    let names: Vec<String> = app()
+        .presets
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| p.name.clone())
+        .filter(|n| cycle.is_empty() || cycle.contains(n))
+        .collect();
     if names.is_empty() {
         return;
     }
@@ -263,15 +437,18 @@ impl Controller for Sim {
         std::thread::sleep(Duration::from_millis(4));
         let t = self.start.elapsed().as_secs_f32();
         let tri = |period: f32| 1.0 - (2.0 * (t / period).fract() - 1.0).abs();
-        Ok(Input { l2: (tri(5.0) * 255.0) as u8, r2: (tri(3.0) * 255.0) as u8, mute: false, echo: self.echo, effect: self.effect })
+        Ok(Input { l2: (tri(5.0) * 255.0) as u8, r2: (tri(3.0) * 255.0) as u8, mute: false, echo: self.echo, effect: self.effect, ..Default::default() })
     }
     fn write(&mut self, out: &Out) -> Result<(), String> {
-        let id = |e: &[u8; 11]| match e[0] {
-            0x21 | 0x01 => 1,
+        // As documented: 0x01 reads as off, and an unknown mode is assumed ignored.
+        let id = |e: &[u8; 11], was: u8| match e[0] {
+            0x21 => 1,
+            0x25 => 2,
             0x26 => 3,
-            _ => 0,
+            0x01 | 0x05 | 0x00 => 0,
+            _ => was,
         };
-        self.effect = id(&out.left) << 4 | id(&out.right);
+        self.effect = id(&out.left, self.effect >> 4) << 4 | id(&out.right, self.effect & 15);
         self.echo = out.tag;
         Ok(())
     }
@@ -315,6 +492,10 @@ fn control_loop() {
         let (mut last_sent, mut last_write) = (None, Instant::now() - Duration::from_secs(10));
         let (mut last_tick, mut prev) = (Instant::now(), Input::default());
         let (mut tag, mut writes, mut second, mut rate, mut other) = (0u32, 0u32, Instant::now(), 0u32, 0u32);
+        let start = Instant::now();
+        let (mut log, mut last_rb, mut last_sent_modes) = (Vec::<String>::new(), None, (0u8, 0u8));
+        let mut history = std::collections::VecDeque::<(u8, u8)>::new();
+        let (mut probe_phase, mut seq_step, mut seq_seen, mut seq_lines) = (0.0f32, None::<usize>, Vec::<String>::new(), Vec::<String>::new());
         loop {
             let input = match pad.read() {
                 Ok(i) => i,
@@ -335,14 +516,74 @@ fn control_loop() {
 
             let s = a.settings.lock().unwrap().clone();
             let (l2, r2) = (input.l2 as f32 / 255.0, input.r2 as f32 / 255.0);
+            history.push_back((input.l2, input.r2));
+            if history.len() > 125 {
+                history.pop_front();
+            }
+            let span = |f: fn(&(u8, u8)) -> u8| {
+                let v = history.iter().map(f);
+                v.clone().max().unwrap_or(0) - v.min().unwrap_or(0)
+            };
+            let wobble = (span(|h| h.0), span(|h| h.1));
+            let rb = Readback::of(&input);
+
+            // The readback sequence: each step for STEP, both triggers, announced by voice.
+            let seq = if s.source == Source::Probe { *a.sequence.lock().unwrap() } else { None };
+            let now_step = seq.map(|t| (t.elapsed().as_millis() / STEP.as_millis()) as usize);
+            if now_step != seq_step {
+                if let Some(i) = seq_step.filter(|&i| i < SEQUENCE.len()) {
+                    seq_lines.push(format!(
+                        "{:>2}. {:<20} end: {}; seen: {}; wobble L{} R{}",
+                        i + 1,
+                        SEQUENCE[i].name(),
+                        rb.state(),
+                        seq_seen.join(" | "),
+                        wobble.0,
+                        wobble.1
+                    ));
+                }
+                seq_seen.clear();
+                if now_step == Some(0) {
+                    seq_lines.clear();
+                }
+                match now_step {
+                    Some(i) if i < SEQUENCE.len() => say(SEQUENCE[i].name()),
+                    Some(_) => {
+                        *a.sequence.lock().unwrap() = None;
+                        say("sequence done");
+                    }
+                    None => {}
+                }
+                seq_step = now_step.filter(|&i| i < SEQUENCE.len());
+            }
+            if seq_step.is_some() && !seq_seen.contains(&rb.state()) {
+                seq_seen.push(rb.state());
+            }
+
             let (tele, status) = match s.source {
                 Source::Bench => (Some(s.bench.telemetry(l2, r2)), "bench".to_string()),
                 Source::Live => live.read(),
+                Source::Probe => (None, "probe".to_string()),
             };
             let (out, report) = match tele {
+                _ if s.source == Source::Probe && !s.release => {
+                    feel.reset();
+                    probe_phase = (probe_phase + dt * s.probe.hz.max(0.0)).fract();
+                    let (l, r) = match seq_step {
+                        Some(i) => (SEQUENCE[i], SEQUENCE[i]),
+                        None => (s.probe.left, s.probe.right),
+                    };
+                    let (le, re) = (l.effect(s.probe.strength, probe_phase), r.effect(s.probe.strength, probe_phase));
+                    let o = feel::Out {
+                        left: feel::TriggerOut { effect: le, kind: l.name(), ..Default::default() },
+                        right: feel::TriggerOut { effect: re, kind: r.name(), ..Default::default() },
+                        ..Default::default()
+                    };
+                    (o, Out::full(le, re, 0).trigger_reduction(0))
+                }
                 Some(t) if !s.release => {
                     let o = feel.step(&s.params, &t, l2, r2, dt);
-                    let r = Out::full(o.left.effect, o.right.effect, o.motor);
+                    let r = Out::full(o.left.effect, o.right.effect, o.motor).trigger_reduction(o.reduction);
                     (o, r)
                 }
                 _ => {
@@ -350,6 +591,21 @@ fn control_loop() {
                     (feel::Out::default(), Out::released())
                 }
             };
+
+            // Log every change in what we send (mode bytes) and what the controller reports.
+            let ms = start.elapsed().as_millis();
+            let modes = (report.left[0], report.right[0]);
+            if modes != last_sent_modes {
+                last_sent_modes = modes;
+                log.push(format!("{ms:>7} ms  sent   L 0x{:02X} R 0x{:02X}", modes.0, modes.1));
+            }
+            if last_rb.map(|r: Readback| r.state()) != Some(rb.state()) {
+                last_rb = Some(rb);
+                log.push(format!("{ms:>7} ms  reads  {}", rb.state()));
+            }
+            if log.len() > 60 {
+                log.drain(..log.len() - 60);
+            }
             // Write when something changed, and at least once a second: rumble stops by itself
             // after about 5.5 s without a refresh (issue #8).
             if last_sent != Some(report.bytes()) || last_write.elapsed() > Duration::from_secs(1) {
@@ -375,6 +631,11 @@ fn control_loop() {
                 out,
                 writes_per_s: rate,
                 active: effects(input.effect),
+                readback: rb,
+                wobble,
+                log: log.clone(),
+                sequence_step: seq_step,
+                sequence: seq_lines.clone(),
                 other_writers: other,
                 preset,
                 changed,
@@ -448,6 +709,11 @@ fn serve(addr: &str) {
                 a.version.fetch_add(1, SeqCst);
                 json("{}".into())
             }
+            (_, "/sequence") => {
+                let mut seq = a.sequence.lock().unwrap();
+                *seq = if seq.is_some() { None } else { Some(Instant::now()) };
+                json("{}".into())
+            }
             (_, "/preset/delete") => {
                 if let Ok(Name { name }) = serde_json::from_str::<Name>(&body) {
                     a.presets.lock().unwrap().retain(|p| p.name != name);
@@ -470,15 +736,32 @@ fn main() {
     }
     let sim = args.iter().any(|a| a == "--sim");
 
-    let presets = std::fs::read_to_string(PRESETS_FILE)
+    let mut presets = std::fs::read_to_string(PRESETS_FILE)
         .ok()
         .and_then(|s| serde_json::from_str::<Vec<Preset>>(&s).ok())
         .filter(|p| !p.is_empty())
         .unwrap_or_else(builtin_presets);
-    let first = presets[0].clone();
+    // Issue #15: add the fallback presets to a saved file that predates them.
+    for f in fallback_presets() {
+        if !presets.iter().any(|p| p.name == f.name) {
+            presets.push(f);
+        }
+    }
+    // The mute button starts by cycling the chosen preset and the fallbacks.
+    let cycle: Vec<String> =
+        presets.iter().map(|p| p.name.clone()).filter(|n| n == REFERENCE || n.starts_with("Fallback")).collect();
+    let first = presets.iter().find(|p| p.name == REFERENCE).unwrap_or(&presets[0]).clone();
     let _ = APP.set(App {
         sim,
-        settings: Mutex::new(Settings { source: Source::Bench, bench: Bench::default(), params: first.params, release: false }),
+        sequence: Mutex::new(None),
+        settings: Mutex::new(Settings {
+            source: Source::Bench,
+            bench: Bench::default(),
+            params: first.params,
+            release: false,
+            probe: Probe::default(),
+            cycle,
+        }),
         presets: Mutex::new(presets),
         preset: Mutex::new((first.name, false)),
         version: AtomicU64::new(1),
@@ -486,7 +769,7 @@ fn main() {
         voice: Mutex::new(None),
     });
 
-    println!("PROTOTYPE for issue #9: trigger feel. Throwaway code.");
+    println!("PROTOTYPE for issues #9 and #15: trigger feel. Throwaway code.");
     #[cfg(windows)]
     {
         win::console_setup();

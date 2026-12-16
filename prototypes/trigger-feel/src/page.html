@@ -41,18 +41,26 @@
   .seg button { border: 0; border-radius: 0; }
   .seg button.on { background: var(--accent); color: #fff; }
   textarea { width: 100%; height: 160px; font: 12px ui-monospace, Consolas, monospace; }
+  pre.log { max-height: 260px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; margin: 6px 0; white-space: pre; }
+  .cycle { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 6px; font-size: 13px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Trigger feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issue #9</span></h1>
-  <p class="question">What should the brake (L2) and throttle (R2) feel like? Compare how weight is made, how ABS, wheel lock, traction control and wheelspin feel, and what happens when they coincide. Hold the controller; every change applies at once.</p>
+  <h1>Trigger feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issues #9 and #15</span></h1>
+  <p class="question">Issue #15: what should trigger events feel like without the unofficial force mode (0x01), and can the controller tell us whether that mode took? Compare the <b>Fallback</b> presets with <b>Held weight, pulsed events</b> on the bench, and use <b>Probe</b> to see what the controller reports. Hold the controller; every change applies at once.</p>
   <div class="status" id="status"></div>
 </header>
 <main>
   <section>
     <div class="card" id="trig-l"></div>
     <div class="card" id="trig-r"></div>
+    <div class="card">
+      <h2>What the controller reports</h2>
+      <div id="readback"></div>
+      <pre class="log" id="log"></pre>
+      <p class="hint">Every change in the mode bytes sent and in input bytes 48 (effect: 0 off, 1 feedback, 2 weapon, 3 vibration) and 42/43 (status, high nibble). <b>Wobble</b> is how far each trigger moved in the last half second, 0-255: a 0x01 pulse moves a lightly held trigger.</p>
+    </div>
     <div class="card">
       <h2>Telemetry the triggers see</h2>
       <div class="tele" id="tele"></div>
@@ -73,7 +81,8 @@
         <button id="preset-save" class="primary">Save as</button>
         <button id="preset-delete">Delete</button>
       </div>
-      <p class="hint">The controller's <b>mute button</b> loads the next preset and a voice says its name, so you can compare while driving. Unsaved changes are lost when it does. Presets are kept in trigger-feel-presets.json next to the program.</p>
+      <div class="cycle" id="cycle"></div>
+      <p class="hint">The controller's <b>mute button</b> loads the next ticked preset and a voice says its name, so you can compare while driving. Unsaved changes are lost when it does. Presets are kept in trigger-feel-presets.json next to the program.</p>
       <label style="display:block;margin-top:10px"><input type="checkbox" id="release"> Triggers off (no feedback at all, for comparison)</label>
     </div>
     <div class="card" id="weight"></div>
@@ -99,13 +108,17 @@ const CURVE = [
   ['end', 'Force at full press', 0, 1, .01],
   ['strength', 'Overall strength', 0, 1.5, .01],
 ];
-const STYLES = { Off: 'Off', Pulse: 'Pulses of weight', Vibrate: 'Vibration along the travel', FallAway: 'Weight falls away', Grips: 'Trigger keeps weight, grips buzz' };
+const STYLES = { Off: 'Off', Pulse: 'Pulses of weight (unofficial 0x01)', Vibrate: 'Vibration along the travel', FallAway: 'Weight falls away (unofficial 0x01)', Grips: 'Trigger keeps weight, grips buzz',
+  OffGap: 'Held weight, a gap of Off in each beat', BurstGap: 'Held weight, a vibration burst in each beat', PowerPulse: 'Held weight, strength reduction pulses' };
+const RAW = { Off: 'Off (0x05)', Zero: 'Zero (0x00)', Weight: 'Held weight (0x21)', Force: 'Force mode (0x01)', ForcePulse: 'Force mode pulsing (0x01)', Unknown7: 'Unknown mode (0x07)', Vibrate: 'Vibration (0x26)' };
 const EVENT = [
-  ['hz', 'Beats per second (Hz)', 0, 60, 1, ['Pulse', 'Vibrate', 'Grips']],
-  ['peak', { Pulse: 'Force at each catch', Vibrate: 'Strength at the top', Grips: 'Grip strength' }, 0, 1, .01, ['Pulse', 'Vibrate', 'Grips']],
+  ['hz', 'Beats per second (Hz)', 0, 60, 1, ['Pulse', 'Vibrate', 'Grips', 'OffGap', 'BurstGap', 'PowerPulse']],
+  ['peak', { Pulse: 'Force at each catch', Vibrate: 'Strength at the top', Grips: 'Grip strength', BurstGap: 'Burst strength' }, 0, 1, .01, ['Pulse', 'Vibrate', 'Grips', 'BurstGap']],
   ['peak_end', 'Strength at full press', 0, 1, .01, ['Vibrate']],
-  ['drop', { Pulse: 'Weight let go between catches', FallAway: 'Weight that falls away' }, 0, 1, .01, ['Pulse', 'FallAway']],
-  ['duty', 'Share of each beat caught', .05, .95, .01, ['Pulse', 'Grips']],
+  ['drop', { Pulse: 'Weight let go between catches', FallAway: 'Weight that falls away', PowerPulse: 'Reduction between catches (1 = 10 of 10)' }, 0, 1, .01, ['Pulse', 'FallAway', 'PowerPulse']],
+  ['duty', 'Share of each beat caught', .05, .95, .01, ['Pulse', 'Grips', 'PowerPulse']],
+  ['gap_ms', 'Gap in each beat (ms)', 0, 60, 1, ['OffGap', 'BurstGap']],
+  ['burst_hz', 'Burst vibration (Hz)', 1, 255, 1, ['BurstGap']],
   ['attack_ms', 'Fade in (ms)', 0, 500, 5],
   ['release_ms', 'Fade out (ms)', 0, 1000, 5],
   ['hold_ms', 'Keep going at least (ms)', 0, 500, 5],
@@ -147,7 +160,7 @@ function check(obj, key, label) {
 function renderSettings(data) {
   S = data.settings; version = data.version;
   const src = document.getElementById('source'); src.replaceChildren();
-  for (const [k, t] of [['Bench', 'Bench: no game'], ['Live', 'Live ACE']]) {
+  for (const [k, t] of [['Bench', 'Bench: no game'], ['Live', 'Live ACE'], ['Probe', 'Probe: raw modes']]) {
     const b = el('button', { textContent: t, className: S.source === k ? 'on' : '' });
     b.onclick = () => { S.source = k; push(); renderSettings({ settings: S, presets: data.presets, version }); };
     src.append(b);
@@ -163,12 +176,33 @@ function renderSettings(data) {
       check(B, 'tc', 'Traction control cuts in when the throttle passes'), slider(B, 'tc_at', 'throttle travel', 0, 1, .01),
       check(B, 'spin', 'Wheels spin (no TC) when the throttle passes'), slider(B, 'spin_at', 'throttle travel', 0, 1, .01),
     );
+  } else if (S.source === 'Probe') {
+    const Q = S.probe;
+    const run = el('button', { className: 'primary', textContent: 'Run the readback sequence' });
+    run.onclick = () => post('/sequence', {});
+    bench.append(
+      el('p', { className: 'hint', textContent: 'Sends one raw mode to each trigger and ignores the presets. Watch "What the controller reports". Strength sets 0x21, 0x01 and 0x26; the rate sets the 0x01 pulse.' }),
+      select(Q, 'left', 'L2 sends', RAW), select(Q, 'right', 'R2 sends', RAW),
+      slider(Q, 'strength', 'Strength', 0.1, 1, .01), slider(Q, 'hz', 'Pulse rate (Hz)', 1, 30, 1),
+      el('h3', { textContent: 'Readback sequence' }),
+      el('p', { className: 'hint', textContent: 'Sends 17 modes in turn to both triggers, 2.5 s each, and a voice names each one. Run it twice: hands off, then holding both triggers lightly about a third of the way down. While holding, say whether each step feels like weight, nothing, or vibration, and whether the weight of the step before stays. Press again to stop.' }),
+      run, el('pre', { className: 'log', id: 'sequence' }),
+    );
+    const copy = el('button', { textContent: 'Copy the sequence results' });
+    copy.onclick = () => navigator.clipboard.writeText(document.getElementById('sequence').textContent);
+    bench.append(copy);
   } else {
     bench.append(el('p', { className: 'hint', textContent: 'Reads ACE on this PC. Set both ACE vibration sliders to 0. Feedback stops when ACE is paused, in a replay, or not sending.' }));
   }
 
   const list = document.getElementById('preset-list'); list.replaceChildren();
   for (const n of data.presets) list.append(el('option', { value: n, textContent: n }));
+  const cyc = document.getElementById('cycle'); cyc.replaceChildren(el('b', { textContent: 'Mute cycles:' }));
+  for (const n of data.presets) {
+    const c = el('input', { type: 'checkbox', checked: S.cycle.includes(n) });
+    c.onchange = () => { S.cycle = c.checked ? [...S.cycle, n] : S.cycle.filter(x => x !== n); push(); };
+    cyc.append(el('label', {}, c, ' ' + n));
+  }
   document.getElementById('release').checked = S.release;
 
   const P = S.params;
@@ -213,7 +247,7 @@ function triggerCard(side, st) {
   card.querySelector('.bar > i').style.width = (pos * 100) + '%';
   card.querySelector('.row .v').textContent = Math.round(pos * 100) + '%';
   const vib = t.kind === 'vibration';
-  card.querySelector('.mode').innerHTML = `Sending <b>${t.kind || 'nothing'}</b>` + (t.owner ? ` · owned by <span class="owner">${t.owner}</span>` : '') + (st.out.motor ? ` · grips at ${st.out.motor}/255` : '');
+  card.querySelector('.mode').innerHTML = `Sending <b>${t.kind || 'nothing'}</b>` + (t.owner ? ` · owned by <span class="owner">${t.owner}</span>` : '') + (st.out.motor ? ` · grips at ${st.out.motor}/255` : '') + (st.out.reduction ? ` · strength reduction ${st.out.reduction}/10` : '');
   const evs = card.querySelector('.evs');
   evs.replaceChildren(...cfg.events.map(i => el('div', { className: 'row' }, el('span', { textContent: EVENTS[i] }), el('div', { className: 'bar' }, el('i', { style: `width:${st.out.levels[i] * 100}%` })), el('span', { className: 'v', textContent: st.out.targets[i] > 0 ? 'on' : '' }))));
   card.querySelector('code').textContent = t.effect.map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
@@ -247,6 +281,14 @@ async function tick() {
       `<span>Writes: ${st.writes_per_s}/s</span>` +
       `<span class="${st.other_writers ? 'warn' : ''}">Other programs' writes: ${st.other_writers}</span>`;
     if (S) { triggerCard('l', st); triggerCard('r', st); }
+    const R = st.readback, names = ['off', 'feedback', 'weapon', 'vibration'];
+    document.getElementById('readback').innerHTML =
+      `<div class="tele"><div><span>L2 effect</span> ${R.effect_l} ${names[R.effect_l] || '?'}</div><div><span>L2 status</span> ${R.status_l}</div><div><span>L2 zone</span> ${R.stop_l}</div><div><span>L2 wobble</span> ${st.wobble[0]}</div>` +
+      `<div><span>R2 effect</span> ${R.effect_r} ${names[R.effect_r] || '?'}</div><div><span>R2 status</span> ${R.status_r}</div><div><span>R2 zone</span> ${R.stop_r}</div><div><span>R2 wobble</span> ${st.wobble[1]}</div></div>`;
+    const log = document.getElementById('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+    log.textContent = st.log.join('\n'); if (atEnd) log.scrollTop = log.scrollHeight;
+    const seq = document.getElementById('sequence');
+    if (seq) seq.textContent = (st.sequence_step != null ? `Running step ${st.sequence_step + 1} of 17…\n` : '') + st.sequence.join('\n');
     const T = st.tele;
     document.getElementById('tele').innerHTML =
       `<div><span>Speed</span> ${T.speed.toFixed(0)} km/h</div><div><span>Brake</span> ${(T.brake * 100).toFixed(0)}%</div><div><span>Gas</span> ${(T.gas * 100).toFixed(0)}%</div><div><span>ABS / TC</span> ${T.abs ? 'on' : 'off'} / ${T.tc ? 'on' : 'off'}</div>` +

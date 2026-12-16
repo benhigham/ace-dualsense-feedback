@@ -11,7 +11,10 @@ pub const TAG_MASK: u32 = 0xFFFF_0000;
 #[derive(Clone, Copy, Default)]
 pub struct Out {
     pub flags0: u8,
+    pub flags1: u8,
     pub flags2: u8,
+    /// Byte 37: high nibble trigger strength reduction (0 full strength), low nibble rumble.
+    pub reduction: u8,
     pub motors: (u8, u8), // right (light), left (heavy)
     pub right: [u8; 11],
     pub left: [u8; 11],
@@ -22,7 +25,12 @@ impl Out {
     /// Both triggers plus our own rumble, as the controller-sharing prototype settled: the app owns
     /// the grips, so every report carries the grip state (improved rumble flags, firmware 2.24+).
     pub fn full(left: [u8; 11], right: [u8; 11], motor: u8) -> Self {
-        Out { flags0: 0x0E, flags2: 0x04, motors: (motor, motor), left, right, tag: 0 }
+        Out { flags0: 0x0E, flags2: 0x04, motors: (motor, motor), left, right, ..Default::default() }
+    }
+    /// Issue #15: trigger strength reduction, 0 (full) to 10, for the power-pulse fallback.
+    /// Always sent, so a value left by another host is cleared.
+    pub fn trigger_reduction(self, r: u8) -> Self {
+        Out { flags1: self.flags1 | 0x40, reduction: r.min(10) << 4, ..self }
     }
     pub fn released() -> Self {
         Out { flags0: 0x0C, left: OFF, right: OFF, ..Default::default() }
@@ -31,11 +39,13 @@ impl Out {
         let mut b = [0u8; 48];
         b[0] = 0x02;
         b[1] = self.flags0;
+        b[2] = self.flags1;
         b[3] = self.motors.0;
         b[4] = self.motors.1;
         b[11..22].copy_from_slice(&self.right);
         b[22..33].copy_from_slice(&self.left);
         b[33..37].copy_from_slice(&self.tag.to_le_bytes());
+        b[37] = self.reduction;
         b[39] = self.flags2;
         b
     }
@@ -79,6 +89,9 @@ pub struct Input {
     pub mute: bool,
     pub echo: u32,
     pub effect: u8, // low nibble right, high nibble left
+    /// Bytes 42 (right) and 43 (left): high nibble trigger status, low nibble stop location.
+    pub status_r: u8,
+    pub status_l: u8,
 }
 
 pub fn parse(b: &[u8]) -> Option<Input> {
@@ -91,6 +104,8 @@ pub fn parse(b: &[u8]) -> Option<Input> {
         mute: b[10] & 0x04 != 0,
         echo: u32::from_le_bytes([b[44], b[45], b[46], b[47]]),
         effect: b[48],
+        status_r: b[42],
+        status_l: b[43],
     })
 }
 

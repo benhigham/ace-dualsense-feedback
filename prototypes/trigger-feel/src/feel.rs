@@ -7,7 +7,7 @@
 //!   strongest (or first, by priority) event on a trigger changes its weight in one of four ways:
 //!   pulses of weight, vibration along the travel, weight falling away, or a buzz in the grips.
 
-use crate::report::{simple_feedback, vibrate, weight};
+use crate::report::{OFF, simple_feedback, vibrate, weight};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +37,13 @@ pub enum Style {
     FallAway,
     /// The trigger keeps its weight; the grips buzz instead.
     Grips,
+    // Issue #15: official-only pulses, for when the unofficial mode 0x01 is missing.
+    /// The held curve stays; the trigger is switched Off for `gap_ms` at the end of each beat.
+    OffGap,
+    /// The held curve stays; a vibration burst (`burst_hz`) replaces it for `gap_ms` of each beat.
+    BurstGap,
+    /// The held curve stays; the trigger strength reduction (byte 37) rises between catches.
+    PowerPulse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,6 +107,10 @@ pub struct Event {
     pub release_ms: f32,
     /// Once started, keep going at least this long, bridging short gaps.
     pub hold_ms: f32,
+    /// OffGap and BurstGap: length of the gap in each beat, at full strength.
+    pub gap_ms: f32,
+    /// BurstGap: vibration frequency of the burst.
+    pub burst_hz: f32,
 }
 
 impl Default for Event {
@@ -114,6 +125,8 @@ impl Default for Event {
             attack_ms: 30.0,
             release_ms: 100.0,
             hold_ms: 0.0,
+            gap_ms: 15.0,
+            burst_hz: 60.0,
         }
     }
 }
@@ -160,7 +173,8 @@ impl Default for Params {
             brake: Curve::default(),
             throttle: Curve { start: 0.2, before_wall: 0.45, wall_at: 0.9, end: 0.6, strength: 1.0 },
             abs: Event::default(),
-            lock: Event { style: Style::FallAway, drop: 0.85, attack_ms: 50.0, release_ms: 135.0, ..Event::default() },
+            // Issue #9's choice: lock pulses at 8 Hz.
+            lock: Event { hz: 8.0, drop: 0.85, attack_ms: 50.0, release_ms: 135.0, ..Event::default() },
             tc: Event { hz: 25.0, peak: 0.55, drop: 0.6, duty: 0.5, attack_ms: 10.0, release_ms: 60.0, hold_ms: 100.0, ..Event::default() },
             spin: Event { hz: 20.0, peak: 0.6, drop: 0.7, attack_ms: 18.0, ..Event::default() },
             coincide: Coincide::Strongest,
@@ -219,6 +233,11 @@ impl Envelope {
     fn caught(&self, ev: &Event) -> bool {
         ev.hz <= 0.0 || self.phase < ev.duty
     }
+    /// OffGap and BurstGap: in the gap at the end of the beat. The gap grows with the level.
+    fn in_gap(&self, ev: &Event) -> bool {
+        let share = (ev.gap_ms / 1000.0 * ev.hz * self.level).clamp(0.0, 0.9);
+        ev.hz > 0.0 && self.phase >= 1.0 - share
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -230,6 +249,8 @@ pub struct TriggerOut {
     pub owner: &'static str,
     /// The force (or amplitude) in each zone, 0 to 1, before rounding.
     pub zones: [f32; 10],
+    /// Trigger strength reduction this trigger asks for, 0 to 10 (PowerPulse).
+    pub reduction: u8,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -238,6 +259,8 @@ pub struct Out {
     pub right: TriggerOut,
     /// Strength of both grip motors, 0-255.
     pub motor: u8,
+    /// Trigger strength reduction, 0 to 10. One field for both triggers: the larger request wins.
+    pub reduction: u8,
     pub targets: [f32; 4],
     pub levels: [f32; 4],
 }
@@ -266,9 +289,12 @@ impl Feel {
                 motor = motor.max(env.level * ev.peak);
             }
         }
+        let (left, right) =
+            (self.trigger(p, &p.brake, l2, BRAKE_EVENTS, &events), self.trigger(p, &p.throttle, r2, THROTTLE_EVENTS, &events));
         Out {
-            left: self.trigger(p, &p.brake, l2, BRAKE_EVENTS, &events),
-            right: self.trigger(p, &p.throttle, r2, THROTTLE_EVENTS, &events),
+            reduction: left.reduction.max(right.reduction),
+            left,
+            right,
             motor: (motor.clamp(0.0, 1.0) * 255.0).round() as u8,
             targets,
             levels: self.env.map(|e| e.level),
@@ -277,7 +303,7 @@ impl Feel {
 
     fn trigger(&self, p: &Params, curve: &Curve, pos: f32, ids: [usize; 2], events: &[&Event; 4]) -> TriggerOut {
         let candidates = ids.into_iter().filter(|&i| {
-            matches!(events[i].style, Style::Pulse | Style::Vibrate | Style::FallAway) && self.env[i].level > 0.02
+            !matches!(events[i].style, Style::Off | Style::Grips) && self.env[i].level > 0.02
         });
         let owner = match p.coincide {
             Coincide::Strongest => candidates.max_by(|&a, &b| self.env[a].level.total_cmp(&self.env[b].level)),
@@ -294,7 +320,25 @@ impl Feel {
             // Below a feelable amplitude, the weight comes back instead.
             if q.iter().any(|&a| a > 0) {
                 let hz = ev.hz.clamp(1.0, 255.0).round() as u8;
-                return TriggerOut { effect: vibrate(q, hz), kind: "vibration", owner: name, zones: amps };
+                return TriggerOut { effect: vibrate(q, hz), kind: "vibration", owner: name, zones: amps, reduction: 0 };
+            }
+        }
+
+        // Issue #15: official-only beats over the held curve.
+        let mut reduction = 0;
+        if let Some(i) = owner {
+            let (ev, env) = (events[i], &self.env[i]);
+            match ev.style {
+                Style::OffGap if env.in_gap(ev) => {
+                    return TriggerOut { effect: OFF, kind: "off", owner: name, zones: [0.0; 10], reduction: 0 };
+                }
+                Style::BurstGap if env.in_gap(ev) => {
+                    let amps = [env.level * ev.peak; 10];
+                    let hz = ev.burst_hz.clamp(1.0, 255.0).round() as u8;
+                    return TriggerOut { effect: vibrate(amps.map(q8), hz), kind: "vibration", owner: name, zones: amps, reduction: 0 };
+                }
+                Style::PowerPulse if !env.caught(ev) => reduction = (ev.drop * env.level * 10.0).round() as u8,
+                _ => {}
             }
         }
 
@@ -317,7 +361,7 @@ impl Feel {
         match p.weight_mode {
             WeightMode::Held if !handover => {
                 let zones: [f32; 10] = std::array::from_fn(|n| shape(curve.at(n as f32 / 9.0)));
-                TriggerOut { effect: weight(zones.map(q8)), kind: "weight", owner: name, zones }
+                TriggerOut { effect: weight(zones.map(q8)), kind: "weight", owner: name, zones, reduction }
             }
             WeightMode::Held | WeightMode::Follow => {
                 let f = shape(curve.at(pos));
@@ -325,7 +369,7 @@ impl Feel {
                     Steps::Zones => weight([q8(f); 10]),
                     Steps::Fine => simple_feedback((f * 255.0).round() as u8),
                 };
-                TriggerOut { effect, kind: "weight", owner: name, zones: [f; 10] }
+                TriggerOut { effect, kind: "weight", owner: name, zones: [f; 10], reduction }
             }
         }
     }

@@ -1,6 +1,6 @@
 # Prototype: what the triggers should feel like
 
-**Throwaway code.** It answers [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9): what should the brake and throttle triggers feel like? Only [`src/feel.rs`](src/feel.rs), the feel model, is meant to outlive it.
+**Throwaway code.** It answers [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9): what should the brake and throttle triggers feel like? It was extended for [issue #15](https://github.com/benhigham/ace-dualsense-feedback/issues/15): what trigger events feel like without the unofficial force mode `0x01`, and whether the controller reports that mode. Only [`src/feel.rs`](src/feel.rs), the feel model, is meant to outlive it.
 
 ## Build
 
@@ -44,3 +44,32 @@ For the answer, note what you chose for each question and **Copy these settings*
 ## Defaults and where they came from
 
 Starting values are from the [existing-apps research](https://github.com/benhigham/ace-dualsense-feedback/blob/research/existing-feedback-apps/docs/research/existing-feedback-apps.md). Lock is felt from a braking slip of 0.3 and is full at 0.8. Wheelspin is felt from 0.2 and is full at 0.6. Those thresholds sit above what ABS (-0.10 to -0.13) and TC (0.08 to 0.16) hold, per the [recording findings](https://github.com/benhigham/ace-dualsense-feedback/blob/prototype/telemetry-recorder/recorder/FINDINGS.md#slip-abs-and-tc). Slip effects fade out between 10 and 20 km/h.
+
+## Issue #15: without the force mode
+
+### Readback (source **Probe: raw modes**)
+
+The page's **What the controller reports** card always shows input bytes 48 (effect) and 42/43 (status and zone), a log of every change, and how far each trigger moved in the last half second (**wobble**).
+
+1. **Run the readback sequence** hands off. It sends 17 modes to both triggers, 2.5 s each, and names each one aloud. **Copy the sequence results.**
+2. Run it again holding both triggers lightly, about a third of the way down. Say aloud or note, per step, whether you feel weight, nothing, or vibration, and whether the previous step's weight stays. **Copy** again.
+3. The questions: does `0x01` read as effect 0 or 1? After held weight, does unknown mode `0x07` leave effect 1 (ignored) or drop to 0? Does the status nibble change under load during `0x01`? Does "force mode pulsing" show wobble that the other steps don't?
+
+The probe never sends `0xFC`-`0xFE`, which corrupt the trigger state.
+
+### Fallback feel (source **Bench**)
+
+Five presets make events with official modes only. Each keeps the chosen preset's curves, rates and fades; only the beat changes. Mute cycles them with **Held weight, pulsed events** as the reference (tick others under **Mute cycles**).
+
+| Preset | How each beat is made |
+| --- | --- |
+| Fallback: vibration | The trigger switches to vibration (`0x26`) at the event's rate for as long as it lasts |
+| Fallback: gaps of off | The held curve, switched Off (`0x05`) for 15 ms at the end of each beat |
+| Fallback: vibration bursts | The held curve, replaced by a 20 ms burst of 60 Hz vibration in each beat |
+| Fallback: power pulses | The held curve, with the trigger strength reduction (byte 37) raised to 8 of 10 for half of each beat. One field for both triggers |
+| Fallback: ABS in the grips | ABS buzzes the grips at 16 Hz and the brake keeps its weight; the others as "vibration" |
+
+1. **ABS first.** Tick ABS only. Cycle with mute. Which keeps weight under the finger? Which feels closest to the reference pulse?
+2. Tune the winners: **Gap in each beat**, **Burst vibration**, **Reduction between catches**.
+3. **Lock, TC and wheelspin.** The same comparison, one at a time.
+4. **Live ACE** for whichever survive the bench.
