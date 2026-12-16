@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Haptics or rumble (prototype)</title>
+<style>
+  :root { --accent: #2f6fdf; --ink: #1d232b; --muted: #6b7480; --line: #e3e6ea; --bg: #f7f8fa; --rum: #d9822b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 18px 28px 12px; background: #fff; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  h3 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .question { color: var(--muted); margin: 0; max-width: 1000px; }
+  .status { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; font-size: 13px; }
+  .status b { font-weight: 600; }
+  .warn { color: #b3261e; }
+  main { display: grid; grid-template-columns: minmax(460px, 1fr) minmax(460px, 1fr); gap: 20px; padding: 20px 28px 40px; align-items: start; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-bottom: 16px; }
+  .bar { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .row { display: grid; grid-template-columns: 130px 1fr 52px; align-items: center; gap: 10px; margin: 5px 0; }
+  .row .v { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  canvas { width: 100%; height: 150px; display: block; margin: 8px 0; background: var(--bg); border-radius: 5px; }
+  label.ctl { display: grid; grid-template-columns: 1fr 170px 52px; gap: 10px; align-items: center; margin: 6px 0; }
+  label.ctl.sel { grid-template-columns: 1fr minmax(200px, 280px); }
+  label.ctl.sel select { width: 100%; }
+  label.ctl .v { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  select, button { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: #fff; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  .clips { display: grid; grid-template-columns: 150px auto auto; gap: 6px 10px; align-items: center; }
+  .vote { display: flex; gap: 8px; align-items: center; margin: 10px 0; padding: 10px; background: #fff7e6; border-radius: 6px; }
+  pre.log { max-height: 260px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; margin: 6px 0; white-space: pre; }
+  .fx { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; }
+  .fx label.ctl { grid-template-columns: 1fr 100px 40px; font-size: 13px; }
+  .tabs { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Haptics or rumble <span style="color:var(--muted);font-weight:400">· throwaway prototype for issue #10</span></h1>
+  <p class="question">Are full haptics worth building for v1, or is rumble enough? <b>1.</b> Measure how late each arrives. <b>2.</b> Compare the same events both ways, blind. <b>3.</b> Drive ACE and switch with the controller's <b>mute button</b> (haptics, rumble, off). The triggers hold the feel chosen in issue #9 throughout.</p>
+  <div class="status" id="status"></div>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>1. Latency</h2>
+      <p class="hint" style="margin-bottom:8px">Lay the controller flat on a table and let go. Each trial waits for it to be still, sends a burst, and times until its own motion sensors see it move. Run each sound device mode in turn; results add up below.</p>
+      <div id="test-controls"></div>
+      <div class="tabs" style="margin-top:10px">
+        <button class="primary" id="run">Run</button>
+        <button id="clear">Clear results</button>
+        <button id="copy-results">Copy results</button>
+        <span id="progress" style="color:var(--muted)"></span>
+      </div>
+      <table id="results"></table>
+      <h3>Last trial</h3>
+      <canvas id="trace" width="900" height="300"></canvas>
+      <p class="hint">How far the sensors moved from rest, as a share of the threshold (the line at 1). Blue mark: when the burst left this program. Time is from when the trial asked for the burst.</p>
+      <div id="trials" class="hint"></div>
+    </div>
+    <div class="card">
+      <h2>Sound device</h2>
+      <div id="audio"></div>
+    </div>
+    <div class="card">
+      <h2>Log</h2>
+      <pre class="log" id="log"></pre>
+    </div>
+  </section>
+  <section>
+    <div class="card">
+      <h2>2. Bench: the same events both ways</h2>
+      <div class="tabs">Grips: <span class="seg" id="output"></span> <span class="hint">(the mute button cycles these too)</span></div>
+      <div id="bench-controls"></div>
+      <div class="clips" id="clips"></div>
+      <div id="vote"></div>
+      <p class="hint"><b>Blind A/B</b> plays the event twice, as haptics and as rumble in random order, announced "A" and "B". Pick the one that felt better; the answer is shown after you vote.</p>
+      <table id="tally" style="margin-top:10px"></table>
+      <div class="tabs" style="margin-top:8px"><button id="copy-ab">Copy A/B results</button> <span id="reveal" class="hint"></span></div>
+    </div>
+    <div class="card">
+      <h2>3. Live ACE</h2>
+      <div class="tabs">Source: <span class="seg" id="source"></span></div>
+      <div class="tabs">Kerb, road and slide from: <span class="seg" id="synth-source"></span></div>
+      <p class="hint">Ours: our own effects, driven by how big ACE's kerb, road and slip waveforms are. ACE's: those waveforms played as they are. Shifts and hits are ours either way. Set both ACE vibration sliders to 0.</p>
+      <div id="scene"></div>
+    </div>
+    <div class="card">
+      <h2>Tuning</h2>
+      <div id="tuning"></div>
+      <div class="tabs" style="margin-top:8px"><button id="copy-settings">Copy these settings</button></div>
+    </div>
+  </section>
+</main>
+<script>
+let S = null, pending = null, V = null;
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const fmt = (v, step) => step >= 1 ? String(Math.round(v)) : v.toFixed(2);
+const post = (url, body = {}) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
+function push() { clearTimeout(pending); pending = setTimeout(() => post('/settings', S), 40); }
+
+function slider(obj, key, label, min, max, step) {
+  const v = el('span', { className: 'v', textContent: fmt(obj[key], step) });
+  const input = el('input', { type: 'range', min, max, step, value: obj[key] });
+  input.oninput = () => { obj[key] = +input.value; v.textContent = fmt(obj[key], step); push(); };
+  return el('label', { className: 'ctl' }, el('span', { textContent: label }), input, v);
+}
+function select(obj, key, label, options, after) {
+  const s = el('select');
+  for (const [k, t] of Object.entries(options)) s.append(el('option', { value: k, textContent: t, selected: obj[key] === k }));
+  s.onchange = () => { obj[key] = s.value; push(); after && after(); };
+  return el('label', { className: 'ctl sel' }, el('span', { textContent: label }), s);
+}
+function check(obj, key, label) {
+  const c = el('input', { type: 'checkbox', checked: obj[key] });
+  c.onchange = () => { obj[key] = c.checked; push(); };
+  return el('label', { style: 'display:block;margin:8px 0 2px' }, c, ' ' + label);
+}
+function seg(id, obj, key, options) {
+  const box = document.getElementById(id);
+  box.innerHTML = '';
+  for (const [k, t] of Object.entries(options)) {
+    const b = el('button', { textContent: t, className: obj[key] === k ? 'on' : '' });
+    b.onclick = () => { obj[key] = k; push(); seg(id, obj, key, options); };
+    box.append(b);
+  }
+}
+
+const MODES = { Shared: 'Shared (Windows default period)', LowLatency: 'Low-latency shared (IAudioClient3)', ExclusiveEvents: 'Exclusive, event driven', ExclusivePolling: 'Exclusive, polling' };
+const KINDS = { Alternate: 'Haptics and rumble in turns', Haptics: 'Haptics only', Rumble: 'Rumble only' };
+const OUTPUTS = { Haptics: 'Haptics', Rumble: 'Rumble', Off: 'Off' };
+const CLIPS = { KerbLeft: 'Kerb, left', KerbRight: 'Kerb, right', Road: 'Road texture', Slide: 'Slide', Upshift: 'Upshift', Collision: 'Collision', Lap: 'A short lap (all of them)' };
+
+function build() {
+  const tc = document.getElementById('test-controls'); tc.innerHTML = '';
+  const pollRow = slider(S, 'poll_periods', 'Exclusive polling: periods kept queued', 1, 8, 1);
+  const showPoll = () => pollRow.style.display = S.audio_mode === 'ExclusivePolling' ? '' : 'none';
+  tc.append(
+    select(S, 'audio_mode', 'Sound device mode', MODES, showPoll), pollRow,
+    select(S.test, 'kind', 'Trials', KINDS),
+    slider(S.test, 'trials', 'Trials of each', 1, 50, 1),
+    slider(S.tuning.burst, 'hz', 'Burst frequency (Hz)', 20, 300, 1),
+    slider(S.tuning.burst, 'ms', 'Burst length (ms)', 30, 400, 5),
+    slider(S.tuning.burst, 'haptics', 'Burst level, haptics', 0.1, 1, .01),
+    slider(S.tuning.burst, 'rumble', 'Burst level, rumble', 0.1, 1, .01),
+    slider(S.test, 'accel_counts', 'Threshold, accelerometer (counts)', 5, 1000, 5),
+    slider(S.test, 'gyro_counts', 'Threshold, gyro (counts)', 5, 1000, 5),
+    slider(S.test, 'noise_times', 'Threshold, times resting noise', 1, 20, .5),
+  );
+  showPoll();
+
+  seg('output', S, 'output', OUTPUTS);
+  seg('source', S, 'source', { Bench: 'Bench', Live: 'Live ACE' });
+  seg('synth-source', S.tuning, 'source', { Ours: 'Our effects', Ace: "ACE's waveforms" });
+  const bc = document.getElementById('bench-controls'); bc.innerHTML = '';
+  bc.append(slider(S, 'bench_speed', 'Speed on the bench (km/h)', 20, 300, 5));
+  const clips = document.getElementById('clips'); clips.innerHTML = '';
+  for (const [k, t] of Object.entries(CLIPS)) {
+    const play = el('button', { textContent: 'Play' }); play.onclick = () => post('/play', { clip: k });
+    const ab = el('button', { textContent: 'Blind A/B' }); ab.onclick = () => post('/ab', { clip: k });
+    clips.append(el('span', { textContent: t }), play, ab);
+  }
+
+  const tu = document.getElementById('tuning'); tu.innerHTML = '';
+  const T = S.tuning;
+  tu.append(slider(T, 'master', 'Master level', 0, 1.5, .01));
+  const fx = el('div', { className: 'fx' });
+  const effect = (key, title, hzLabel, extra = []) => {
+    const box = el('div', {}, el('h3', { textContent: title }),
+      slider(T[key], 'haptics', 'Haptics level', 0, 2, .01),
+      slider(T[key], 'rumble', 'Rumble level', 0, 1, .01));
+    if (hzLabel) box.append(slider(T[key], 'hz', hzLabel, 10, 400, 1));
+    if (key === 'shift' || key === 'hit') box.append(slider(T[key], 'ms', 'Length (ms)', 20, 800, 5));
+    box.append(...extra);
+    fx.append(box);
+  };
+  effect('kerb', 'Kerb', 'Knock frequency (Hz)', [slider(T, 'kerb_spacing_m', 'Kerb stripe spacing (m)', .2, 3, .05)]);
+  effect('road', 'Road texture', 'Cut off above (Hz)');
+  effect('slide', 'Slide', 'Scrub frequency (Hz)', [slider(T, 'slide_judder_hz', 'Judder (Hz)', 0, 40, 1)]);
+  effect('shift', 'Upshift', 'Thump frequency (Hz)');
+  effect('hit', 'Collision', 'Thump frequency (Hz)');
+  const ace = el('div', {}, el('h3', { textContent: "ACE's waveforms" }));
+  ['Kerb', 'Slip', 'Road', 'ABS'].forEach((n, i) => {
+    const o = { v: T.ace_gain[i] };
+    const s = slider(o, 'v', n + ' gain', 0, 3, .05);
+    s.querySelector('input').addEventListener('input', () => { T.ace_gain[i] = o.v; push(); });
+    ace.append(s);
+  });
+  fx.append(ace);
+  tu.append(fx,
+    check(S, 'triggers', 'Triggers hold the feel chosen in issue #9'),
+    check(S, 'reclaim', 'When another program writes to the controller, send our report again (keeps its rumble flags from muting haptics)'));
+}
+
+function drawTrace(t) {
+  const c = document.getElementById('trace'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  const pts = t.trace || [];
+  if (!pts.length) return;
+  const maxT = Math.max(400, pts[pts.length - 1][0]), maxY = Math.max(2, ...pts.map(p => Math.min(p[1], 20)));
+  const X = ms => 30 + (c.width - 40) * ms / maxT, Y = v => c.height - 20 - (c.height - 30) * Math.min(v, 20) / maxY;
+  g.font = '20px system-ui'; g.fillStyle = '#6b7480';
+  for (let ms = 0; ms <= maxT; ms += 50) { g.fillRect(X(ms), c.height - 20, 1, 6); if (ms % 100 === 0) g.fillText(ms + ' ms', X(ms) - 18, c.height - 1); }
+  g.strokeStyle = '#b3261e'; g.setLineDash([6, 6]); g.beginPath(); g.moveTo(30, Y(1)); g.lineTo(c.width, Y(1)); g.stroke(); g.setLineDash([]);
+  if (t.trace_t0_ms != null) { g.fillStyle = '#2f6fdf'; g.fillRect(X(t.trace_t0_ms) - 1, 6, 3, c.height - 26); }
+  g.strokeStyle = '#1d232b'; g.lineWidth = 2; g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1])));
+  g.stroke(); g.lineWidth = 1;
+}
+
+const ms = v => v == null || Number.isNaN(v) ? '–' : v.toFixed(0);
+function resultsText() {
+  if (!V) return '';
+  const a = V.audio;
+  let out = `Device: ${a.device}; mix ${a.mix}; default output: ${a.default_device}\n`;
+  out += 'Mode | grips | median | 10-90% | min-max | missed | queued ahead\n';
+  for (const r of V.results) out += `${r.label} | ${r.output} | ${ms(r.median)} | ${ms(r.p10)}-${ms(r.p90)} | ${ms(r.min)}-${ms(r.max)} | ${r.missed}/${r.n} | ${ms(r.queued_median)}\n  all: ${r.all.map(v => v.toFixed(0)).join(', ')}\n`;
+  return out;
+}
+
+function render() {
+  const v = V, a = v.audio;
+  const warn = (bad, text) => bad ? `<span class="warn">${text}</span>` : text;
+  document.getElementById('status').innerHTML = [
+    `<span><b>Controller</b> ${v.controller}</span>`,
+    `<span><b>Grips</b> ${v.output}</span>`,
+    `<span><b>Sound</b> ${warn(!a.running, a.running ? a.mode : 'not playing')}</span>`,
+    `<span><b>Windows mixes it as</b> ${warn(a.mix_channels < 4, a.mix_channels + ' channels')}</span>`,
+    `<span><b>Default output</b> ${warn(a.controller_is_default, a.default_device + (a.controller_is_default ? ' (the controller!)' : ''))}</span>`,
+    `<span><b>Telemetry</b> ${v.telemetry}</span>`,
+    `<span><b>Triggers read</b> ${v.triggers_read}</span>`,
+    `<span><b>Changed by themselves</b> ${warn(v.unexpected_trigger_changes > 0, v.unexpected_trigger_changes)}</span>`,
+    `<span><b>Other programs' writes</b> ${warn(v.other_writers > 0, v.other_writers)} (reclaimed ${v.reclaims})</span>`,
+    `<span><b>Writes</b> ${v.writes_per_s}/s</span>`,
+  ].join('');
+  document.getElementById('audio').innerHTML = `
+    <div class="hint" style="font-size:13px;color:var(--ink)">
+    <b>Device</b> ${a.device || '–'}<br><b>Windows mixes it as</b> ${a.mix || '–'}<br>
+    <b>Stream</b> ${a.mode || '–'}, ${a.format || ''}<br>
+    <b>Period</b> ${a.period_ms.toFixed(2)} ms · <b>buffer</b> ${a.buffer_ms.toFixed(2)} ms · <b>stream latency</b> ${a.stream_latency_ms.toFixed(2)} ms · <b>queued now</b> ${a.queued_ms.toFixed(2)} ms · <b>ran dry</b> ${a.underruns}<br>
+    ${a.engine_periods ? '<b>Engine periods on offer</b> ' + a.engine_periods + '<br>' : ''}
+    ${a.error ? '<span class="warn">' + a.error + '</span><br>' : ''}
+    <b>All playback devices</b> ${a.devices.join(' · ')}<br>
+    <b>Sensors now</b> accel ${v.accel.join(', ')} · gyro ${v.gyro.join(', ')}</div>`;
+
+  const t = v.test;
+  document.getElementById('run').textContent = t.running ? 'Stop' : 'Run';
+  document.getElementById('progress').textContent = t.running ? t.progress + ` · resting noise: accel ${t.noise[0].toFixed(0)}, gyro ${t.noise[1].toFixed(0)}` : '';
+  drawTrace(t);
+  document.getElementById('trials').textContent = t.trials.length ? 'Trials: ' + t.trials.map(x => `${x.kind[0]} ${x.latency_ms == null ? 'missed' : x.latency_ms.toFixed(0)}`).join(' · ') : '';
+  document.getElementById('results').innerHTML = '<tr><th>Mode</th><th>Grips</th><th>Median ms</th><th>10–90%</th><th>Min–max</th><th>Missed</th><th>Queued ahead</th></tr>' +
+    v.results.map(r => `<tr><td>${r.label}</td><td>${r.output}</td><td><b>${ms(r.median)}</b></td><td>${ms(r.p10)}–${ms(r.p90)}</td><td>${ms(r.min)}–${ms(r.max)}</td><td>${r.missed}/${r.n}</td><td>${ms(r.queued_median)}</td></tr>`).join('');
+
+  const vote = document.getElementById('vote');
+  if (v.ab_waiting && !v.clip) {
+    if (!vote.childElementCount) {
+      const b = (c, text) => { const x = el('button', { textContent: text }); x.onclick = () => post('/vote', { choice: c }); return x; };
+      vote.append(el('div', { className: 'vote' }, el('b', { textContent: 'Which felt better?' }), b('A', 'A'), b('B', 'B'), b('Same', 'No difference')));
+    }
+  } else vote.innerHTML = '';
+  document.getElementById('reveal').textContent = (v.clip ? 'Playing: ' + v.clip + '. ' : '') + v.ab_reveal;
+  document.getElementById('tally').innerHTML = v.ab_tally.length ? '<tr><th>Event</th><th>Haptics better</th><th>Rumble better</th><th>No difference</th></tr>' +
+    v.ab_tally.map(r => `<tr><td>${r.clip}</td><td>${r.haptics}</td><td>${r.rumble}</td><td>${r.same}</td></tr>`).join('') : '';
+
+  const s = v.scene, bar = (label, x) => `<div class="row"><span>${label}</span><div class="bar"><i style="width:${Math.min(100, Math.abs(x) * 100)}%"></i></div><span class="v">${x.toFixed(2)}</span></div>`;
+  document.getElementById('scene').innerHTML =
+    `<div class="hint">Speed ${s.speed_kmh.toFixed(0)} km/h · shifts ${s.shifts} · hits ${s.hits} · motors R ${v.motors[0]} L ${v.motors[1]}</div>` +
+    bar('Kerb, left', s.kerb[0]) + bar('Kerb, right', s.kerb[1]) + bar('Road', s.road) + bar('Slide', s.slide) +
+    bar("ACE's kerb", s.ace[0]) + bar("ACE's slip", s.ace[1]) + bar("ACE's road", s.ace[2]) + bar("ACE's ABS", s.ace[3]);
+  const log = document.getElementById('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = v.log.join('\n');
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+const copy = text => navigator.clipboard.writeText(text);
+document.getElementById('run').onclick = () => post('/test');
+document.getElementById('clear').onclick = () => post('/results/clear');
+document.getElementById('copy-results').onclick = () => copy(resultsText());
+document.getElementById('copy-ab').onclick = () => copy((V.ab_tally || []).map(r => `${r.clip}: haptics ${r.haptics}, rumble ${r.rumble}, same ${r.same}`).join('\n'));
+document.getElementById('copy-settings').onclick = () => copy(JSON.stringify(S, null, 2));
+
+fetch('/settings').then(r => r.json()).then(s => { S = s; build(); });
+async function poll() {
+  try { V = await (await fetch('/state')).json(); if (V.audio) render(); } catch (e) {}
+  setTimeout(poll, 100);
+}
+poll();
+</script>
+</body>
+</html>
