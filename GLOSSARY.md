@@ -40,6 +40,10 @@ _Avoid_: Event, feature
 One of the four places an **effect** can appear: the **brake trigger**, the **throttle trigger**, the **lightbar** or the grips.
 _Avoid_: Channel, device
 
+**Connection**:
+How the **companion app** reaches the controller: direct USB in v1, perhaps DSX later. Each connection can produce some **effects** and not others, so the app picks fallbacks to suit it.
+_Avoid_: Backend, driver, device
+
 **Aid**:
 ABS, traction control (TC) or stability control (ESC): a car system that may be fitted or not, switched on or off, and set to a level.
 _Avoid_: Assist (ACE uses that word for driving help such as auto-braking)
