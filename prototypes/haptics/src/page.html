@@ -208,8 +208,8 @@ function drawTrace(t) {
   g.clearRect(0, 0, c.width, c.height);
   const pts = t.trace || [];
   if (!pts.length) return;
-  const maxT = Math.max(400, pts[pts.length - 1][0]), maxY = Math.max(2, ...pts.map(p => Math.min(p[1], 20)));
-  const X = ms => 30 + (c.width - 40) * ms / maxT, Y = v => c.height - 20 - (c.height - 30) * Math.min(v, 20) / maxY;
+  const maxT = Math.max(400, pts[pts.length - 1][0]), maxY = Math.max(2, ...pts.map(p => p[1]));
+  const X = ms => 30 + (c.width - 40) * ms / maxT, Y = v => c.height - 20 - (c.height - 30) * v / maxY;
   g.font = '20px system-ui'; g.fillStyle = '#6b7480';
   for (let ms = 0; ms <= maxT; ms += 50) { g.fillRect(X(ms), c.height - 20, 1, 6); if (ms % 100 === 0) g.fillText(ms + ' ms', X(ms) - 18, c.height - 1); }
   g.strokeStyle = '#b3261e'; g.setLineDash([6, 6]); g.beginPath(); g.moveTo(30, Y(1)); g.lineTo(c.width, Y(1)); g.stroke(); g.setLineDash([]);
@@ -224,8 +224,8 @@ function resultsText() {
   if (!V) return '';
   const a = V.audio;
   let out = `Device: ${a.device}; mix ${a.mix}; default output: ${a.default_device}\n`;
-  out += 'Mode | grips | median | 10-90% | min-max | missed | queued ahead\n';
-  for (const r of V.results) out += `${r.label} | ${r.output} | ${ms(r.median)} | ${ms(r.p10)}-${ms(r.p90)} | ${ms(r.min)}-${ms(r.max)} | ${r.missed}/${r.n} | ${ms(r.queued_median)}\n  all: ${r.all.map(v => v.toFixed(0)).join(', ')}\n`;
+  out += 'Mode | grips | median | 10-90% | min-max | missed | queued ahead | peak motion accel/gyro\n';
+  for (const r of V.results) out += `${r.label} | ${r.output} | ${ms(r.median)} | ${ms(r.p10)}-${ms(r.p90)} | ${ms(r.min)}-${ms(r.max)} | ${r.missed}/${r.n} | ${ms(r.queued_median)} | ${r.peak_median.map(ms).join('/')}\n  all: ${r.all.map(v => v.toFixed(0)).join(', ')}\n`;
   return out;
 }
 
@@ -246,7 +246,7 @@ function render() {
   ].join('');
   document.getElementById('audio').innerHTML = `
     <div class="hint" style="font-size:13px;color:var(--ink)">
-    <b>Device</b> ${a.device || '–'}<br><b>Windows mixes it as</b> ${a.mix || '–'}<br>
+    <b>Device</b> ${a.device || '–'}<br><b>Windows mixes it as</b> ${a.mix || '–'}<br><b>Audio enhancements</b> ${a.enhancements || '–'} (shared modes only; read when the stream opens)<br>
     <b>Stream</b> ${a.mode || '–'}, ${a.format || ''}<br>
     <b>Period</b> ${a.period_ms.toFixed(2)} ms · <b>buffer</b> ${a.buffer_ms.toFixed(2)} ms · <b>stream latency</b> ${a.stream_latency_ms.toFixed(2)} ms · <b>queued now</b> ${a.queued_ms.toFixed(2)} ms · <b>ran dry</b> ${a.underruns}<br>
     ${a.engine_periods ? '<b>Engine periods on offer</b> ' + a.engine_periods + '<br>' : ''}
@@ -259,8 +259,8 @@ function render() {
   document.getElementById('progress').textContent = t.running ? t.progress + ` · resting noise: accel ${t.noise[0].toFixed(0)}, gyro ${t.noise[1].toFixed(0)}` : '';
   drawTrace(t);
   document.getElementById('trials').textContent = t.trials.length ? 'Trials: ' + t.trials.map(x => `${x.kind[0]} ${x.latency_ms == null ? 'missed' : x.latency_ms.toFixed(0)}`).join(' · ') : '';
-  document.getElementById('results').innerHTML = '<tr><th>Mode</th><th>Grips</th><th>Median ms</th><th>10–90%</th><th>Min–max</th><th>Missed</th><th>Queued ahead</th></tr>' +
-    v.results.map(r => `<tr><td>${r.label}</td><td>${r.output}</td><td><b>${ms(r.median)}</b></td><td>${ms(r.p10)}–${ms(r.p90)}</td><td>${ms(r.min)}–${ms(r.max)}</td><td>${r.missed}/${r.n}</td><td>${ms(r.queued_median)}</td></tr>`).join('');
+  document.getElementById('results').innerHTML = '<tr><th>Mode</th><th>Grips</th><th>Median ms</th><th>10–90%</th><th>Min–max</th><th>Missed</th><th>Queued ahead</th><th>Peak motion accel / gyro</th></tr>' +
+    v.results.map(r => `<tr><td>${r.label}</td><td>${r.output}</td><td><b>${ms(r.median)}</b></td><td>${ms(r.p10)}–${ms(r.p90)}</td><td>${ms(r.min)}–${ms(r.max)}</td><td>${r.missed}/${r.n}</td><td>${ms(r.queued_median)}</td><td>${r.peak_median.map(ms).join(' / ')}</td></tr>`).join('');
 
   const vote = document.getElementById('vote');
   if (v.ab_waiting && !v.clip) {

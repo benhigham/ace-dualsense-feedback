@@ -50,6 +50,32 @@ fn find_device() -> Result<Device, String> {
     found.ok_or_else(|| "no DualSense sound device: is it plugged in by USB?".into())
 }
 
+/// Whether Windows' "Audio enhancements" run on the controller in shared mode, read from the
+/// endpoint's `Disable_SysFx` property (1 means switched off). Read fresh each time, because the
+/// player can change it while the app runs.
+pub fn enhancements() -> String {
+    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, PKEY_AudioEndpoint_Disable_SysFx};
+    use windows::Win32::System::Com::StructuredStorage::PropVariantToUInt32;
+    use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, STGM_READ};
+    let id = match find_device().and_then(|d| d.get_id().map_err(|e| e.to_string())) {
+        Ok(id) => id,
+        Err(_) => return "unknown".into(),
+    };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let read = || -> windows::core::Result<u32> {
+            let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let store = e.GetDevice(&windows::core::HSTRING::from(id.as_str()))?.OpenPropertyStore(STGM_READ)?;
+            PropVariantToUInt32(&store.GetValue(&PKEY_AudioEndpoint_Disable_SysFx)?)
+        };
+        match read() {
+            Ok(1) => "off".into(),
+            Ok(_) => "on".into(),
+            Err(e) => format!("unknown ({e})"),
+        }
+    }
+}
+
 fn describe(f: &WaveFormat) -> String {
     let kind = match f.get_subformat() {
         Ok(SampleType::Float) => "float",
@@ -65,10 +91,12 @@ fn open(mode: AudioMode, poll_periods: u32) -> Result<Stream, String> {
     let mut client = dev.get_iaudioclient().map_err(|e| e.to_string())?;
     let mix = client.get_mixformat().map_err(|e| e.to_string())?;
     let (def, min) = client.get_device_period().map_err(|e| e.to_string())?;
+    let fx = enhancements();
     status(|s| {
         s.device = name;
         s.mix = describe(&mix);
         s.mix_channels = mix.get_nchannels();
+        s.enhancements = fx;
     });
     let e = |e: WasapiError| e.to_string();
     let mut exclusive_events = false;

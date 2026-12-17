@@ -21,6 +21,13 @@ mod audio;
 #[cfg(windows)]
 mod win;
 
+#[cfg(windows)]
+use audio::enhancements;
+#[cfg(not(windows))]
+fn enhancements() -> String {
+    "unknown (no Windows)".into()
+}
+
 use report::{Input, OFF, Out, TAG, TAG_MASK};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -148,6 +155,8 @@ pub struct AudioStatus {
     /// The format Windows mixes to for the controller: channels tell stereo from four channels.
     pub mix: String,
     pub mix_channels: u16,
+    /// Windows' "Audio enhancements" for the controller: on, off or unknown. Shared modes only.
+    pub enhancements: String,
     pub mode: String,
     pub format: String,
     pub period_ms: f32,
@@ -267,6 +276,8 @@ struct Trial {
     queued_ms: Option<f32>,
     /// Which sensor saw it first.
     by: &'static str,
+    /// How hard the controller moved: the largest change from rest, in raw sensor counts.
+    peak: [f32; 2],
 }
 
 struct Test {
@@ -284,6 +295,7 @@ struct Test {
     t0: Option<Instant>,
     queued_ms: Option<f32>,
     seen: Option<(Instant, &'static str)>,
+    peak: [f32; 2],
     trace: Vec<[f32; 2]>,
     trials: Vec<Trial>,
 }
@@ -300,6 +312,8 @@ struct Summary {
     min: f32,
     max: f32,
     queued_median: Option<f32>,
+    /// Median peak movement, accelerometer and gyro, in raw counts.
+    peak_median: [f32; 2],
     all: Vec<f32>,
 }
 
@@ -313,6 +327,11 @@ fn summarise(label: &str, output: Output, trials: &[Trial]) -> Option<Summary> {
     let q = |p: f32| if v.is_empty() { f32::NAN } else { v[((v.len() - 1) as f32 * p).round() as usize] };
     let mut queued: Vec<f32> = mine.iter().filter_map(|t| t.queued_ms).collect();
     queued.sort_by(f32::total_cmp);
+    let peak_median = [0, 1].map(|k| {
+        let mut p: Vec<f32> = mine.iter().map(|t| t.peak[k]).collect();
+        p.sort_by(f32::total_cmp);
+        p[p.len() / 2]
+    });
     Some(Summary {
         label: label.into(),
         output,
@@ -324,6 +343,7 @@ fn summarise(label: &str, output: Output, trials: &[Trial]) -> Option<Summary> {
         min: q(0.0),
         max: q(1.0),
         queued_median: queued.get(queued.len() / 2).copied(),
+        peak_median,
         all: mine.iter().filter_map(|t| t.latency_ms).collect(),
     })
 }
@@ -335,7 +355,11 @@ fn mode_label(s: &Settings, a: &AudioStatus) -> String {
         AudioMode::ExclusiveEvents => "exclusive, events",
         AudioMode::ExclusivePolling => "exclusive, polling",
     };
-    format!("{mode}, period {:.1} ms", a.period_ms)
+    let fx = match s.audio_mode {
+        AudioMode::Shared | AudioMode::LowLatency => format!(", enhancements {}", enhancements()),
+        _ => String::new(),
+    };
+    format!("{mode}, period {:.1} ms{fx}, burst {} Hz", a.period_ms, s.tuning.burst.hz)
 }
 
 impl Test {
@@ -346,8 +370,11 @@ impl Test {
             TestKind::Rumble => vec![Output::Rumble; n],
             TestKind::Alternate => (0..2 * n).map(|i| if i % 2 == 0 { Output::Haptics } else { Output::Rumble }).collect(),
         };
+        // Copy the status first: the label reads the device again, which takes the audio lock.
+        let audio = app().audio.lock().unwrap().clone();
+        let label = mode_label(s, &audio);
         Test {
-            label: mode_label(s, &app().audio.lock().unwrap()),
+            label,
             kinds,
             i: 0,
             phase: Phase::Settle,
@@ -361,6 +388,7 @@ impl Test {
             t0: None,
             queued_ms: None,
             seen: None,
+            peak: [0.0; 2],
             trace: vec![],
             trials: vec![],
         }
@@ -397,7 +425,7 @@ impl Test {
                     scene.bursts += 1;
                     self.count = scene.bursts;
                     drop(scene);
-                    (self.asked, self.t0, self.queued_ms, self.seen) = (now, None, None, None);
+                    (self.asked, self.t0, self.queued_ms, self.seen, self.peak) = (now, None, None, None, [0.0; 2]);
                     self.trace.clear();
                     (self.phase, self.since) = (Phase::Watch, now);
                 }
@@ -415,7 +443,9 @@ impl Test {
                     s.gyro_counts.max(self.noise[1] * s.noise_times),
                 ];
                 let dev = |ks: std::ops::Range<usize>| ks.map(|k| (x[k] as f32 - self.mean[k]).abs()).fold(0.0, f32::max);
-                let score = [dev(0..3) / thr[0], dev(3..6) / thr[1]];
+                let moved = [dev(0..3), dev(3..6)];
+                self.peak = [self.peak[0].max(moved[0]), self.peak[1].max(moved[1])];
+                let score = [moved[0] / thr[0], moved[1] / thr[1]];
                 self.trace.push([now.duration_since(self.asked).as_secs_f32() * 1000.0, score[0].max(score[1])]);
                 if self.seen.is_none() && score.iter().any(|v| *v >= 1.0) {
                     self.seen = Some((now, if score[0] >= score[1] { "accelerometer" } else { "gyro" }));
@@ -431,6 +461,7 @@ impl Test {
                         latency_ms: latency,
                         queued_ms: self.queued_ms,
                         by: self.seen.map_or("", |s| s.1),
+                        peak: self.peak,
                     });
                     (self.phase, self.since) = (Phase::Rest, now);
                 }
