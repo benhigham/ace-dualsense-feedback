@@ -79,3 +79,19 @@ _Avoid_: Vibration, rumble
 **Rumble**:
 The simpler grip feedback that sets only two motor strengths. The fallback if **haptics** prove not worth it.
 _Avoid_: Haptics, vibration
+
+**Driving**:
+The state in which **ACE** is live and its **telemetry** is fresh and trusted, so every **effect** runs.
+_Avoid_: Live (ACE's live status also covers **Resuming**), in session
+
+**Resuming**:
+The state just after a pause ends, when **ACE** says it's live but the **telemetry** is still fading back in. Only **weight** is held.
+_Avoid_: Unpausing, blending
+
+**Idle**:
+The state whenever the player isn't **Driving** or **Resuming**: paused, in a menu, watching a **replay**, or with **ACE** closed. No **effects** run.
+_Avoid_: Not driving, stopped, paused
+
+**Unrecognised telemetry**:
+**Telemetry** that fails the **companion app**'s checks, usually because an **ACE** update changed its layout. It keeps the app **Idle** until ACE restarts.
+_Avoid_: Corrupt, invalid, broken telemetry
