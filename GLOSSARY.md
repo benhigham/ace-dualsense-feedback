@@ -28,9 +28,45 @@ _Avoid_: Replay, simulation
 **ACE**'s own feature for watching a past drive in the game. Not the **playback** of a **recording**.
 _Avoid_: Playback
 
+**Event**:
+Something happening to the car that the driver should feel, such as ABS working, a wheel locking, a kerb or a gear change.
+_Avoid_: Effect, trigger (as a verb)
+
+**Effect**:
+The feedback that conveys an **event** or the car's state on one **output**.
+_Avoid_: Event, feature
+
+**Output**:
+One of the four places an **effect** can appear: the **brake trigger**, the **throttle trigger**, the **lightbar** or the grips.
+_Avoid_: Channel, device
+
+**Aid**:
+ABS, traction control (TC) or stability control (ESC): a car system that may be fitted or not, switched on or off, and set to a level.
+_Avoid_: Assist (ACE uses that word for driving help such as auto-braking)
+
 **Adaptive trigger**:
 The motorised L2 or R2 trigger on a DualSense, whose resistance and vibration can be controlled.
 _Avoid_: Haptic trigger, impulse trigger
+
+**Brake trigger**:
+The left **adaptive trigger** (L2), which controls the brake.
+_Avoid_: L2 (outside hardware detail)
+
+**Throttle trigger**:
+The right **adaptive trigger** (R2), which controls the throttle.
+_Avoid_: R2 (outside hardware detail), gas trigger
+
+**Weight**:
+The resistance an **adaptive trigger** always holds while driving, shaped by a curve along its travel.
+_Avoid_: Load, force, stiffness
+
+**Pulse**:
+An **effect** that repeatedly catches and lets go of a trigger's **weight**, so the weight stays under the finger.
+_Avoid_: Vibration (the trigger's official vibration mode, which leaves it slack)
+
+**Shift lights**:
+The **lightbar**'s display of engine speed against the car's redline, flashing at the shift point and the limiter.
+_Avoid_: RPM lights, rev lights
 
 **Lightbar**:
 The colour light around the DualSense touchpad.
