@@ -17,6 +17,9 @@ Thumbs.db
 # Logs
 *.log
 
+# Rust build output (prototypes and app)
+target/
+
 # Local agent settings
 .claude/settings.local.json
 .claude/worktrees/
