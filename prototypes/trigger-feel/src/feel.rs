@@ -6,6 +6,8 @@
 //! - **Events** (ABS, wheel lock, TC, wheelspin) each have an envelope that fades in and out. The
 //!   strongest (or first, by priority) event on a trigger changes its weight in one of four ways:
 //!   pulses of weight, vibration along the travel, weight falling away, or a buzz in the grips.
+//! - **Issue #18:** the rev limiter is a fifth event, on the throttle with TC and wheelspin. It can
+//!   also pulse in time with the engine's own cut (`Style::Cut`).
 
 use crate::report::{OFF, simple_feedback, vibrate, weight};
 use serde::{Deserialize, Serialize};
@@ -44,6 +46,9 @@ pub enum Style {
     BurstGap,
     /// The held curve stays; the trigger strength reduction (byte 37) rises between catches.
     PowerPulse,
+    /// Issue #18, limiter only: like `Pulse`, but the weight catches each time the engine cuts
+    /// (rpm within `cut_rpm` of the redline) instead of at a set rate.
+    Cut,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -142,11 +147,27 @@ pub struct Thresholds {
     pub spin_full: f32,
     /// Slip effects fade out below this speed in km/h, where slip values blow up.
     pub min_speed: f32,
+    /// Issue #18: rpm below the redline (`currentMaxRpm`) where the limiter starts to be felt, and
+    /// where it is full. On ACE's limiter, rpm bounces between about 100 below and 40 above.
+    pub limiter_from: f32,
+    pub limiter_full: f32,
+    /// `Style::Cut`: the weight is caught while rpm is within this much of the redline.
+    pub cut_rpm: f32,
 }
 
 impl Default for Thresholds {
     fn default() -> Self {
-        Thresholds { lock_from: 0.3, lock_full: 0.8, spin_from: 0.2, spin_full: 0.6, min_speed: 20.0 }
+        Thresholds {
+            lock_from: 0.3,
+            lock_full: 0.8,
+            spin_from: 0.2,
+            spin_full: 0.6,
+            min_speed: 20.0,
+            // Gamepad Assist's ramp.
+            limiter_from: 180.0,
+            limiter_full: 35.0,
+            cut_rpm: 30.0,
+        }
     }
 }
 
@@ -161,6 +182,7 @@ pub struct Params {
     pub lock: Event,
     pub tc: Event,
     pub spin: Event,
+    pub limiter: Event,
     pub coincide: Coincide,
     pub thresholds: Thresholds,
 }
@@ -177,6 +199,8 @@ impl Default for Params {
             lock: Event { hz: 8.0, drop: 0.85, attack_ms: 50.0, release_ms: 135.0, ..Event::default() },
             tc: Event { hz: 25.0, peak: 0.55, drop: 0.6, duty: 0.5, attack_ms: 10.0, release_ms: 60.0, hold_ms: 100.0, ..Event::default() },
             spin: Event { hz: 20.0, peak: 0.6, drop: 0.7, attack_ms: 18.0, ..Event::default() },
+            // Issue #18's starting point: Gamepad Assist's limiter, a 28 Hz pulse peaking at 0.78.
+            limiter: Event { hz: 28.0, peak: 0.78, drop: 0.8, duty: 0.4, attack_ms: 30.0, release_ms: 100.0, ..Event::default() },
             coincide: Coincide::Strongest,
             thresholds: Thresholds::default(),
         }
@@ -193,12 +217,18 @@ pub struct Telemetry {
     pub slip: [f32; 4],
     pub abs: bool,
     pub tc: bool,
+    /// Issue #18: engine rpm and the car's redline (`currentMaxRpm`). Electric cars get no limiter.
+    pub rpm: f32,
+    pub max_rpm: f32,
+    pub electric: bool,
 }
 
-/// Order of events everywhere: ABS and lock on the brake, TC and wheelspin on the throttle.
-pub const EVENTS: [&str; 4] = ["ABS", "Lock", "TC", "Wheelspin"];
-const BRAKE_EVENTS: [usize; 2] = [0, 1];
-const THROTTLE_EVENTS: [usize; 2] = [2, 3];
+/// Order of events everywhere: ABS and lock on the brake; TC, wheelspin and the limiter on the
+/// throttle. With `Coincide::Priority`, earlier wins.
+pub const N: usize = 5;
+pub const EVENTS: [&str; N] = ["ABS", "Lock", "TC", "Wheelspin", "Limiter"];
+const BRAKE_EVENTS: &[usize] = &[0, 1];
+const THROTTLE_EVENTS: &[usize] = &[2, 3, 4];
 
 #[derive(Clone, Copy, Default)]
 struct Envelope {
@@ -261,13 +291,16 @@ pub struct Out {
     pub motor: u8,
     /// Trigger strength reduction, 0 to 10. One field for both triggers: the larger request wins.
     pub reduction: u8,
-    pub targets: [f32; 4],
-    pub levels: [f32; 4],
+    pub targets: [f32; N],
+    pub levels: [f32; N],
+    /// Issue #18: the engine is cutting now (rpm within `cut_rpm` of the redline).
+    pub cut: bool,
 }
 
 #[derive(Default)]
 pub struct Feel {
-    env: [Envelope; 4],
+    env: [Envelope; N],
+    cut: bool,
 }
 
 impl Feel {
@@ -277,13 +310,14 @@ impl Feel {
 
     /// One step. `l2` and `r2` are the controller's own trigger positions, 0 to 1.
     pub fn step(&mut self, p: &Params, t: &Telemetry, l2: f32, r2: f32, dt: f32) -> Out {
-        let events = [&p.abs, &p.lock, &p.tc, &p.spin];
+        let events = [&p.abs, &p.lock, &p.tc, &p.spin, &p.limiter];
         let targets = targets(p, t);
-        for i in 0..4 {
+        self.cut = t.max_rpm > 0.0 && t.rpm >= t.max_rpm - p.thresholds.cut_rpm;
+        for i in 0..N {
             self.env[i].advance(events[i], targets[i], dt);
         }
         let mut motor = 0.0f32;
-        for i in 0..4 {
+        for i in 0..N {
             let (ev, env) = (events[i], &self.env[i]);
             if ev.style == Style::Grips && env.caught(ev) {
                 motor = motor.max(env.level * ev.peak);
@@ -298,11 +332,12 @@ impl Feel {
             motor: (motor.clamp(0.0, 1.0) * 255.0).round() as u8,
             targets,
             levels: self.env.map(|e| e.level),
+            cut: self.cut,
         }
     }
 
-    fn trigger(&self, p: &Params, curve: &Curve, pos: f32, ids: [usize; 2], events: &[&Event; 4]) -> TriggerOut {
-        let candidates = ids.into_iter().filter(|&i| {
+    fn trigger(&self, p: &Params, curve: &Curve, pos: f32, ids: &[usize], events: &[&Event; N]) -> TriggerOut {
+        let candidates = ids.iter().copied().filter(|&i| {
             !matches!(events[i].style, Style::Off | Style::Grips) && self.env[i].level > 0.02
         });
         let owner = match p.coincide {
@@ -349,7 +384,8 @@ impl Feel {
                 let e = env.level;
                 match ev.style {
                     Style::Pulse if env.caught(ev) => lerp(f, f.max(ev.peak), e),
-                    Style::Pulse | Style::FallAway => f * (1.0 - ev.drop * e),
+                    Style::Cut if self.cut => lerp(f, f.max(ev.peak), e),
+                    Style::Pulse | Style::Cut | Style::FallAway => f * (1.0 - ev.drop * e),
                     _ => f,
                 }
             }
@@ -357,7 +393,7 @@ impl Feel {
         // Issue #9, on hardware: changing a held curve's strengths isn't felt by a still finger
         // (only heard), while the app-updated force physically moves the trigger. So a held curve
         // hands over to the app's force for as long as a pulse or fall-away event owns the trigger.
-        let handover = owner.is_some_and(|i| matches!(events[i].style, Style::Pulse | Style::FallAway));
+        let handover = owner.is_some_and(|i| matches!(events[i].style, Style::Pulse | Style::Cut | Style::FallAway));
         match p.weight_mode {
             WeightMode::Held if !handover => {
                 let zones: [f32; 10] = std::array::from_fn(|n| shape(curve.at(n as f32 / 9.0)));
@@ -376,7 +412,7 @@ impl Feel {
 }
 
 /// How strongly each event is happening right now, 0 to 1, before fading.
-fn targets(p: &Params, t: &Telemetry) -> [f32; 4] {
+fn targets(p: &Params, t: &Telemetry) -> [f32; N] {
     let th = &p.thresholds;
     let fade = if th.min_speed <= 0.0 { 1.0 } else { smoothstep(th.min_speed * 0.5, th.min_speed, t.speed) };
     let braking = if t.brake > 0.02 { 1.0 } else { 0.0 };
@@ -388,6 +424,13 @@ fn targets(p: &Params, t: &Telemetry) -> [f32; 4] {
         ramp(lock, th.lock_from, th.lock_full) * fade * braking,
         if t.tc { driving } else { 0.0 },
         ramp(spin, th.spin_from, th.spin_full) * fade * driving,
+        // Issue #18: rpm against the redline, only on the throttle (a bad downshift overrevs with
+        // the throttle shut), never in an electric car.
+        if t.electric || t.max_rpm <= 0.0 {
+            0.0
+        } else {
+            ramp(t.rpm - t.max_rpm, -th.limiter_from, -th.limiter_full) * driving
+        },
     ]
 }
 

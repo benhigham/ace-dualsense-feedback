@@ -1,6 +1,6 @@
 # Prototype: what the triggers should feel like
 
-**Throwaway code.** It answers [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9): what should the brake and throttle triggers feel like? It was extended for [issue #15](https://github.com/benhigham/ace-dualsense-feedback/issues/15): what trigger events feel like without the unofficial force mode `0x01`, and whether the controller reports that mode. Only [`src/feel.rs`](src/feel.rs), the feel model, is meant to outlive it.
+**Throwaway code.** It answers [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9): what should the brake and throttle triggers feel like? It was extended for [issue #15](https://github.com/benhigham/ace-dualsense-feedback/issues/15): what trigger events feel like without the unofficial force mode `0x01`, and whether the controller reports that mode. And for [issue #18](https://github.com/benhigham/ace-dualsense-feedback/issues/18): what the rev limiter feels like on the throttle trigger. Only [`src/feel.rs`](src/feel.rs), the feel model, is meant to outlive it.
 
 ## Build
 
@@ -73,3 +73,25 @@ Five presets make events with official modes only. Each keeps the chosen preset'
 2. Tune the winners: **Gap in each beat**, **Burst vibration**, **Reduction between catches**.
 3. **Lock, TC and wheelspin.** The same comparison, one at a time.
 4. **Live ACE** for whichever survive the bench.
+
+## Issue #18: the rev limiter
+
+The limiter is a fifth event on the throttle trigger, with TC and wheelspin. It is felt from rpm against the car's redline (`currentMaxRpm`), only while the throttle is pressed, and never in an electric car. The program now opens on **Limiter: pulse 28 Hz**, and mute cycles the five limiter presets. Each is **Held weight, pulsed events** with only the limiter changed.
+
+**What ACE does at the limiter** (from the 0.10.1 recordings): rpm bounces just under the redline, from about 100 below to 40 above, at a rate that depends on the car: about 16 Hz in the i30 N, about 35 Hz in the AMG GT2. ACE's own limiter flag comes on 300 below the redline, well before the engine cuts.
+
+| Preset | The limiter feels like |
+| --- | --- |
+| Limiter: pulse 28 Hz | Gamepad Assist's: pulses of weight at 28 Hz, catching at 0.78. Felt from 180 rpm below the redline, full from 35 below |
+| Limiter: slow pulse 10 Hz | A slower, heavier pulse, in case 28 Hz is too close to TC (25 Hz) and wheelspin (20 Hz) |
+| Limiter: follows the engine cut | The weight catches each time the engine cuts (rpm within 30 of the redline), so the rate is the car's own |
+| Limiter fallback: vibration | Without the force mode: vibration, as for lock and wheelspin |
+| Limiter fallback: bursts | Without the force mode: vibration bursts over the held weight, as for ABS and TC |
+
+**Bench:** past **throttle travel** (90%), the engine climbs into the limiter at the set rpm a second and bounces off it at the set rate. Below that point, rpm follows the throttle and stays well under the redline.
+
+1. **Shape.** TC and wheelspin off. Press the throttle fully and hold. Cycle the three force-mode presets with mute. Which says "you're on the limiter, shift"? Is it pleasant to hold for a second or two? Try the bounce at 16 and at 35 Hz with **follows the engine cut**.
+2. **Fading in.** Lower **Climbs at** to 1,000 (a high gear) and raise it to 6,000 (first gear). Does the limiter arrive at the right moment, or too early or late? Tune **Limiter felt from** and **full at**.
+3. **Telling it apart.** Tick TC, then wheelspin, at a lower travel than the limiter. Can you tell the limiter from them? Compare both settings of **Two events on one trigger**: the stronger one wins, or traction first.
+4. **Without the force mode.** Cycle to the two fallbacks. Which feels closer to the pulse?
+5. **Live ACE.** Set both ACE vibration sliders to 0. Drive a petrol car into the limiter in several gears, and once with TC off in first gear for wheelspin on the limiter. **Rpm**, **Below redline** and **Engine cutting** in the telemetry card show what the app sees.

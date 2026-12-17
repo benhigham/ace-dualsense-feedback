@@ -1,6 +1,7 @@
 //! PROTOTYPE, throwaway. Answers issue #9: what should the brake and throttle triggers feel like?
 //! Extended for issue #15: what trigger events feel like without the unofficial mode 0x01, and
-//! what the controller reports back about it (the **Probe** source).
+//! what the controller reports back about it (the **Probe** source). Extended for issue #18: what
+//! the rev limiter feels like on the throttle trigger.
 //!
 //! Run `trigger-feel.exe`. It opens a page at http://127.0.0.1:8737 to tune the feel while you hold
 //! the controller. `--sim` fakes a controller, so the page can be tried with no hardware (and on Linux).
@@ -137,16 +138,72 @@ struct Bench {
     tc_at: f32,
     spin: bool,
     spin_at: f32,
+    /// Issue #18: past `limiter_at`, the engine climbs at `climb` rpm a second into the limiter,
+    /// then bounces off it `bounce_hz` times a second, as ACE's engines do.
+    limiter: bool,
+    limiter_at: f32,
+    max_rpm: f32,
+    climb: f32,
+    bounce_hz: f32,
+    electric: bool,
 }
 
 impl Default for Bench {
     fn default() -> Self {
-        Bench { speed: 120.0, abs: true, abs_at: 0.7, lock: false, lock_at: 0.8, tc: true, tc_at: 0.7, spin: false, spin_at: 0.6 }
+        Bench {
+            speed: 120.0,
+            abs: true,
+            abs_at: 0.7,
+            lock: false,
+            lock_at: 0.8,
+            tc: false,
+            tc_at: 0.7,
+            spin: false,
+            spin_at: 0.6,
+            limiter: true,
+            limiter_at: 0.9,
+            max_rpm: 7000.0,
+            climb: 2500.0,
+            bounce_hz: 16.0,
+            electric: false,
+        }
+    }
+}
+
+/// Issue #18: the bench's engine. Its rpm follows the throttle, and past the limiter point climbs
+/// into the limiter and bounces off it.
+#[derive(Default)]
+struct Engine {
+    rpm: f32,
+    bouncing: bool,
+    phase: f32,
+}
+
+impl Engine {
+    fn step(&mut self, b: &Bench, r2: f32, dt: f32) {
+        let max = b.max_rpm.max(1000.0);
+        if b.limiter && r2 >= b.limiter_at {
+            if self.bouncing {
+                // From the recordings: up to about 20 over the redline, cut, down to 100 under.
+                self.phase = (self.phase + dt * b.bounce_hz.max(1.0)).fract();
+                self.rpm = max + 20.0 - 120.0 * self.phase;
+            } else {
+                self.rpm += b.climb.max(100.0) * dt;
+                if self.rpm >= max + 20.0 {
+                    (self.bouncing, self.phase) = (true, 0.0);
+                }
+            }
+        } else {
+            self.bouncing = false;
+            let base = feel::lerp(2500.0, max - 800.0, r2);
+            let fall = 4000.0 * dt;
+            self.rpm = if self.rpm > base { (self.rpm - fall).max(base) } else { base };
+        }
     }
 }
 
 impl Bench {
-    fn telemetry(&self, l2: f32, r2: f32) -> Telemetry {
+    fn telemetry(&self, l2: f32, r2: f32, engine: &Engine) -> Telemetry {
         let past = |on: bool, pos: f32, at: f32, over: f32| if on { feel::ramp(pos, at, (at + over).min(1.0)) } else { 0.0 };
         // ABS holds slip near -0.12. A lock takes slip to -1 over the next 15% of travel.
         let abs = self.abs && l2 >= self.abs_at;
@@ -157,7 +214,17 @@ impl Bench {
         let spin = past(self.spin, r2, self.spin_at, 0.25);
         let driving = if spin > 0.0 { feel::lerp(0.1, 0.8, spin) } else if tc { 0.1 } else { 0.03 * r2 };
         let slip = if l2 > 0.02 { braking } else { driving };
-        Telemetry { speed: self.speed, gas: r2, brake: l2, slip: [slip; 4], abs, tc }
+        Telemetry {
+            speed: self.speed,
+            gas: r2,
+            brake: l2,
+            slip: [slip; 4],
+            abs,
+            tc,
+            rpm: engine.rpm,
+            max_rpm: self.max_rpm,
+            electric: self.electric,
+        }
     }
 }
 
@@ -189,7 +256,7 @@ fn ev(style: Style, hz: f32, peak: f32, peak_end: f32, drop: f32, duty: f32, att
 /// thresholds stay as chosen in issue #9, so only how the beat is made changes.
 fn fallback(style: Style, f: impl Fn(&mut Event)) -> Params {
     let mut p = Params::default();
-    for e in [&mut p.abs, &mut p.lock, &mut p.tc, &mut p.spin] {
+    for e in [&mut p.abs, &mut p.lock, &mut p.tc, &mut p.spin, &mut p.limiter] {
         e.style = style;
         f(e);
     }
@@ -197,6 +264,26 @@ fn fallback(style: Style, f: impl Fn(&mut Event)) -> Params {
 }
 
 const REFERENCE: &str = "Held weight, pulsed events";
+
+/// Issue #18: the chosen preset, with only the limiter changed.
+fn limiter(f: impl Fn(&mut Event)) -> Params {
+    let mut p = Params { steps: Steps::Fine, ..Params::default() };
+    f(&mut p.limiter);
+    p
+}
+
+fn limiter_presets() -> Vec<Preset> {
+    vec![
+        Preset { name: "Limiter: pulse 28 Hz".into(), params: limiter(|_| {}) },
+        Preset { name: "Limiter: slow pulse 10 Hz".into(), params: limiter(|e| (e.hz, e.peak, e.drop, e.duty) = (10.0, 0.85, 0.85, 0.35)) },
+        Preset { name: "Limiter: follows the engine cut".into(), params: limiter(|e| e.style = Style::Cut) },
+        Preset { name: "Limiter fallback: vibration".into(), params: limiter(|e| (e.style, e.peak, e.peak_end) = (Style::Vibrate, 0.9, 0.9)) },
+        Preset {
+            name: "Limiter fallback: bursts".into(),
+            params: limiter(|e| (e.style, e.gap_ms, e.burst_hz, e.peak) = (Style::BurstGap, 20.0, 60.0, 1.0)),
+        },
+    ]
+}
 
 fn fallback_presets() -> Vec<Preset> {
     let vib = fallback(Style::Vibrate, |e| (e.peak, e.peak_end) = (0.9, 0.9));
@@ -252,6 +339,7 @@ fn builtin_presets() -> Vec<Preset> {
     ]
     .into_iter()
     .chain(fallback_presets())
+    .chain(limiter_presets())
     .collect()
 }
 
@@ -482,6 +570,7 @@ fn control_loop() {
     let a = app();
     let mut feel = Feel::default();
     let mut live = Live::default();
+    let mut engine = Engine::default();
     loop {
         let Some(mut pad) = connect() else {
             a.view.lock().unwrap().controller = "not found: connect the DualSense by USB".into();
@@ -561,7 +650,10 @@ fn control_loop() {
             }
 
             let (tele, status) = match s.source {
-                Source::Bench => (Some(s.bench.telemetry(l2, r2)), "bench".to_string()),
+                Source::Bench => {
+                    engine.step(&s.bench, r2, dt);
+                    (Some(s.bench.telemetry(l2, r2, &engine)), "bench".to_string())
+                }
                 Source::Live => live.read(),
                 Source::Probe => (None, "probe".to_string()),
             };
@@ -741,16 +833,15 @@ fn main() {
         .and_then(|s| serde_json::from_str::<Vec<Preset>>(&s).ok())
         .filter(|p| !p.is_empty())
         .unwrap_or_else(builtin_presets);
-    // Issue #15: add the fallback presets to a saved file that predates them.
-    for f in fallback_presets() {
+    // Issues #15 and #18: add the fallback and limiter presets to a saved file that predates them.
+    for f in fallback_presets().into_iter().chain(limiter_presets()) {
         if !presets.iter().any(|p| p.name == f.name) {
             presets.push(f);
         }
     }
-    // The mute button starts by cycling the chosen preset and the fallbacks.
-    let cycle: Vec<String> =
-        presets.iter().map(|p| p.name.clone()).filter(|n| n == REFERENCE || n.starts_with("Fallback")).collect();
-    let first = presets.iter().find(|p| p.name == REFERENCE).unwrap_or(&presets[0]).clone();
+    // Issue #18: the mute button starts by cycling the limiter presets.
+    let cycle: Vec<String> = presets.iter().map(|p| p.name.clone()).filter(|n| n.starts_with("Limiter")).collect();
+    let first = presets.iter().find(|p| p.name.starts_with("Limiter")).unwrap_or(&presets[0]).clone();
     let _ = APP.set(App {
         sim,
         sequence: Mutex::new(None),
@@ -769,7 +860,7 @@ fn main() {
         voice: Mutex::new(None),
     });
 
-    println!("PROTOTYPE for issues #9 and #15: trigger feel. Throwaway code.");
+    println!("PROTOTYPE for issues #9, #15 and #18: trigger feel. Throwaway code.");
     #[cfg(windows)]
     {
         win::console_setup();

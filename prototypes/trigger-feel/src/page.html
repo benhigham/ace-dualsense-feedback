@@ -47,8 +47,8 @@
 </head>
 <body>
 <header>
-  <h1>Trigger feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issues #9 and #15</span></h1>
-  <p class="question">Issue #15: what should trigger events feel like without the unofficial force mode (0x01), and can the controller tell us whether that mode took? Compare the <b>Fallback</b> presets with <b>Held weight, pulsed events</b> on the bench, and use <b>Probe</b> to see what the controller reports. Hold the controller; every change applies at once.</p>
+  <h1>Trigger feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issues #9, #15 and #18</span></h1>
+  <p class="question">Issue #18: what should the rev limiter feel like on the throttle trigger, and how does it sit alongside TC and wheelspin? Press the throttle past the limiter point on the bench and the engine climbs into the limiter and bounces off it. Press <b>mute</b> to cycle the <b>Limiter</b> presets; each is <b>Held weight, pulsed events</b> with only the limiter changed. Hold the controller; every change applies at once.</p>
   <div class="status" id="status"></div>
 </header>
 <main>
@@ -97,9 +97,9 @@
   </section>
 </main>
 <script>
-const EVENTS = ['ABS', 'Lock', 'TC', 'Wheelspin'];
-const KEYS = ['abs', 'lock', 'tc', 'spin'];
-const SIDES = { l: { title: 'L2 · brake', curve: 'brake', events: [0, 1], pos: 'l2' }, r: { title: 'R2 · throttle', curve: 'throttle', events: [2, 3], pos: 'r2' } };
+const EVENTS = ['ABS', 'Lock', 'TC', 'Wheelspin', 'Limiter'];
+const KEYS = ['abs', 'lock', 'tc', 'spin', 'limiter'];
+const SIDES = { l: { title: 'L2 · brake', curve: 'brake', events: [0, 1], pos: 'l2' }, r: { title: 'R2 · throttle', curve: 'throttle', events: [2, 3, 4], pos: 'r2' } };
 
 const CURVE = [
   ['start', 'Force just off rest', 0, 1, .01],
@@ -109,13 +109,14 @@ const CURVE = [
   ['strength', 'Overall strength', 0, 1.5, .01],
 ];
 const STYLES = { Off: 'Off', Pulse: 'Pulses of weight (unofficial 0x01)', Vibrate: 'Vibration along the travel', FallAway: 'Weight falls away (unofficial 0x01)', Grips: 'Trigger keeps weight, grips buzz',
-  OffGap: 'Held weight, a gap of Off in each beat', BurstGap: 'Held weight, a vibration burst in each beat', PowerPulse: 'Held weight, strength reduction pulses' };
+  OffGap: 'Held weight, a gap of Off in each beat', BurstGap: 'Held weight, a vibration burst in each beat', PowerPulse: 'Held weight, strength reduction pulses',
+  Cut: 'Weight catches each time the engine cuts (0x01, limiter only)' };
 const RAW = { Off: 'Off (0x05)', Zero: 'Zero (0x00)', Weight: 'Held weight (0x21)', Force: 'Force mode (0x01)', ForcePulse: 'Force mode pulsing (0x01)', Unknown7: 'Unknown mode (0x07)', Vibrate: 'Vibration (0x26)' };
 const EVENT = [
   ['hz', 'Beats per second (Hz)', 0, 60, 1, ['Pulse', 'Vibrate', 'Grips', 'OffGap', 'BurstGap', 'PowerPulse']],
-  ['peak', { Pulse: 'Force at each catch', Vibrate: 'Strength at the top', Grips: 'Grip strength', BurstGap: 'Burst strength' }, 0, 1, .01, ['Pulse', 'Vibrate', 'Grips', 'BurstGap']],
+  ['peak', { Pulse: 'Force at each catch', Cut: 'Force at each catch', Vibrate: 'Strength at the top', Grips: 'Grip strength', BurstGap: 'Burst strength' }, 0, 1, .01, ['Pulse', 'Cut', 'Vibrate', 'Grips', 'BurstGap']],
   ['peak_end', 'Strength at full press', 0, 1, .01, ['Vibrate']],
-  ['drop', { Pulse: 'Weight let go between catches', FallAway: 'Weight that falls away', PowerPulse: 'Reduction between catches (1 = 10 of 10)' }, 0, 1, .01, ['Pulse', 'FallAway', 'PowerPulse']],
+  ['drop', { Pulse: 'Weight let go between catches', Cut: 'Weight let go between catches', FallAway: 'Weight that falls away', PowerPulse: 'Reduction between catches (1 = 10 of 10)' }, 0, 1, .01, ['Pulse', 'Cut', 'FallAway', 'PowerPulse']],
   ['duty', 'Share of each beat caught', .05, .95, .01, ['Pulse', 'Grips', 'PowerPulse']],
   ['gap_ms', 'Gap in each beat (ms)', 0, 60, 1, ['OffGap', 'BurstGap']],
   ['burst_hz', 'Burst vibration (Hz)', 1, 255, 1, ['BurstGap']],
@@ -129,6 +130,9 @@ const THRESH = [
   ['spin_from', 'Wheelspin felt from slip', 0, 1.5, .01],
   ['spin_full', 'Wheelspin full at slip', 0, 1.5, .01],
   ['min_speed', 'Slip effects fade below (km/h)', 0, 60, 1],
+  ['limiter_from', 'Limiter felt from (rpm below redline)', 0, 1000, 5],
+  ['limiter_full', 'Limiter full at (rpm below redline)', -50, 500, 5],
+  ['cut_rpm', 'Engine cut: caught within (rpm of redline)', 0, 150, 5],
 ];
 
 let S = null, version = -1, pending = null;
@@ -175,6 +179,11 @@ function renderSettings(data) {
       check(B, 'lock', 'Wheels lock (no ABS) when the brake passes'), slider(B, 'lock_at', 'brake travel', 0, 1, .01),
       check(B, 'tc', 'Traction control cuts in when the throttle passes'), slider(B, 'tc_at', 'throttle travel', 0, 1, .01),
       check(B, 'spin', 'Wheels spin (no TC) when the throttle passes'), slider(B, 'spin_at', 'throttle travel', 0, 1, .01),
+      check(B, 'limiter', 'Engine climbs into the limiter when the throttle passes'), slider(B, 'limiter_at', 'throttle travel', 0, 1, .01),
+      slider(B, 'climb', 'Climbs at (rpm a second; low gears are faster)', 200, 8000, 100),
+      slider(B, 'bounce_hz', 'Bounces off the limiter (Hz; i30 N 16, AMG GT2 about 35)', 5, 50, 1),
+      slider(B, 'max_rpm', 'Redline (currentMaxRpm)', 4000, 10000, 100),
+      check(B, 'electric', 'Electric car (no limiter)'),
     );
   } else if (S.source === 'Probe') {
     const Q = S.probe;
@@ -223,6 +232,7 @@ function renderSettings(data) {
     const box = el('div');
     const redraw = () => { push(); renderSettings({ settings: S, presets: data.presets, version }); };
     box.append(el('h3', { textContent: EVENTS[i] + (i < 2 ? ' · L2' : ' · R2') }), select(E, 'style', 'Feels like', STYLES, redraw));
+    if (E.style === 'Cut') box.append(el('p', { className: 'hint', textContent: 'Each catch follows the engine: rpm within the cut setting of the redline. Its rate is the car\'s own.' }));
     for (const [k, label, min, max, step, only] of EVENT) {
       if (E.style === 'Off' || (only && !only.includes(E.style))) continue;
       box.append(slider(E, k, typeof label === 'string' ? label : label[E.style], min, max, step));
@@ -231,7 +241,7 @@ function renderSettings(data) {
   });
 
   const o = document.getElementById('other'); o.replaceChildren(el('h2', { textContent: 'When events coincide, and when slip counts' }));
-  o.append(select(P, 'coincide', 'Two events on one trigger', { Strongest: 'The stronger one wins', Priority: 'ABS before lock, TC before wheelspin' }));
+  o.append(select(P, 'coincide', 'Two events on one trigger', { Strongest: 'The stronger one wins', Priority: 'ABS before lock; TC, then wheelspin, then limiter' }));
   o.append(el('p', { className: 'hint', textContent: 'Grip-buzz events never compete for a trigger, so they can play alongside one that does.' }));
   for (const [k, label, min, max, step] of THRESH) o.append(slider(P.thresholds, k, label, min, max, step));
 }
@@ -292,7 +302,9 @@ async function tick() {
     const T = st.tele;
     document.getElementById('tele').innerHTML =
       `<div><span>Speed</span> ${T.speed.toFixed(0)} km/h</div><div><span>Brake</span> ${(T.brake * 100).toFixed(0)}%</div><div><span>Gas</span> ${(T.gas * 100).toFixed(0)}%</div><div><span>ABS / TC</span> ${T.abs ? 'on' : 'off'} / ${T.tc ? 'on' : 'off'}</div>` +
-      ['FL', 'FR', 'RL', 'RR'].map((w, i) => `<div><span>Slip ${w}</span> ${T.slip[i].toFixed(2)}</div>`).join('');
+      ['FL', 'FR', 'RL', 'RR'].map((w, i) => `<div><span>Slip ${w}</span> ${T.slip[i].toFixed(2)}</div>`).join('') +
+      `<div><span>Rpm</span> ${T.rpm.toFixed(0)}</div><div><span>Redline</span> ${T.max_rpm.toFixed(0)}${T.electric ? ' (electric)' : ''}</div>` +
+      `<div><span>Below redline</span> ${(T.max_rpm - T.rpm).toFixed(0)}</div><div><span>Engine cutting</span> ${st.out.cut ? '<b>yes</b>' : 'no'}</div>`;
   } catch (e) {
     document.getElementById('status').innerHTML = '<b class="warn">The prototype isn\'t running.</b>';
   }

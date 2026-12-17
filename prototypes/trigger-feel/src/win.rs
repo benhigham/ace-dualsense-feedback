@@ -264,6 +264,10 @@ impl Ace {
                 tc: p.f32(204) > 0.5,
                 abs: p.f32(252) > 0.5,
                 slip: std::array::from_fn(|i| p.f32(640 + 4 * i)),
+                // Issue #18: rpms and currentMaxRpm (ints), and engine_type (graphics, 1 is electric).
+                rpm: p.u32(20) as i32 as f32,
+                max_rpm: p.u32(588) as i32 as f32,
+                electric: self.graphics.u32(2416) & 0xFF == 1,
             };
             // A copy taken while ACE was writing; about 1 in 5,000. Try again.
             if p.u32(0) == before {
