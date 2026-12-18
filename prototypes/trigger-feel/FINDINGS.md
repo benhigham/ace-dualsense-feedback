@@ -143,3 +143,43 @@ This matches issue #9: vibration suits events to avoid, and pulses or weight-kee
 
 - **Fallback values are untuned:** bursts are 20 ms of 60 Hz at full strength; vibration is 0.9 flat along the travel. Not driven in ACE.
 - **The trigger test's threshold:** measured only at 8 Hz with a deep let-go. Noise was 1-2 with weight, but up to 11 with no weight while the hand settled.
+
+# Issue #18: the rev limiter
+
+For [issue #18](https://github.com/benhigham/ace-dualsense-feedback/issues/18). **Resolved.** Same controller (firmware 0630, USB), on the bench, then in live ACE in a variety of petrol cars.
+
+## What ACE does at the limiter
+
+From the 0.10.1 recordings, before any feel testing:
+
+- **Rpm bounces just under the redline.** While the engine is held on the limiter, rpm moves between about 100 below `currentMaxRpm` and 40 above it. It never sits still.
+- **Each car has its own rate:** about 16 cuts a second in the i30 N, about 35 in the AMG GT2.
+- **ACE's limiter flag is too early to use.** It comes on 300 rpm below the redline, before the engine cuts.
+
+## Shape
+
+- **"Follows the engine cut" is preferred:** the weight catches each time the engine cuts (rpm within 30 of the redline), so the rate is the car's own. It worked at both 16 Hz and 35 Hz on the bench, and across a variety of cars in ACE. The page's **Engine cutting** matched what was seen in the game.
+- **The defaults fade in well:** felt from 180 rpm below the redline, full from 35 below, with a 30 ms fade in and 100 ms fade out.
+- **Like every pulse, it's subtler at full throttle** (see "At full press"). The maintainer accepted that because it keeps the weight.
+
+## Alongside TC and wheelspin
+
+- **The limiter could be told apart, and "the stronger one wins" works best** (the same rule as the other events).
+- **Vibration bursts cut through TC and wheelspin best.** They feel more urgent and different from the traction pulses, and can be felt even at 100%. But they take too much weight out of the trigger, because each burst replaces the held weight with vibration.
+
+## Without the force mode
+
+- **Bursts beat plain vibration "by a long way".** Bursts on the engine cut (official modes only: the held weight, with a 60 Hz burst at full strength on each cut, lasting at least 15 ms) were close enough to the first choice that it was hard to pick.
+
+## Chosen
+
+- **Primary:** pulses that follow the engine cut, using the unofficial force mode. Catch 0.78, weight let go 0.8, fade in 30 ms, fade out 100 ms.
+- **Fallback:** a vibration burst on each engine cut, over the held weight. 60 Hz, full strength, at least 15 ms.
+- **Players choose between them.** It was hard to pick a favourite, so the limiter's style is a setting.
+- **Where it starts:** felt from 180 rpm below `currentMaxRpm`, full from 35 below. An "engine cut" is rpm within 30 of `currentMaxRpm`. Only while the throttle is pressed, and never in an electric car (`engine_type` 1).
+- **The lightbar's limiter flash starts at the engine cut too,** so the trigger and the lightbar agree.
+
+## Still open
+
+- **Burst values at fast rates:** at 35 Hz the cut lasts about 12 ms, shorter than one cycle of 60 Hz. The 15 ms minimum covers it on the bench; not tuned further.
+- **Google Drive flagged the cross-compiled `trigger-feel.exe` as a virus.** It was unsigned, with no version details. It's almost certainly a false positive, but v1's exe may meet the same thing.
