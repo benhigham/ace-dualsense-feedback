@@ -49,6 +49,9 @@ pub enum Style {
     /// Issue #18, limiter only: like `Pulse`, but the weight catches each time the engine cuts
     /// (rpm within `cut_rpm` of the redline) instead of at a set rate.
     Cut,
+    /// Issue #18, limiter only, official modes: the held curve stays, and a vibration burst
+    /// (`burst_hz`, strength `peak`) plays each time the engine cuts, for at least `gap_ms`.
+    CutBurst,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -301,6 +304,8 @@ pub struct Out {
 pub struct Feel {
     env: [Envelope; N],
     cut: bool,
+    /// `Style::CutBurst`: time left in the current burst, in ms.
+    burst_ms: f32,
 }
 
 impl Feel {
@@ -312,7 +317,9 @@ impl Feel {
     pub fn step(&mut self, p: &Params, t: &Telemetry, l2: f32, r2: f32, dt: f32) -> Out {
         let events = [&p.abs, &p.lock, &p.tc, &p.spin, &p.limiter];
         let targets = targets(p, t);
-        self.cut = t.max_rpm > 0.0 && t.rpm >= t.max_rpm - p.thresholds.cut_rpm;
+        let cut = t.max_rpm > 0.0 && t.rpm >= t.max_rpm - p.thresholds.cut_rpm;
+        self.burst_ms = if cut && !self.cut { p.limiter.gap_ms } else { (self.burst_ms - dt * 1000.0).max(0.0) };
+        self.cut = cut;
         for i in 0..N {
             self.env[i].advance(events[i], targets[i], dt);
         }
@@ -366,6 +373,11 @@ impl Feel {
             match ev.style {
                 Style::OffGap if env.in_gap(ev) => {
                     return TriggerOut { effect: OFF, kind: "off", owner: name, zones: [0.0; 10], reduction: 0 };
+                }
+                Style::CutBurst if self.cut || self.burst_ms > 0.0 => {
+                    let amps = [env.level * ev.peak; 10];
+                    let hz = ev.burst_hz.clamp(1.0, 255.0).round() as u8;
+                    return TriggerOut { effect: vibrate(amps.map(q8), hz), kind: "vibration", owner: name, zones: amps, reduction: 0 };
                 }
                 Style::BurstGap if env.in_gap(ev) => {
                     let amps = [env.level * ev.peak; 10];

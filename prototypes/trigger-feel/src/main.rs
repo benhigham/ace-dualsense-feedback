@@ -277,6 +277,10 @@ fn limiter_presets() -> Vec<Preset> {
         Preset { name: "Limiter: pulse 28 Hz".into(), params: limiter(|_| {}) },
         Preset { name: "Limiter: slow pulse 10 Hz".into(), params: limiter(|e| (e.hz, e.peak, e.drop, e.duty) = (10.0, 0.85, 0.85, 0.35)) },
         Preset { name: "Limiter: follows the engine cut".into(), params: limiter(|e| e.style = Style::Cut) },
+        Preset {
+            name: "Limiter: bursts on the engine cut".into(),
+            params: limiter(|e| (e.style, e.gap_ms, e.burst_hz, e.peak) = (Style::CutBurst, 15.0, 60.0, 1.0)),
+        },
         Preset { name: "Limiter fallback: vibration".into(), params: limiter(|e| (e.style, e.peak, e.peak_end) = (Style::Vibrate, 0.9, 0.9)) },
         Preset {
             name: "Limiter fallback: bursts".into(),

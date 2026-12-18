@@ -85,6 +85,7 @@ The limiter is a fifth event on the throttle trigger, with TC and wheelspin. It 
 | Limiter: pulse 28 Hz | Gamepad Assist's: pulses of weight at 28 Hz, catching at 0.78. Felt from 180 rpm below the redline, full from 35 below |
 | Limiter: slow pulse 10 Hz | A slower, heavier pulse, in case 28 Hz is too close to TC (25 Hz) and wheelspin (20 Hz) |
 | Limiter: follows the engine cut | The weight catches each time the engine cuts (rpm within 30 of the redline), so the rate is the car's own |
+| Limiter: bursts on the engine cut | Added after the first bench run. Official modes only: the held weight stays, and a 60 Hz vibration burst plays each time the engine cuts, for at least 15 ms |
 | Limiter fallback: vibration | Without the force mode: vibration, as for lock and wheelspin |
 | Limiter fallback: bursts | Without the force mode: vibration bursts over the held weight, as for ABS and TC |
 

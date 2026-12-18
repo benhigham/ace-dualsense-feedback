@@ -110,16 +110,17 @@ const CURVE = [
 ];
 const STYLES = { Off: 'Off', Pulse: 'Pulses of weight (unofficial 0x01)', Vibrate: 'Vibration along the travel', FallAway: 'Weight falls away (unofficial 0x01)', Grips: 'Trigger keeps weight, grips buzz',
   OffGap: 'Held weight, a gap of Off in each beat', BurstGap: 'Held weight, a vibration burst in each beat', PowerPulse: 'Held weight, strength reduction pulses',
-  Cut: 'Weight catches each time the engine cuts (0x01, limiter only)' };
+  Cut: 'Weight catches each time the engine cuts (0x01, limiter only)', CutBurst: 'Held weight, a vibration burst each time the engine cuts (limiter only)' };
 const RAW = { Off: 'Off (0x05)', Zero: 'Zero (0x00)', Weight: 'Held weight (0x21)', Force: 'Force mode (0x01)', ForcePulse: 'Force mode pulsing (0x01)', Unknown7: 'Unknown mode (0x07)', Vibrate: 'Vibration (0x26)' };
 const EVENT = [
   ['hz', 'Beats per second (Hz)', 0, 60, 1, ['Pulse', 'Vibrate', 'Grips', 'OffGap', 'BurstGap', 'PowerPulse']],
-  ['peak', { Pulse: 'Force at each catch', Cut: 'Force at each catch', Vibrate: 'Strength at the top', Grips: 'Grip strength', BurstGap: 'Burst strength' }, 0, 1, .01, ['Pulse', 'Cut', 'Vibrate', 'Grips', 'BurstGap']],
+  ['peak', { Pulse: 'Force at each catch', Cut: 'Force at each catch', Vibrate: 'Strength at the top', Grips: 'Grip strength', BurstGap: 'Burst strength', CutBurst: 'Burst strength' }, 0, 1, .01, ['Pulse', 'Cut', 'Vibrate', 'Grips', 'BurstGap', 'CutBurst']],
   ['peak_end', 'Strength at full press', 0, 1, .01, ['Vibrate']],
   ['drop', { Pulse: 'Weight let go between catches', Cut: 'Weight let go between catches', FallAway: 'Weight that falls away', PowerPulse: 'Reduction between catches (1 = 10 of 10)' }, 0, 1, .01, ['Pulse', 'Cut', 'FallAway', 'PowerPulse']],
   ['duty', 'Share of each beat caught', .05, .95, .01, ['Pulse', 'Grips', 'PowerPulse']],
   ['gap_ms', 'Gap in each beat (ms)', 0, 60, 1, ['OffGap', 'BurstGap']],
-  ['burst_hz', 'Burst vibration (Hz)', 1, 255, 1, ['BurstGap']],
+  ['gap_ms', 'Each burst lasts at least (ms)', 0, 60, 1, ['CutBurst']],
+  ['burst_hz', 'Burst vibration (Hz)', 1, 255, 1, ['BurstGap', 'CutBurst']],
   ['attack_ms', 'Fade in (ms)', 0, 500, 5],
   ['release_ms', 'Fade out (ms)', 0, 1000, 5],
   ['hold_ms', 'Keep going at least (ms)', 0, 500, 5],
@@ -232,7 +233,7 @@ function renderSettings(data) {
     const box = el('div');
     const redraw = () => { push(); renderSettings({ settings: S, presets: data.presets, version }); };
     box.append(el('h3', { textContent: EVENTS[i] + (i < 2 ? ' · L2' : ' · R2') }), select(E, 'style', 'Feels like', STYLES, redraw));
-    if (E.style === 'Cut') box.append(el('p', { className: 'hint', textContent: 'Each catch follows the engine: rpm within the cut setting of the redline. Its rate is the car\'s own.' }));
+    if (E.style === 'Cut' || E.style === 'CutBurst') box.append(el('p', { className: 'hint', textContent: 'Each catch follows the engine: rpm within the cut setting of the redline. Its rate is the car\'s own.' }));
     for (const [k, label, min, max, step, only] of EVENT) {
       if (E.style === 'Off' || (only && !only.includes(E.style))) continue;
       box.append(slider(E, k, typeof label === 'string' ? label : label[E.style], min, max, step));
