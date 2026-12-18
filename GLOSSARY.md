@@ -69,8 +69,12 @@ An **effect** that repeatedly catches and lets go of a trigger's **weight**, so 
 _Avoid_: Vibration (the trigger's official vibration mode, which leaves it slack)
 
 **Shift lights**:
-The **lightbar**'s display of engine speed against the car's redline, flashing at the shift point and the limiter.
+The **lightbar**'s display of engine speed against the car's redline, flashing at the shift point and on the **limiter**.
 _Avoid_: RPM lights, rev lights
+
+**Limiter**:
+The engine cutting power at the redline, so rpm bounces just under `currentMaxRpm`, many times a second. Each drop is an **engine cut**. The app finds it from rpm, never from ACE's limiter flag, which comes on 300 rpm early.
+_Avoid_: Rev limiter flag (ACE's field), redline (the rpm itself)
 
 **Lightbar**:
 The colour light around the DualSense touchpad.
