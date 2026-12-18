@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Engine layer and slides (prototype)</title>
+<style>
+  :root { --accent: #2f6fdf; --ink: #1d232b; --muted: #6b7480; --line: #e3e6ea; --bg: #f7f8fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 18px 28px 12px; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+  h1 { font-size: 19px; margin: 0 0 8px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  h3 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); }
+  .status { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 10px; font-size: 13px; }
+  .warn { color: #b3261e; }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 20px; padding: 20px 28px 40px; align-items: start; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-bottom: 16px; }
+  .bar { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .row { display: grid; grid-template-columns: 130px 1fr 52px; align-items: center; gap: 10px; margin: 5px 0; }
+  .v { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  label.ctl { display: grid; grid-template-columns: 1fr 170px 52px; gap: 10px; align-items: center; margin: 6px 0; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 5px; background: #fff; cursor: pointer; }
+  .hint { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .line { display: flex; gap: 8px 22px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+  .plays { display: grid; grid-template-columns: 1fr auto auto auto; gap: 6px 8px; align-items: center; }
+  .plays small { color: var(--muted); display: block; }
+  .ask { display: flex; gap: 8px; align-items: center; padding: 10px; background: #fff7e6; border-radius: 6px; }
+  pre { max-height: 180px; overflow: auto; background: var(--bg); border-radius: 5px; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Engine layer and separate slides <span style="color:var(--muted);font-weight:400">· throwaway prototype for issue #19</span></h1>
+  <div class="line">
+    <span>Engine <span class="seg" id="engine"></span></span>
+    <span>Slides <span class="seg" id="slides"></span></span>
+    <span>Grips <span class="seg" id="output"></span></span>
+    <span>Mute button switches <span class="seg" id="mute"></span></span>
+  </div>
+  <div class="status" id="status"></div>
+</header>
+<main>
+  <section>
+    <div class="card" id="ask-card" style="min-height:62px"><div id="ask"></div></div>
+    <div class="card">
+      <h2>1. Can you tell front from rear?</h2>
+      <p class="hint">Plays a front or a rear slide at random, with road texture underneath. Feel the two examples first, then try ten.</p>
+      <div class="line" id="axle-buttons"></div>
+      <div id="axle-tally"></div>
+    </div>
+    <div class="card">
+      <h2>2. Feel it on real drives</h2>
+      <p class="hint">22 seconds each, from your ACE recordings. <b>Play</b> uses the setup at the top, which you can switch while it runs. The other two play it twice, as A and B in random order, and ask which was better.</p>
+      <div class="plays" id="plays"></div>
+      <div id="ab-tally"></div>
+    </div>
+    <div class="card">
+      <h2>3. Drive ACE</h2>
+      <div class="line"><span class="seg" id="live"></span></div>
+      <p class="hint">Set both ACE vibration sliders to 0. The mute button switches the engine, slides or output while you drive, and a voice says which is on.</p>
+    </div>
+  </section>
+  <section>
+    <div class="card"><h2>Now</h2><div id="now"></div></div>
+    <div class="card"><h2>Tuning</h2><div id="tuning"></div>
+      <div class="line" style="margin-top:12px"><button id="copy">Copy settings and results</button><span id="copied" class="hint"></span></div></div>
+    <div class="card"><h2>Log</h2><pre id="log"></pre></div>
+  </section>
+</main>
+<script>
+let S = null, V = null, timer = null, names = [];
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const fmt = (v, step) => step >= 1 ? String(Math.round(v)) : v.toFixed(2);
+const post = (url, body = {}) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
+// Until the last change has been sent, the page's own settings win over what the mute button did.
+function push() { clearTimeout(timer); timer = setTimeout(async () => { await post('/settings', S); timer = null; }, 40); }
+
+const SEGS = [
+  ['engine', () => S.tuning, 'engine_mode', { Off: 'Off', Hum: 'Hum', Growl: 'Growl', Build: 'Build to redline' }],
+  ['slides', () => S.tuning, 'slides_mode', { Single: 'Single', Separate: 'Front and rear', Both: 'Both' }],
+  ['output', () => S, 'output', { Haptics: 'Haptics', Rumble: 'Rumble', Off: 'Off' }],
+  ['mute', () => S, 'mute', { Engine: 'Engine', Slides: 'Slides', Output: 'Grips' }],
+  ['live', () => S, 'live', { false: 'Not following', true: 'Follow ACE' }],
+];
+function segs() {
+  for (const [id, obj, key, options] of SEGS) {
+    $(id).replaceChildren(...Object.entries(options).map(([k, t]) => {
+      const b = el('button', { textContent: t, className: String(obj()[key]) === k ? 'on' : '' });
+      b.onclick = () => { obj()[key] = id === 'live' ? k === 'true' : k; push(); segs(); };
+      return b;
+    }));
+  }
+}
+function slider(obj, key, label, min, max, step) {
+  const v = el('span', { className: 'v', textContent: fmt(obj[key], step) });
+  const input = el('input', { type: 'range', min, max, step, value: obj[key] });
+  input.oninput = () => { obj[key] = +input.value; v.textContent = fmt(obj[key], step); push(); };
+  return el('label', { className: 'ctl' }, el('span', { textContent: label }), input, v);
+}
+const button = (text, go) => { const b = el('button', { textContent: text }); b.onclick = go; return b; };
+const clip = (name, strength = 1) => ({ Clip: [name, strength] });
+
+function build() {
+  segs();
+  const T = S.tuning, h = t => el('h3', { textContent: t });
+  $('tuning').replaceChildren(
+    slider(T, 'master', 'Master level', 0, 1.5, .01),
+    h('Engine'),
+    slider(T.engine, 'haptics', 'Level', 0, 1, .01),
+    slider(T.engine, 'hz', 'Tone at the redline (Hz)', 30, 250, 1),
+    slider(T, 'engine_coast', 'Level off the throttle', 0, 1, .01),
+    slider(T, 'engine_from', 'Build: starts at this share of the redline', .4, .95, .01),
+    slider(T, 'engine_duck', 'Gives way to other effects', 0, 1, .01),
+    h('Front slide'),
+    slider(T.front, 'haptics', 'Level', 0, 1.5, .01),
+    slider(T.front, 'hz', 'Buzz (Hz)', 40, 350, 1),
+    slider(T, 'front_chatter_hz', 'Chatter (Hz)', 5, 60, 1),
+    slider(T.front_range, 'from', 'Starts at (1 is the grip limit)', .4, 1.2, .01),
+    slider(T.front_range, 'full', 'Full at', .8, 2, .01),
+    h('Rear slide'),
+    slider(T.rear, 'haptics', 'Level', 0, 1.5, .01),
+    slider(T.rear, 'hz', 'Body (Hz)', 25, 200, 1),
+    slider(T, 'rear_judder_hz', 'Lurch (Hz)', 2, 30, 1),
+    slider(T.rear_range, 'from', 'Starts at (1 is the grip limit)', .4, 1.5, .01),
+    slider(T.rear_range, 'full', 'Full at', 1, 5, .01),
+    h('Single slide, road and kerb'),
+    slider(T.slide, 'haptics', 'Single slide level', 0, 1.5, .01),
+    slider(T.slide, 'hz', 'Single slide scrub (Hz)', 40, 350, 1),
+    slider(T.road, 'haptics', 'Road level', 0, 1, .01),
+    slider(T.kerb, 'haptics', 'Kerb level', 0, 1.5, .01),
+  );
+  $('axle-buttons').replaceChildren(
+    button('Feel the front', () => post('/play', { what: clip('Front') })),
+    button('Feel the rear', () => post('/play', { what: clip('Rear') })),
+    button('Front, then rear', () => post('/play', { what: clip('FrontThenRear') })),
+    button('Test me', () => post('/axle')));
+  const ab = (text, what, compare) => button(text, () => post('/ab', { what, compare: compare() }));
+  const row = (name, about, what, slides) => [
+    el('span', {}, name, el('small', { textContent: about })),
+    button('Play', () => post('/play', { what })),
+    ab('Engine A/B', what, () => 'Engine'),
+    slides ? ab('Slides A/B', what, () => S.tuning.slides_mode === 'Both' ? 'SeparateBoth' : 'SingleSeparate') : el('span')];
+  $('plays').replaceChildren(
+    ...row('Through the gears', 'made up: the engine on its own', clip('Revs'), false),
+    ...names.flatMap(([n, a], i) => row(n, a, { Stretch: i }, true)),
+    el('span'), button('Stop', () => post('/stop')));
+}
+
+let asked = null;
+function question(v) {
+  const key = v.question || v.playing || v.reveal;
+  if (key === asked) return;
+  asked = key;
+  const b = (t, c) => button(t, () => post('/answer', { choice: c }));
+  const again = v.reveal.startsWith('It was') ? [button('Next', () => post('/axle'))] : [];
+  $('ask').className = v.question ? 'ask' : '';
+  $('ask').replaceChildren(...(
+    v.question === 'ab' ? [el('b', { textContent: 'Which was better?' }), b('A', 'A'), b('B', 'B'), b('No difference', 'Same')]
+    : v.question === 'axle' ? [el('b', { textContent: 'Which end slid?' }), b('Front', 'Front'), b('Rear', 'Rear'), b("Can't tell", 'Unsure')]
+    : v.playing ? [el('span', { textContent: 'Playing ' + v.playing })]
+    : v.reveal ? [el('b', { textContent: v.reveal }), ...again]
+    : [el('span', { className: 'hint', textContent: 'Questions appear here.' })]));
+}
+
+function results(v) {
+  const a = v.axle, n = a.front_right + a.front_wrong + a.rear_right + a.rear_wrong + a.unsure;
+  return {
+    axle: n ? `Right ${a.front_right + a.rear_right} of ${n}. Front called rear ${a.front_wrong}, rear called front ${a.rear_wrong}, couldn't tell ${a.unsure}.` : '',
+    ab: v.ab.map(t => `${t.about}: ${t.votes.map(([k, c]) => `${k} ${c}`).join(', ')}`),
+  };
+}
+
+function render(v) {
+  // The mute button changes settings behind the page's back.
+  if (!timer) {
+    const [e, s, o] = v.settings_version;
+    if (e && (S.tuning.engine_mode !== e || S.tuning.slides_mode !== s || S.output !== o)) {
+      (S.tuning.engine_mode = e, S.tuning.slides_mode = s, S.output = o);
+      segs();
+    }
+  }
+  const a = v.audio, bad = (w, t) => el('span', { className: w ? 'warn' : '', textContent: t });
+  $('status').replaceChildren(
+    bad(v.controller.startsWith('not'), 'Controller: ' + v.controller),
+    bad(!a.running, 'Sound: ' + (a.running ? a.mode : a.error || 'not playing')),
+    bad(false, 'ACE: ' + v.telemetry),
+    bad(false, 'Feeling: ' + v.setup),
+    bad(v.other_writers > 20, "Other programs' writes: " + v.other_writers),
+    bad(false, 'Triggers: ' + v.triggers_read));
+  question(v);
+  const r = results(v);
+  $('axle-tally').textContent = r.axle;
+  $('ab-tally').replaceChildren(...r.ab.map(t => el('div', { textContent: t })));
+  const s = v.scene;
+  const bar = (label, x, text) => el('div', { className: 'row' }, el('span', { textContent: label }),
+    el('div', { className: 'bar' }, el('i', { style: `width:${Math.min(100, Math.abs(x) * 100)}%` })), el('span', { className: 'v', textContent: text ?? x.toFixed(2) }));
+  $('now').replaceChildren(
+    bar('Progress', v.progress, v.playing ? Math.round(Math.max(0, v.progress) * 100) + '%' : '–'),
+    bar('Front slip angle', s.front / 2, Math.round(s.front * 100) + '%'), bar('Front slide', v.front),
+    bar('Rear slip angle', s.rear / 2, Math.round(s.rear * 100) + '%'), bar('Rear slide', v.rear),
+    bar('Single slide', s.slide), bar('Revs', s.max_rpm ? s.rpm / s.max_rpm : 0, Math.round(s.rpm)),
+    bar('Engine', v.engine[1]), bar('Road', s.road), bar('Kerb, left', s.kerb[0]), bar('Kerb, right', s.kerb[1]),
+    el('p', { className: 'hint', textContent: `Slip angles are shares of the car's grip limit, now ${v.limit.toFixed(1)}° (learned while you drive). ${s.speed_kmh.toFixed(0)} km/h, shifts ${s.shifts}, hits ${s.hits}.` }));
+  const log = $('log'), text = v.log.join('\n');
+  if (log.textContent !== text) { log.textContent = text; log.scrollTop = log.scrollHeight; }
+}
+
+$('copy').onclick = async () => {
+  const r = results(V);
+  await navigator.clipboard.writeText([r.axle, ...r.ab, `Limit ${V.limit.toFixed(1)}`, JSON.stringify(S.tuning, null, 1)].join('\n'));
+  $('copied').textContent = 'Copied';
+};
+
+(async () => {
+  [S, names] = await Promise.all(['/settings', '/stretches'].map(u => fetch(u).then(r => r.json())));
+  build();
+  for (;;) {
+    try { V = await (await fetch('/state')).json(); if (V.audio) render(V); } catch (e) { console.error(e); }
+    await new Promise(r => setTimeout(r, 100));
+  }
+})();
+</script>
+</body>
+</html>
