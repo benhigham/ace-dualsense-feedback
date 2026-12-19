@@ -25,7 +25,7 @@ From the [real recordings](https://github.com/benhigham/ace-dualsense-feedback/r
 - **The signal is each axle's `slipAngle`,** taking the smaller of its two wheels. It is close to 0 on straights. Slip ratio isn't used: the triggers carry wheelspin and locking.
 - **The grip limit differs by car:** about 4.5° (AMG), 5.5° (i30 N, RS 3 and Caterham) and 7.5° (Junior).
 - **On a gamepad the fronts rarely go far past it,** probably because ACE limits the steering. So the front effect has to start below the limit: from 80%, full at 115%. Rear slides go much further: from 80%, full at 200%.
-- **The app can learn the limit,** with no per-car data. It tracks the front slip angle that is passed 8% of the time in corners above 0.5 g, leaving out oversteer. Starting from 5.5° it settled within about 0.6° of each car's value after a minute of cornering. Over longer drives it wandered by up to about 1.2° either way. Driving ACE, it read 4.6°.
+- **The app can learn the limit,** with no per-car data. It tracks the front slip angle that is passed 8% of the time in corners above 0.5 g, leaving out oversteer. Starting from 5.5° it settled within about 0.7° of each car's value after a minute of cornering. Over longer drives it wandered by up to about 1.2° either way. Driving ACE, it read 4.6°.
 - **The single effect misses mild understeer.** Over 22 s of a normal AMG lap it was felt for 0.8 s, and the front slide for 5.8 s.
 
 ## Settings the maintainer ended on
