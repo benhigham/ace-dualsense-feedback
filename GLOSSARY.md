@@ -76,6 +76,22 @@ _Avoid_: RPM lights, rev lights
 The engine cutting power at the redline, so rpm bounces just under `currentMaxRpm`, many times a second. Each drop is an **engine cut**. The app finds it from rpm, never from ACE's limiter flag, which comes on 300 rpm early.
 _Avoid_: Rev limiter flag (ACE's field), redline (the rpm itself)
 
+**Engine build**:
+The quiet grip **effect** that starts at high revs and grows towards the redline, so the driver feels a gear change coming before the **shift lights** and the **limiter** make it urgent.
+_Avoid_: Engine layer, engine hum, engine note
+
+**Grip limit**:
+The slip angle at which the car's tyres grip most. It differs by car, and slides are measured against it.
+_Avoid_: Threshold, peak slip, traction limit
+
+**Front slide**:
+The front tyres nearing or passing the **grip limit**, so the car turns less than the driver asks (understeer).
+_Avoid_: Scrub, slide (on its own)
+
+**Rear slide**:
+The rear tyres nearing or passing the **grip limit**, so the back of the car steps out (oversteer).
+_Avoid_: Drift, slide (on its own)
+
 **Lightbar**:
 The colour light around the DualSense touchpad.
 _Avoid_: LED, RPM lights
