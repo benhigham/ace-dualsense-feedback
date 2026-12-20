@@ -24,8 +24,11 @@ pub struct Record {
 pub enum Content {
     /// A whole page.
     Page(PageKind, Vec<u8>),
-    /// The recorder's own note, such as ACE starting or closing.
-    Event(String),
+    AceStarted,
+    AceExited,
+    PageClosed(PageKind),
+    /// A note from the recorder that playback doesn't need.
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +49,7 @@ impl Recording {
         let mut stream = GzDecoder::new(BufReader::new(File::open(path)?));
         match read_array(&mut stream) {
             Ok(magic) if &magic == b"ACETREC1" => {}
-            Err(error) if !not_gzip(&error) => return Err(error),
+            Err(error) if !has_wrong_content(&error) => return Err(error),
             _ => return Err(invalid("it isn't an ACE recording")),
         }
         let header = read_block(&mut stream).map_err(|error| match error.kind() {
@@ -82,7 +85,7 @@ impl Recording {
                 0 => Content::Page(PageKind::Physics, data),
                 1 => Content::Page(PageKind::Graphics, data),
                 2 => Content::Page(PageKind::Static, data),
-                3 => Content::Event(String::from_utf8_lossy(&data).into_owned()),
+                3 => note(&data),
                 _ => return Err(invalid("it's damaged: a record is of an unknown kind")),
             };
             return Ok(Some(Record { at, content }));
@@ -90,8 +93,20 @@ impl Recording {
     }
 }
 
+/// Works out what one of the recorder's text notes says.
+fn note(text: &[u8]) -> Content {
+    match text {
+        b"game process started or found" => Content::AceStarted,
+        b"game process exited" => Content::AceExited,
+        br"Local\acevo_pmf_physics closed by recorder" => Content::PageClosed(PageKind::Physics),
+        br"Local\acevo_pmf_graphics closed by recorder" => Content::PageClosed(PageKind::Graphics),
+        br"Local\acevo_pmf_static closed by recorder" => Content::PageClosed(PageKind::Static),
+        _ => Content::Other,
+    }
+}
+
 /// Whether reading failed because of what's in the file, and not because of the disk.
-fn not_gzip(error: &io::Error) -> bool {
+fn has_wrong_content(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         ErrorKind::InvalidInput | ErrorKind::InvalidData | ErrorKind::UnexpectedEof

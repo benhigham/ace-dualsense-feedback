@@ -3,11 +3,11 @@
 use std::path::Path;
 use std::time::Duration;
 
-use ace_dualsense_feedback::capture::Capture;
-use ace_dualsense_feedback::playback::{Ending, Speed, play};
-use ace_dualsense_feedback::recording::Recording;
+use ace_dualsense_feedback::playback::Ending;
 use feedback_core::State::{Driving, Idle};
 use feedback_core::{Colour, ControllerFrame, Rumble, Trigger};
+
+use crate::play_all;
 
 const OFF: ControllerFrame = ControllerFrame {
     brake_trigger: Trigger::Off,
@@ -29,20 +29,14 @@ fn light_collision_is_driving_until_the_pause_with_every_output_off() {
         "the recording is missing: run scripts/fetch-recordings.sh first"
     );
 
-    let mut capture = Capture::default();
-    let mut changes = Vec::new();
-    let recording = Recording::open(&path).unwrap();
-    let ending = play(recording, Speed::Max, &mut capture, |at, status| {
-        changes.push((at.as_secs_f64(), status.state));
-    })
-    .unwrap();
+    let (changes, capture, ending) = play_all(&path);
 
     // Idle is only the first step or two, before the recorder had opened the pages.
-    let [(0.0, Idle), (driving, Driving), (paused, Idle)] = changes[..] else {
+    let [(0, Idle), (driving, Driving), (paused, Idle)] = changes[..] else {
         panic!("expected Idle, Driving, Idle but got {changes:?}");
     };
-    assert!(driving < 0.1, "Driving started at {driving} s");
-    assert!((paused - 63.086).abs() < 0.02, "paused at {paused} s");
+    assert!(driving < 100, "Driving started at {driving} ms");
+    assert!((63_066..=63_106).contains(&paused), "paused at {paused} ms");
 
     assert_eq!(ending, Ending::Complete);
     assert!(

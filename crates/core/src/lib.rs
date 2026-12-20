@@ -21,7 +21,7 @@ pub enum State {
     /// Paused, in a menu, watching a replay, or ACE is closed.
     #[default]
     Idle,
-    /// ACE is live.
+    /// ACE is live. Until Resuming is added, that includes the moments just after a pause.
     Driving,
 }
 

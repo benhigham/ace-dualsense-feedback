@@ -1,25 +1,12 @@
 //! Made-up recordings in, state changes and captured frames out.
 
-use std::path::Path;
 use std::time::Duration;
 
-use crate::made_up::{self, MadeUp};
-use ace_dualsense_feedback::capture::Capture;
-use ace_dualsense_feedback::playback::{Ending, Speed, play};
-use ace_dualsense_feedback::recording::Recording;
+use ace_dualsense_feedback::playback::Ending;
 use feedback_core::State::{self, Driving, Idle};
 
-/// Plays a recording at full speed. Returns the state changes, in milliseconds, and the frames.
-fn play_all(path: &Path) -> (Vec<(u128, State)>, Capture, Ending) {
-    let mut changes = Vec::new();
-    let mut capture = Capture::default();
-    let recording = Recording::open(path).unwrap();
-    let ending = play(recording, Speed::Max, &mut capture, |at, status| {
-        changes.push((at.as_millis(), status.state));
-    })
-    .unwrap();
-    (changes, capture, ending)
-}
+use crate::made_up::{self, MadeUp};
+use crate::play_all;
 
 fn changes(recording: MadeUp, name: &str) -> Vec<(u128, State)> {
     play_all(&recording.save(name)).0

@@ -17,8 +17,8 @@ check() {
   grep --fixed-strings "  $recording" SHA256SUMS | sha256sum --check "$@"
 }
 
-download SHA256SUMS
 if ! check --status 2> /dev/null; then
+  download SHA256SUMS
   download "$recording"
   check
 fi

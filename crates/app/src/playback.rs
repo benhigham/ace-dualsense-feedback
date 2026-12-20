@@ -40,18 +40,10 @@ impl Latest {
     fn update(&mut self, content: Content) {
         match content {
             Content::Page(kind, data) => *self.page(kind) = Some(data),
-            Content::Event(text) => self.event(&text),
-        }
-    }
-
-    fn event(&mut self, text: &str) {
-        match text {
-            "game process started or found" => self.ace_running = true,
-            "game process exited" => self.ace_running = false,
-            r"Local\acevo_pmf_physics closed by recorder" => self.physics = None,
-            r"Local\acevo_pmf_graphics closed by recorder" => self.graphics = None,
-            r"Local\acevo_pmf_static closed by recorder" => self.static_page = None,
-            _ => {}
+            Content::PageClosed(kind) => *self.page(kind) = None,
+            Content::AceStarted => self.ace_running = true,
+            Content::AceExited => self.ace_running = false,
+            Content::Other => {}
         }
     }
 

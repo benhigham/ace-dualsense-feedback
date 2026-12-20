@@ -4,8 +4,8 @@ pub(crate) const LIVE: i32 = 2;
 /// ACE's shared-memory pages as they are now, exactly as ACE wrote them.
 ///
 /// A page is `None` while it isn't open. The physics and graphics pages each start with their
-/// packet counter, so the source must check that it didn't change during the copy, and never pass on
-/// a half-written page.
+/// packet counter. The source must check that it didn't change during the copy, and never pass on a
+/// half-written page.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pages<'a> {
     pub ace_running: bool,
