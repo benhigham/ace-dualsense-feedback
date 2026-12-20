@@ -25,8 +25,8 @@ const HUNG: Duration = Duration::from_secs(3);
 #[derive(Debug, Default)]
 pub(crate) struct StateTracker {
     counter: Option<i32>,
-    /// When the counter last changed, or was first seen.
-    changed_at: Duration,
+    /// When the counter last moved, or when ACE became live if that was later.
+    still_since: Duration,
     live: bool,
     /// Whether the counter has moved since ACE became live. It runs during a pause and then stops
     /// for the 2 seconds of a resume, so a recent move alone doesn't mean the values are back.
@@ -38,15 +38,15 @@ impl StateTracker {
         let counter = pages.counter().filter(|_| pages.ace_running);
         let live = counter.is_some() && pages.status() == Some(LIVE);
         let moved = counter != self.counter;
-        if moved {
-            self.counter = counter;
-            self.changed_at = now;
+        if moved || (live && !self.live) {
+            self.still_since = now;
         }
+        self.counter = counter;
         // A move in the same step as the status might have come before it, so it doesn't count.
         self.moved_since_live = live && self.live && (self.moved_since_live || moved);
         self.live = live;
 
-        let still_for = now.saturating_sub(self.changed_at);
+        let still_for = now.saturating_sub(self.still_since);
         if !live || still_for >= HUNG {
             State::Idle
         } else if self.moved_since_live && still_for <= FRESH {

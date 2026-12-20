@@ -142,6 +142,16 @@ fn a_resume_is_not_driving_until_the_counter_moves_again() {
 }
 
 #[test]
+fn a_resume_gets_its_full_3_s_though_the_counter_stopped_during_the_pause() {
+    let mut ace = Ace::driving();
+    ace.status = PAUSED;
+    assert_eq!(ace.stall(10_000), [Idle]);
+    ace.status = LIVE;
+    assert_eq!(ace.stall(3000), [Resuming]);
+    assert_eq!(ace.stall(400), [Idle]);
+}
+
+#[test]
 fn idle_at_once_when_ace_closes_though_its_last_status_was_live() {
     let mut ace = Ace::driving();
     ace.running = false;
