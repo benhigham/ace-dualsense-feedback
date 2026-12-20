@@ -157,11 +157,11 @@ The state in which **ACE** is live and its **telemetry** is fresh and trusted, s
 _Avoid_: Live (ACE's live status also covers **Resuming**), in session
 
 **Resuming**:
-The state just after a pause ends, when **ACE** says it's live but the **telemetry** is still fading back in. Only **resistance** is held.
+The state when **ACE** says it's live but its **telemetry** isn't fresh, mostly just after a pause ends, while the values fade back in. It also covers short stalls, and lasts at most 3 seconds. Only **resistance** is held.
 _Avoid_: Unpausing, blending
 
 **Idle**:
-The state whenever the player isn't **Driving** or **Resuming**: paused, in a menu, watching a **replay**, or with **ACE** closed. No **effects** run, unless the player is testing one or playing a **scenario**.
+The state whenever the player isn't **Driving** or **Resuming**: paused, in a menu, watching a **replay**, or with **ACE** closed or hung. No **effects** run, unless the player is testing one or playing a **scenario**.
 _Avoid_: Not driving, stopped, paused
 
 **Unrecognised telemetry**:

@@ -11,3 +11,8 @@ publish = false
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
+
+# Unpacking the recordings is most of the work of playing them, so the tests are much slower without
+# this.
+[profile.dev.package."*"]
+opt-level = 3
