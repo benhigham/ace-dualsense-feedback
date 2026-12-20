@@ -68,9 +68,17 @@ _Avoid_: Load, force, stiffness
 An **effect** that repeatedly catches and lets go of a trigger's **weight**, so the weight stays under the finger.
 _Avoid_: Vibration (the trigger's official vibration mode, which leaves it slack)
 
+**Weight drop**:
+An **effect** in which a trigger loses some or all of its **weight** for as long as the **event** lasts, as if the tyre had let go.
+_Avoid_: Slack, falls away, release
+
 **Shift lights**:
-The **lightbar**'s display of engine speed against the car's redline, flashing at the shift point and on the **limiter**.
+The **lightbar**'s display of engine speed against the car's redline, flashing at the **shift point** and on the **limiter**.
 _Avoid_: RPM lights, rev lights
+
+**Shift point**:
+The rpm at which a car wants the next gear. It differs by car, and the app learns it from **ACE**'s shift-up flag, which skips one gear in every petrol car.
+_Avoid_: Redline, limiter
 
 **Limiter**:
 The engine cutting power at the redline, so rpm bounces just under `currentMaxRpm`, many times a second. Each drop is an **engine cut**. The app finds it from rpm, never from ACE's limiter flag, which comes on 300 rpm early.
@@ -108,6 +116,26 @@ _Avoid_: Vibration, rumble
 The simpler grip feedback that sets only two motor strengths. The fallback when **haptics** can't be used.
 _Avoid_: Haptics, vibration
 
+**Preset**:
+A complete composition of how the feedback feels on every **output**, like a car setup for the controller. No preset is the reference the others are measured from.
+_Avoid_: Profile (suggests per-car), setup (the car's), config
+
+**Style**:
+The way an **effect** expresses its **event**, such as **pulse**, vibration or **weight drop**. Some effects offer a choice.
+_Avoid_: Mode, type
+
+**Gain**:
+The player's own overall level for one part of the feedback, applied on top of whichever **preset** is loaded, like a sim's force feedback gain.
+_Avoid_: Strength, master, volume
+
+**App settings**:
+Choices that suit the player's PC and controller rather than how the feedback feels, such as **haptics** or **rumble**. They stay the same when the **preset** changes.
+_Avoid_: Setup (the car's), preferences
+
+**Scenario**:
+A few seconds of driving, trimmed and cleaned from a **recording**, that a player can feel without **ACE** to judge how a **preset**'s **effects** work together.
+_Avoid_: Demo, recording (the untouched original)
+
 **Driving**:
 The state in which **ACE** is live and its **telemetry** is fresh and trusted, so every **effect** runs.
 _Avoid_: Live (ACE's live status also covers **Resuming**), in session
@@ -117,7 +145,7 @@ The state just after a pause ends, when **ACE** says it's live but the **telemet
 _Avoid_: Unpausing, blending
 
 **Idle**:
-The state whenever the player isn't **Driving** or **Resuming**: paused, in a menu, watching a **replay**, or with **ACE** closed. No **effects** run.
+The state whenever the player isn't **Driving** or **Resuming**: paused, in a menu, watching a **replay**, or with **ACE** closed. No **effects** run, unless the player is testing one or playing a **scenario**.
 _Avoid_: Not driving, stopped, paused
 
 **Unrecognised telemetry**:
