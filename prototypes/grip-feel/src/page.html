@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the grips feel (prototype)</title>
+<style>
+  :root { --accent: #2f6fdf; --ink: #1d232b; --muted: #5f6873; --line: #e3e6ea; --bg: #f7f8fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 14px 28px 12px; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+  h1 { font-size: 19px; margin: 0 0 8px; }
+  h2 { font-size: 15px; margin: 0 0 4px; }
+  .status { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 13px; }
+  .warn { color: #b3261e; }
+  #ask { min-height: 48px; margin-top: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 10px; border-radius: 6px; background: var(--bg); }
+  #ask.on { background: #fff1cf; }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 0 20px; padding: 20px 28px 40px; align-items: start; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin-bottom: 16px; }
+  .bar { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .row { display: grid; grid-template-columns: 130px 1fr 60px; align-items: center; gap: 10px; margin: 4px 0; }
+  .v { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  label.ctl { display: grid; grid-template-columns: 1fr 170px 52px; gap: 10px; align-items: center; margin: 5px 0; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 5px; background: #fff; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  .tally { color: var(--muted); font-size: 13px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .plays { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; }
+  .plays small { color: var(--muted); display: block; }
+  pre { max-height: 220px; overflow: auto; background: var(--bg); border-radius: 5px; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; margin: 0; }
+  #tones { display: flex; align-items: flex-end; gap: 3px; height: 90px; }
+  #tones div { flex: 1; text-align: center; font-size: 10px; color: var(--muted); }
+  #tones i { display: block; background: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>How the grips feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issue #17</span></h1>
+  <div class="status" id="status"></div>
+  <div id="ask"></div>
+</header>
+<main>
+  <section id="effects"></section>
+  <section>
+    <div class="card">
+      <h2>Real drives</h2>
+      <p class="hint">22 seconds each, from your ACE recordings, with whatever is chosen on the left. You can switch while one plays.</p>
+      <div class="plays" id="plays"></div>
+    </div>
+    <div class="card">
+      <h2>Drive ACE</h2>
+      <p class="hint">Set both ACE vibration sliders to 0. The mute button steps through the versions of one effect, and a voice says which is on.</p>
+      <div class="line"><span class="seg" id="live"></span> <span class="seg" id="say"></span></div>
+      <div class="line">Mute button switches <span class="seg" id="mute"></span></div>
+      <p class="hint">With the voice on, drive over a kerb, grass, gravel and the painted run-off, and check that it names them right. The log keeps the list.</p>
+    </div>
+    <div class="card"><h2>Now</h2><div id="now"></div></div>
+    <div class="card">
+      <h2>How strongly the grips move at each tone</h2>
+      <p class="hint">Hold the controller as you would while driving and keep still for 11 seconds. Haptics only.</p>
+      <div class="line" id="tone-go"></div>
+      <div id="tones"></div>
+    </div>
+    <div class="card"><h2>Log</h2><pre id="log"></pre>
+      <div class="line"><button id="copy">Copy settings, votes and log</button><span id="copied" class="hint"></span></div></div>
+  </section>
+</main>
+<script>
+let S = null, V = null, timer = null, choices = [], names = [];
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const fmt = (v, step) => step >= 1 ? String(Math.round(v)) : v.toFixed(2);
+const post = (url, body = {}) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
+// Until the last change has been sent, the page's own settings win over what the mute button did.
+function push() { clearTimeout(timer); timer = setTimeout(async () => { await post('/settings', S); timer = null; }, 40); }
+const button = (text, go) => { const b = el('button', { textContent: text }); b.onclick = go; return b; };
+const play = what => post('/play', { what });
+const clip = name => ({ Clip: name });
+
+// field, title, what to judge, clips to play, [tuning path, label, min, max, step] for haptics and rumble
+const EFFECTS = [
+  ['shift_style', 'Gear shifts', 'Upshifts should be a satisfying clunk, not a buzz.',
+    [['Up', 'Upshift'], ['Down', 'Downshift'], ['Through the gears', 'Gears']],
+    [['shift.haptics', 'Level', 0, 1.5, .01], ['shift.hz', 'Body (Hz)', 35, 120, 1], ['shift_ms', 'Length (ms)', 30, 200, 1], ['shift_down', 'Downshift, share of an upshift', 0, 1, .01]],
+    [['shift.rumble', 'Level', 0, 1, .01], ['shift_rumble_ms', 'Length (ms)', 10, 150, 1], ['shift_down', 'Downshift, share of an upshift', 0, 1, .01]]],
+  ['hit_style', 'Collisions', 'A big hit should come through harder and longer than a tap.',
+    [['Light', 'HitLight'], ['Medium', 'HitMedium'], ['Heavy', 'HitHeavy'], ['Left, then right', 'HitSides']],
+    [['hit.haptics', 'Level', 0, 1.5, .01], ['hit.hz', 'Body (Hz)', 30, 120, 1], ['hit_ms', 'Length of the hardest (ms)', 150, 1500, 10], ['hit_motors_from', 'Motors take over from this strength', 0, 1, .01], ['hit_rumble_ms', 'Motors: length of the hardest (ms)', 150, 1500, 10]],
+    [['hit.rumble', 'Level', 0, 1, .01], ['hit_rumble_ms', 'Length of the hardest (ms)', 150, 1500, 10]]],
+  ['off_style', 'Grass', 'Should feel rough enough that you want to get back on the track.',
+    [['Two wheels, left', 'GrassLeft'], ['All four', 'GrassBoth']],
+    [['off.haptics', 'Level', 0, 1.5, .01], ['off.hz', 'Body (Hz)', 30, 120, 1], ['off_spacing_m', 'Bumps: average spacing (m)', .4, 4, .1]],
+    [['off.rumble', 'Level', 0, 1, .01]]],
+  ['kerb_wave', 'Kerbs', 'Bumps are now spaced like the real kerb: 0.8 m, or 3 m for the concrete slabs.',
+    [['Left', 'KerbLeft'], ['Right', 'KerbRight'], ['Slabs', 'Slabs']],
+    [['kerb.haptics', 'Level, ours', 0, 1.5, .01], ['kerb.hz', 'Body, ours (Hz)', 30, 150, 1], ['ace_kerb', "Level, ACE's", 0, 3, .01]],
+    [['kerb.rumble', 'Level', 0, 1, .01]]],
+  ['road_wave', 'Road texture', 'Always there, so it should never tire your hands.',
+    [['Road', 'Road']],
+    [['road.haptics', 'Level, ours', 0, 1.5, .01], ['road.hz', 'Cut-off, ours (Hz)', 30, 200, 1], ['ace_road', "Level, ACE's", 0, 2, .01]],
+    [['road.rumble', 'Level', 0, .5, .01]]],
+  ['', 'Slides and engine', 'Settled in the last prototype. Here to judge the balance, and to try as rumble for the first time.',
+    [['Front', 'Front'], ['Rear', 'Rear'], ['Engine build', 'Revs']],
+    [['front.haptics', 'Front level', 0, 1.5, .01], ['rear.haptics', 'Rear level', 0, 1.5, .01], ['engine.haptics', 'Engine level', 0, .3, .01]],
+    [['front.rumble', 'Front level', 0, 1, .01], ['rear.rumble', 'Rear level', 0, 1, .01]]],
+  ['mixing', 'Everything at once', 'A kerb, a rear slide and the engine, then an upshift, a downshift and a hit. Can you still pick each one out?',
+    [['Pile-up', 'Pileup']],
+    [['master', 'Master level', 0, 1.5, .01]], [['master', 'Master level', 0, 1.5, .01]]],
+];
+
+function seg(options, now, pick) {
+  return el('span', { className: 'seg' }, ...options.map(([k, t]) => { const b = button(t, () => pick(k)); if (k === now) b.className = 'on'; return b; }));
+}
+function slider([path, label, min, max, step]) {
+  const keys = path.split('.'), last = keys.pop(), obj = keys.reduce((o, k) => o[k], S.tuning);
+  const v = el('span', { className: 'v', textContent: fmt(obj[last], step) });
+  const input = el('input', { type: 'range', min, max, step, value: obj[last] });
+  input.oninput = () => { obj[last] = +input.value; v.textContent = fmt(obj[last], step); push(); };
+  return el('label', { className: 'ctl' }, el('span', { textContent: label }), input, v);
+}
+
+const opened = new Set();
+function build() {
+  const rumble = S.output === 'Rumble';
+  const set = (key, v) => { S[key] = v; push(); build(); };
+  $('effects').replaceChildren(
+    el('div', { className: 'card' }, el('h2', { textContent: 'Grips' }),
+      el('p', { className: 'hint', textContent: 'Judge everything as haptics first, then switch to rumble and go through the list again.' }),
+      seg([['Haptics', 'Haptics'], ['Rumble', 'Rumble'], ['Off', 'Off']], S.output, v => set('output', v))),
+    ...EFFECTS.map(([field, title, judge, clips, haptic, motor]) => {
+      const c = choices.find(c => c[0] === field);
+      const sliders = el('details', { open: opened.has(title) }, el('summary', { textContent: 'Tune' }), ...(rumble ? motor : haptic).map(slider));
+      sliders.ontoggle = () => sliders.open ? opened.add(title) : opened.delete(title);
+      // Rumble has one version of each effect.
+      const versions = c && !rumble;
+      return el('div', { className: 'card' }, el('h2', { textContent: title }), el('p', { className: 'hint', textContent: judge }),
+        ...(versions ? [el('div', { className: 'line' }, seg(c[2], S.tuning[field], v => { S.tuning[field] = v; push(); build(); }))] : []),
+        el('div', { className: 'line' }, ...clips.map(([t, name]) => button('▶ ' + t, () => play(clip(name)))),
+          ...(versions ? [button('Blind test', () => post('/blind', { what: clip(clips[field === 'hit_style' ? 2 : field === 'off_style' ? 1 : 0][1]), field }))] : [])),
+        el('div', { className: 'tally', id: 'tally-' + field }), sliders);
+    }));
+  $('plays').replaceChildren(...names.flatMap(([n, a], i) => [el('span', {}, n, el('small', { textContent: a })), button('▶ Play', () => play({ Stretch: i }))]),
+    el('span'), button('Stop', () => post('/stop')));
+  $('live').replaceChildren(seg([[false, 'Not following'], [true, 'Follow ACE']], S.live, v => set('live', v)));
+  $('say').replaceChildren(seg([[false, 'Silent'], [true, 'Say the surface']], S.say_surface, v => set('say_surface', v)));
+  $('mute').replaceChildren(seg([...choices.map(c => [c[0], c[1]]), ['output', 'haptics or rumble']], S.mute, v => set('mute', v)));
+  $('tone-go').replaceChildren(button('Measure', () => play('Tones')));
+  shown = '';
+}
+
+let asked = null, shown = '';
+function question(v) {
+  const key = v.question + v.playing + v.reveal;
+  if (key === asked) return;
+  asked = key;
+  const b = (t, c) => button(t, () => post('/answer', { choice: c }));
+  $('ask').className = v.question ? 'on' : '';
+  $('ask').replaceChildren(...(
+    v.question ? [el('b', { textContent: 'Which was best?' }), ...['A', 'B', 'C'].slice(0, v.question).map(c => b(c, c)), b('No difference', 'Same')]
+    : v.playing ? [el('span', { textContent: 'Playing ' + v.playing }), button('Stop', () => post('/stop'))]
+    : [el('span', { className: v.reveal ? '' : 'hint', textContent: v.reveal || 'What is playing, and questions, appear here.' })]));
+}
+
+const votes = t => `${t.about}: ${t.votes.map(([k, c]) => `${k} ${c}`).join(', ')}`;
+
+function render(v) {
+  const n = v.settings;
+  if (!timer && n) {
+    const pick = s => JSON.stringify([s.output, ...choices.map(c => s.tuning[c[0]])]);
+    if (pick(n) !== pick(S)) { S.output = n.output; for (const [f] of choices) S.tuning[f] = n.tuning[f]; build(); }
+  }
+  const a = v.audio, bad = (w, t) => el('span', { className: w ? 'warn' : '', textContent: t });
+  $('status').replaceChildren(
+    bad(v.controller.startsWith('not'), 'Controller: ' + v.controller),
+    bad(!a.running, 'Sound: ' + (a.running ? a.mode : a.error || 'not playing')),
+    bad(false, 'ACE: ' + v.telemetry),
+    bad(v.other_writers > 20, "Other programs' writes: " + v.other_writers),
+    bad(false, 'Triggers: ' + v.triggers_read));
+  question(v);
+  const t = JSON.stringify(v.tally);
+  if (t !== shown) {
+    shown = t;
+    for (const [field, title] of choices) { const d = $('tally-' + field); if (d) d.textContent = v.tally.filter(t => t.about.startsWith(title + ',')).map(votes).join(' · '); }
+  }
+  const s = v.scene;
+  const bar = (label, x, text) => el('div', { className: 'row' }, el('span', { textContent: label }),
+    el('div', { className: 'bar' }, el('i', { style: `width:${Math.min(100, Math.abs(x) * 100)}%` })), el('span', { className: 'v', textContent: text ?? x.toFixed(2) }));
+  const g = v.surface, where = { Track: 'track', Edge: 'painted edge or run-off', Kerb: 'kerb', Grass: 'grass', Unknown: 'unknown' }[g.kind];
+  $('now').replaceChildren(
+    el('p', { className: 'hint', textContent: `Under the car: ${where}` + (g.kind === 'Track' ? '' : ` (${g.height.toFixed(2)} every ${g.length.toFixed(2)} m)`) }),
+    bar('Progress', v.progress, v.playing ? Math.round(Math.max(0, v.progress) * 100) + '%' : '–'),
+    bar('Grass, left', s.off[0]), bar('Grass, right', s.off[1]), bar('Kerb, left', s.kerb[0]), bar('Kerb, right', s.kerb[1]), bar('Road', s.road),
+    bar('Front slide', v.front), bar('Rear slide', v.rear), bar('Engine', v.engine[1]),
+    bar('Last hit', s.hit_strength, v.change ? v.change.toFixed(1) + ' m/s' : undefined),
+    bar('Too loud to fit', a.over * 20, (a.over * 100).toFixed(1) + '%'),
+    bar('Motors', Math.max(...v.motors) / 255, v.motors.join(' / ')),
+    el('p', { className: 'hint', textContent: `${s.speed_kmh.toFixed(0)} km/h, shifts ${s.shifts}, hits ${s.hits}, grip limit ${v.limit.toFixed(1)}°.` }));
+  const top = Math.max(.01, ...v.tones.map(t => t[1]));
+  $('tones').replaceChildren(...v.tones.map(([hz, g]) => el('div', { title: g.toFixed(2) + ' g' }, el('i', { style: `height:${g / top * 70}px` }), String(hz))));
+  const log = $('log'), text = v.log.join('\n');
+  if (log.textContent !== text) { log.textContent = text; log.scrollTop = log.scrollHeight; }
+}
+
+$('copy').onclick = async () => {
+  await navigator.clipboard.writeText([...V.tally.map(votes), 'Tones (g): ' + V.tones.map(([h, g]) => `${h}:${g.toFixed(2)}`).join(' '), `Limit ${V.limit.toFixed(1)}`, JSON.stringify(S.tuning), ...V.log].join('\n'));
+  $('copied').textContent = 'Copied';
+};
+
+(async () => {
+  [S, names, choices] = await Promise.all(['/settings', '/stretches', '/choices'].map(u => fetch(u).then(r => r.json())));
+  build();
+  for (;;) {
+    try { V = await (await fetch('/state')).json(); if (V.audio) render(V); } catch (e) { console.error(e); }
+    await new Promise(r => setTimeout(r, 100));
+  }
+})();
+</script>
+</body>
+</html>
