@@ -33,7 +33,7 @@ jobs:
           key: recordings-${{ hashFiles('scripts/fetch-recordings.sh') }}
       - name: Fetch and check the recordings
         run: scripts/fetch-recordings.sh
-      # Saved before the tests, so that a failing test doesn't mean downloading them again.
+      # Saved before the tests, so a failing test doesn't mean another download.
       - name: Cache the recordings
         if: steps.recordings.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -21,8 +21,8 @@ const OFF: ControllerFrame = ControllerFrame {
     rumble: Rumble { heavy: 0, light: 0 },
 };
 
-/// Idle and Resuming can show for a step or two when ACE is first seen or goes live, before the
-/// counter has had time to move.
+/// Idle and Resuming lasting no longer than this are ignored. They show for a few steps when ACE is
+/// first seen or goes live, before the counter has had time to move.
 const SETTLING_MS: u128 = 30;
 
 /// How far a change can be from the expected time, which is rounded to 0.1 s.
@@ -41,8 +41,8 @@ fn recording(name: &str) -> PathBuf {
 }
 
 /// Plays a recording, and checks that every output stays off and that the state changes at the
-/// expected times, in seconds. `END` is when the recorder stopped, which closes the pages.
-fn check(name: &str, expected: &[(f64, State)]) {
+/// expected times, in seconds.
+fn check_timeline(name: &str, expected: &[(f64, State)]) {
     let (changes, capture, ending) = play_all(&recording(name));
 
     assert_eq!(ending, Ending::Complete);
@@ -62,15 +62,19 @@ fn check(name: &str, expected: &[(f64, State)]) {
         .collect();
     let end = end as f64 / 1000.0;
     let matches = changes.len() == expected.len()
-        && changes.iter().zip(expected).all(|(change, expected)| {
-            change.1 == expected.1 && (change.0 - expected.0.min(end)).abs() <= TOLERANCE
-        });
+        && changes
+            .iter()
+            .zip(expected)
+            .all(|(&(at, state), &(expected_at, expected_state))| {
+                state == expected_state && (at - expected_at.min(end)).abs() <= TOLERANCE
+            });
     assert!(
         matches,
         "expected {expected:?}\n but got {changes:?}\n and the recording ends at {end}"
     );
 }
 
+/// When the recorder stopped, which closes the pages.
 const END: f64 = f64::INFINITY;
 
 macro_rules! timelines {
@@ -78,7 +82,7 @@ macro_rules! timelines {
         $(
             #[test]
             fn $test() {
-                check($name, &$expected);
+                check_timeline($name, &$expected);
             }
         )*
     };
@@ -155,6 +159,9 @@ timelines! {
     ];
 }
 
+/// Fields that read 0 until a resume ends, with their offsets in the physics page.
+const FADED: [(&str, usize); 3] = [("gear", 16), ("rpms", 20), ("currentMaxRpm", 588)];
+
 /// Checks that gear, rpm and `currentMaxRpm` are back each time a resume turns into Driving.
 fn check_resumes(name: &str, expected: usize) {
     let path = recording(name);
@@ -178,7 +185,7 @@ fn check_resumes(name: &str, expected: usize) {
             }
             next = records.next_record().unwrap();
         }
-        for (field, offset) in [("gear", 16), ("rpms", 20), ("currentMaxRpm", 588)] {
+        for (field, offset) in FADED {
             let value = i32::from_le_bytes(physics[offset..offset + 4].try_into().unwrap());
             assert!(
                 value > 0,

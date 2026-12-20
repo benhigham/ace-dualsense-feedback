@@ -5,10 +5,11 @@ use crate::pages::{LIVE, Pages};
 /// Whether effects should run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
-    /// Paused, in a menu, watching a replay, or ACE is closed.
+    /// Paused, in a menu or watching a replay, or ACE is closed or hung.
     #[default]
     Idle,
-    /// ACE says it's live, but its values are still fading back in after a pause.
+    /// ACE says it's live, but its telemetry isn't fresh: usually because the values are still
+    /// fading back in after a pause.
     Resuming,
     /// ACE is live and its telemetry is fresh.
     Driving,

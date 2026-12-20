@@ -14,8 +14,8 @@ const EVENT: u8 = 3;
 pub struct MadeUp(Vec<u8>);
 
 impl MadeUp {
-    /// A recording with ACE already running. Its physics counter is still, so going live leads to
-    /// Resuming until `counter_runs`.
+    /// A recording with ACE already running. Its physics counter is still, so going live only leads
+    /// to Driving after `counter_runs`.
     pub fn new() -> Self {
         let header = br#"{"label":"made-up","ticksPerSecond":1000}"#;
         let mut bytes = b"ACETREC1".to_vec();

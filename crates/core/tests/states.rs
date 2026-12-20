@@ -20,6 +20,13 @@ const REPLAY: i32 = 1;
 const LIVE: i32 = 2;
 const PAUSED: i32 = 3;
 
+/// A graphics page the size ACE publishes, with only the status filled in.
+fn graphics(status: i32) -> Vec<u8> {
+    let mut page = vec![0; 8192];
+    page[4..8].copy_from_slice(&status.to_le_bytes());
+    page
+}
+
 /// A made-up ACE, watched by the core every 4 ms.
 struct Ace {
     core: Core,
@@ -52,9 +59,7 @@ impl Ace {
     fn step(&mut self) -> State {
         let mut physics = vec![0; 4096];
         physics[..4].copy_from_slice(&self.counter.to_le_bytes());
-        let mut graphics = vec![0; 8192];
-        graphics[4..8].copy_from_slice(&self.status.to_le_bytes());
-        self.step_with(Some(&physics), Some(&graphics))
+        self.step_with(Some(&physics), Some(&graphics(self.status)))
     }
 
     /// Every output should be off whatever happens, so every step checks that too.
@@ -164,8 +169,7 @@ fn idle_whenever_ace_is_not_live_though_the_counter_moves() {
 
 #[test]
 fn idle_without_readable_pages() {
-    let mut live = vec![0; 8192];
-    live[4..8].copy_from_slice(&LIVE.to_le_bytes());
+    let live = graphics(LIVE);
     let physics = vec![0; 4096];
     for graphics in [None, Some(&[][..]), Some(&live[..6])] {
         let state = Ace::found(LIVE).step_with(Some(&physics), graphics);
