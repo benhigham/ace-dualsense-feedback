@@ -92,6 +92,10 @@ _Avoid_: Scrub, slide (on its own)
 The rear tyres nearing or passing the **grip limit**, so the back of the car steps out (oversteer).
 _Avoid_: Drift, slide (on its own)
 
+**Off track**:
+Wheels on grass or gravel, which **ACE**'s **telemetry** can't tell apart, so they share one **effect**. Kerbs and paved run-off are not off track.
+_Avoid_: Grass, rough ground, track limits (a rule, not a surface)
+
 **Lightbar**:
 The colour light around the DualSense touchpad.
 _Avoid_: LED, RPM lights
@@ -101,7 +105,7 @@ Detailed waveforms played through the left and right actuators in the DualSense 
 _Avoid_: Vibration, rumble
 
 **Rumble**:
-The simpler grip feedback that sets only two motor strengths. The fallback if **haptics** prove not worth it.
+The simpler grip feedback that sets only two motor strengths. The fallback when **haptics** can't be used.
 _Avoid_: Haptics, vibration
 
 **Driving**:
