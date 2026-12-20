@@ -1,0 +1,73 @@
+//! Made-up recordings in the recorder's `ACETREC1` format.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use flate2::Compression;
+use flate2::write::GzEncoder;
+
+const GRAPHICS: u8 = 1;
+const EVENT: u8 = 3;
+
+pub struct MadeUp(Vec<u8>);
+
+impl MadeUp {
+    /// A recording with ACE already running and no pages yet.
+    pub fn new() -> Self {
+        let header = br#"{"label":"made-up","ticksPerSecond":1000}"#;
+        let mut bytes = b"ACETREC1".to_vec();
+        bytes.extend((header.len() as u32).to_le_bytes());
+        bytes.extend(header);
+        Self(bytes).event(0, "game process started or found")
+    }
+
+    pub fn event(self, ms: i64, text: &str) -> Self {
+        self.record(EVENT, ms, (0, 0), text.as_bytes())
+    }
+
+    pub fn status(self, ms: i64, status: i32) -> Self {
+        self.record(GRAPHICS, ms, (7, 7), &graphics(status))
+    }
+
+    pub fn half_written_status(self, ms: i64, status: i32) -> Self {
+        self.record(GRAPHICS, ms, (7, 8), &graphics(status))
+    }
+
+    pub fn record(mut self, kind: u8, ms: i64, counters: (i32, i32), data: &[u8]) -> Self {
+        self.0.push(kind);
+        self.0.extend(ms.to_le_bytes());
+        self.0.extend(counters.0.to_le_bytes());
+        self.0.extend(counters.1.to_le_bytes());
+        self.0.extend((data.len() as u32).to_le_bytes());
+        self.0.extend(data);
+        self
+    }
+
+    pub fn uncompressed(self) -> Vec<u8> {
+        self.0
+    }
+
+    pub fn save(self, name: &str) -> PathBuf {
+        save(name, &gzip(&self.0))
+    }
+}
+
+fn graphics(status: i32) -> Vec<u8> {
+    let mut page = vec![0; 8192];
+    page[4..8].copy_from_slice(&status.to_le_bytes());
+    page
+}
+
+pub fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// Saves a file for one test. Each test needs its own name, because tests run at the same time.
+pub fn save(name: &str, bytes: &[u8]) -> PathBuf {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::write(&path, bytes).unwrap();
+    path
+}

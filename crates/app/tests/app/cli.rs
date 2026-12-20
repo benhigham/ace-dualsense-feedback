@@ -1,0 +1,134 @@
+//! The app run from the command line, as a developer would.
+
+use std::path::Path;
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+use crate::made_up::{self, MadeUp};
+
+fn app(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ace-dualsense-feedback"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn play(path: &Path, speed: &str) -> Output {
+    app(&[
+        "--play",
+        path.to_str().unwrap(),
+        "--to",
+        "capture",
+        "--speed",
+        speed,
+    ])
+}
+
+fn text(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn prints_each_state_change_with_its_time() {
+    let path = MadeUp::new()
+        .status(1, 2)
+        .status(1500, 3)
+        .save("cli-changes");
+    let output = play(&path, "max");
+    assert!(output.status.success());
+    assert_eq!(text(&output.stderr), "");
+    let lines: Vec<_> = text(&output.stdout).lines().collect();
+    assert_eq!(
+        lines[..3],
+        [
+            "   0.000 s  Idle",
+            "   0.004 s  Driving",
+            "   1.500 s  Idle"
+        ]
+    );
+}
+
+#[test]
+fn speed_1_plays_in_real_time_and_max_does_not_wait() {
+    let path = MadeUp::new().status(1, 2).status(1000, 3).save("cli-speed");
+    let time = |speed| {
+        let started = Instant::now();
+        assert!(play(&path, speed).status.success());
+        started.elapsed()
+    };
+    assert!(time("1") >= Duration::from_secs(1));
+    assert!(time("max") < Duration::from_secs(1));
+}
+
+#[test]
+fn says_when_a_recording_is_cut_off() {
+    let bytes = made_up::gzip(&MadeUp::new().status(1, 2).status(9, 3).uncompressed());
+    let path = made_up::save("cli-cut", &bytes[..bytes.len() - 1]);
+    let output = play(&path, "max");
+    assert!(output.status.success());
+    assert!(text(&output.stdout).contains("Driving"));
+    assert!(
+        text(&output.stderr).contains("cut off at 0.012 s"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn says_when_a_file_is_not_a_recording() {
+    let text_file = made_up::save("cli-text", b"Not a recording, just a note to myself.");
+    let empty = made_up::save("cli-empty", b"");
+    let other_gzip = made_up::save("cli-gzip", &made_up::gzip(b"Some other compressed file."));
+    for path in [text_file, empty, other_gzip] {
+        let output = play(&path, "max");
+        assert!(!output.status.success());
+        assert!(
+            text(&output.stderr).contains("isn't an ACE recording"),
+            "{output:?}"
+        );
+        assert!(
+            text(&output.stderr).contains(path.to_str().unwrap()),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn says_when_a_file_cannot_be_read() {
+    let output = play(Path::new("no-such-file.acetrec"), "max");
+    assert!(!output.status.success());
+    assert!(
+        text(&output.stderr).contains("no-such-file.acetrec"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn explains_itself_when_the_arguments_are_wrong() {
+    let bad: [&[&str]; 6] = [
+        &[],
+        &["--play"],
+        &["--to", "capture"],
+        &["--play", "x", "--to", "usb"],
+        &["--play", "x", "--speed", "2"],
+        &["--wat"],
+    ];
+    for args in bad {
+        let output = app(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(text(&output.stderr).contains("--play <file>"), "{args:?}");
+    }
+}
+
+#[test]
+fn says_when_a_recording_is_cut_off_before_the_drive_starts() {
+    let whole = MadeUp::new().uncompressed();
+    for kept in [8, 10, 20] {
+        let path = made_up::save("cli-header", &made_up::gzip(&whole[..kept]));
+        let output = play(&path, "max");
+        assert!(!output.status.success());
+        assert!(
+            text(&output.stderr).contains("cut off before the drive starts"),
+            "{output:?}"
+        );
+    }
+}
