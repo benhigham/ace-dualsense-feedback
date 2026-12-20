@@ -236,7 +236,7 @@ impl A {
                     ui.painter().rect(r, 8.0, if on { Color32::from_rgb(34, 66, 48) } else if resp.hovered() { Color32::from_rgb(44, 49, 60) } else { CARD }, Stroke::new(1.0, if on { GREEN } else { LINE }), StrokeKind::Inside);
                     let g = ui.painter().layout(format!("{}  {}", if on { "⏹" } else { "▶" }, SCENARIOS[s].name), FontId::proportional(14.0), TEXT, w - 24.0);
                     ui.painter().galley(r.left_top() + vec2(12.0, 11.0), g, TEXT);
-                    let h = match SCENARIOS[s].hold { [true, _] => "hold L2", _ => "hold R2" };
+                    let h = match SCENARIOS[s].hold { [true, _] => "squeeze L2", [_, true] => "squeeze R2", _ => "" };
                     ui.painter().text(r.left_bottom() + vec2(12.0, -10.0), Align2::LEFT_BOTTOM, h, FontId::proportional(12.0), WEAK);
                     if let (true, Some(p)) = (on, &core.play) {
                         let mut b = r;
@@ -258,7 +258,7 @@ impl A {
                 ui.horizontal_wrapped(|ui| {
                     for e in 0..EFFECTS.len() {
                         if core.live(e) > 0.02 {
-                            let n = if e == THROTTLE_W { "Throttle weight" } else if e == BRAKE_W { "Brake weight" } else { EFFECTS[e].name };
+                            let n = EFFECTS[e].name;
                             if ui.button(n).on_hover_text("Open its settings").clicked() {
                                 (self.page, self.sel) = (Page::Feel, e);
                             }

@@ -180,7 +180,7 @@ impl C {
         }
     }
 
-    fn timeline(&mut self, ui: &mut Ui, core: &mut Core) {
+    pub fn timeline(&mut self, ui: &mut Ui, core: &mut Core) {
         ui.horizontal(|ui| {
             ComboBox::from_id_salt("c-scn").width(200.0).selected_text(SCENARIOS[self.scenario].name).show_ui(ui, |ui| {
                 for (i, s) in SCENARIOS.iter().enumerate() {
@@ -215,7 +215,7 @@ impl C {
                 if self.sel == Some(e) || resp.hovered() {
                     pa.rect_filled(r, 4.0, Color32::from_rgb(44, 49, 60));
                 }
-                let name = if e == THROTTLE_W { "Throttle weight" } else if e == BRAKE_W { "Brake weight" } else { EFFECTS[e].name };
+                let name = EFFECTS[e].name;
                 pa.text(r.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(13.0), if on { TEXT } else { WEAK });
                 let tr = Rect::from_min_max(r.left_top() + vec2(130.0, 3.0), r.right_bottom() - vec2(4.0, 3.0));
                 let x = |t: f32| tr.left() + t / s.secs * tr.width();

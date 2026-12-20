@@ -76,3 +76,35 @@ fn rest() {
     shot("2-waiting", 2, 0.5, |a| play(a, 4));
     shot("0-force", 0, 0.1, |a| a.core.dialog = Some(Dialog::ForceTest(5.5)));
 }
+
+fn wide(name: &str, e: Option<usize>, s: Option<usize>, secs: f32) {
+    shot(name, 3, secs, |a| {
+        a.d.wide = true;
+        if let Some(e) = e {
+            a.d.open(e);
+        }
+        if let Some(s) = s {
+            a.d.c.scenario = s;
+            a.core.toggle(What::Scenario(s), true);
+        }
+    });
+}
+#[test]
+fn d_narrow() {
+    shot("3-home", 3, 0.1, |a| a.core.first_run = true);
+    shot("3-abs", 3, 1.0, |a| a.d.open(ABS));
+    shot("3-rear", 3, 1.0, |a| {
+        a.d.open(REAR);
+        a.core.toggle(What::Effect(REAR), false);
+    });
+    shot("3-settings", 3, 0.1, |a| a.d.settings = true);
+}
+#[test]
+fn d_wide() {
+    wide("3w-home", None, None, 0.1);
+    wide("3w-weight", Some(BRAKE_W), Some(0), 2.6);
+    wide("3w-abs", Some(ABS), Some(0), 4.0);
+    wide("3w-hit", Some(HIT), Some(8), 5.2);
+    wide("3w-lights", Some(LIGHTS), None, 1.0);
+    wide("3w-spin", Some(SPIN), None, 0.1);
+}

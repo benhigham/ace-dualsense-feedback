@@ -155,7 +155,7 @@ fn tone_hint(ui: &mut Ui, hz: f32, label_w: f32) {
         let pts: Vec<Pos2> = (0..=80).map(|i| 20.0 + i as f32 * 230.0 / 80.0).map(|h| pos2(x(h), r.bottom() - response(h) * 20.0)).collect();
         ui.painter().line(pts, Stroke::new(1.5, WEAK));
         ui.painter().circle_filled(pos2(x(hz), r.bottom() - response(hz) * 20.0), 3.5, AMBER);
-        ui.label(weak(format!("{:.0}% as strong", response(hz) * 100.0)).size(12.0)).on_hover_text("How far the grips move at this tone, next to their strongest (60 Hz). Higher tones move less but feel sharper.");
+        ui.label(weak(format!("{}", if response(hz) > 0.6 { "deep, strong" } else if hz < 50.0 { "deep, faint" } else if hz < 100.0 { "medium" } else { "sharp, light" })).size(12.0)).on_hover_text("The controller shakes hardest at around 60 Hz. Higher pitches are lighter but crisper, so raise the strength if one gets lost.");
     });
 }
 
@@ -177,7 +177,7 @@ pub fn style_picker(ui: &mut Ui, core: &mut Core, e: usize) {
         }
     });
     if let Some(f) = core.fallback(e) {
-        ui.label(RichText::new(format!("Playing as {f}, because the force mode is off in the app settings.")).color(AMBER).size(12.0));
+        ui.label(RichText::new(format!("You'll feel {f} instead, because detailed trigger pulses are off in the settings.")).color(AMBER).size(12.0));
     }
 }
 
@@ -200,7 +200,7 @@ pub fn curve(ui: &mut Ui, core: &mut Core, e: usize, size: Vec2) {
     }
     if (gain - 1.0).abs() > 0.001 {
         pa.line(pts(&pr.now.vals[e], gain), Stroke::new(1.5, GREEN.gamma_multiply(0.8)));
-        pa.text(r2.left_top(), Align2::LEFT_TOP, format!("green: with your {:.0}% gain", gain * 100.0), FontId::proportional(11.0), GREEN);
+        pa.text(r2.left_top(), Align2::LEFT_TOP, format!("green: what you feel at {:.0}%", gain * 100.0), FontId::proportional(11.0), GREEN);
     }
     pa.line(pts(&pr.now.vals[e], 1.0), Stroke::new(2.5, ACCENT));
     if live > 0.01 {
@@ -239,9 +239,9 @@ pub fn lights(ui: &mut Ui, core: &mut Core, label_w: f32) {
     if v[0] > 64.0 {
         pa.text(pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, "off", FontId::proportional(12.0), WEAK);
     }
-    ui.label(weak("60% to 100% of the redline. The white line is the shift point, where the light flashes.").size(12.0));
+    ui.label(weak("Low revs to the redline. The white line is where the light flashes.").size(12.0));
     ui.horizontal(|ui| {
-        for (i, n) in ["Low", "Near", "Shift soon"].iter().enumerate() {
+        for (i, n) in ["Rising", "High", "Nearly there"].iter().enumerate() {
             ui.color_edit_button_srgba(&mut core.now().colors[i]);
             ui.label(*n);
         }
@@ -255,11 +255,11 @@ pub fn lights(ui: &mut Ui, core: &mut Core, label_w: f32) {
         }
     });
     let mut learned = core.preset().now.learned;
-    if ui.checkbox(&mut learned, "Learn each car's shift point from ACE").changed() {
+    if ui.checkbox(&mut learned, "Flash at the right moment for each car").changed() {
         core.now().learned = learned;
     }
     if learned {
-        ui.label(weak("Uses 95% until it has seen the car's shift light.").size(12.0));
+        ui.label(weak("The app works it out as you drive.").size(12.0));
     } else {
         let pr = &mut core.presets[core.cur];
         let p = &EFFECTS[LIGHTS].params[3];
@@ -284,18 +284,26 @@ pub fn hold_prompt(ui: &mut Ui, core: &Core) {
     let needs = core.needs();
     let Some(p) = &core.play else { return };
     let which = match needs {
-        [true, true] => "both triggers",
-        [true, _] => "the brake trigger (L2)",
-        [_, true] => "the throttle trigger (R2)",
+        [true, true] => "L2 and R2",
+        [true, _] => "L2 (brake)",
+        [_, true] => "R2 (throttle)",
         _ => {
-            ui.label("Hold the controller.");
+            if p.count > 0.0 {
+                ui.label(RichText::new(format!("Pick up the controller… {:.0}", p.count.ceil())).color(AMBER).strong());
+            } else {
+                ui.label("Playing. It repeats until you stop it.");
+            }
             return;
         }
     };
     if p.waiting {
-        ui.label(RichText::new(format!("Squeeze and hold {which} to start")).color(AMBER).strong());
+        ui.label(RichText::new(format!(
+            "{} {which}{}",
+            if p.rearm { "Let go of" } else { "Squeeze" },
+            if p.rearm { ", then squeeze again to repeat" } else if p.t > 0.0 { " to carry on" } else { " to start" }
+        )).color(AMBER).strong());
     } else {
-        ui.label(format!("Keep holding {which}"));
+        ui.label(format!("Keep squeezing {which}"));
     }
     for i in 0..2 {
         if needs[i] {
@@ -332,7 +340,7 @@ pub fn preset_menu(ui: &mut Ui, core: &mut Core) {
     }
     if ui.button("Export to a file…").clicked() {
         let n = core.preset().name.clone();
-        core.say(format!("Exported “{n}”. Gains and app settings aren't included."));
+        core.say(format!("Saved “{n}” as a file you can share."));
         ui.close();
     }
     if ui.button("Import a file…").clicked() {
@@ -351,20 +359,20 @@ pub fn settings(ui: &mut Ui, core: &mut Core) {
         ui.add_space(10.0);
         ui.label(strong(t));
     };
-    head(ui, "Grips");
+    head(ui, "Vibration");
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut core.haptics, true, "Haptics");
-        ui.selectable_value(&mut core.haptics, false, "Rumble");
+        ui.selectable_value(&mut core.haptics, true, "Detailed");
+        ui.selectable_value(&mut core.haptics, false, "Basic");
     });
-    ui.label(weak("Haptics are more detailed. Use rumble if the controller's sound device is taken or haptics don't work."));
+    ui.label(weak("Detailed lets you tell a kerb from gravel. Choose Basic if you don't feel anything."));
     if core.haptics {
         ui.checkbox(&mut core.exclusive, "Fastest response");
-        ui.label(weak("Takes over the controller's headphone jack. Turn it off to use headphones there; haptics arrive about 30 ms later."));
+        ui.label(weak("Turn this off if you plug headphones into the controller. Vibration will arrive slightly later."));
     }
     head(ui, "Triggers");
-    ui.checkbox(&mut core.force, "Pulse the triggers with the force mode");
-    ui.label(weak("Sony doesn't document this mode, so a controller update could remove it. Without it, pulses become bursts or vibration."));
-    if ui.add_enabled(core.no_test().is_none(), Button::new("Test it on my controller…")).clicked() {
+    ui.checkbox(&mut core.force, "Detailed trigger pulses");
+    ui.label(weak("Turn this off if a trigger goes loose when ABS or traction control should be pulsing."));
+    if ui.add_enabled(core.no_test().is_none(), Button::new("Check my controller…")).clicked() {
         core.dialog = Some(Dialog::ForceTest(0.0));
         core.held = [0.0; 2];
     }
@@ -390,7 +398,7 @@ pub fn settings(ui: &mut Ui, core: &mut Core) {
         }
         ui.hyperlink_to("Report a problem", "https://github.com/benhigham/ace-dualsense-feedback/issues");
     });
-    ui.label(weak("Saves ACE's telemetry while you drive, about 5 MB a minute. It stays on this PC."));
+    ui.label(weak("Saves the car's data as you drive, so we can see what went wrong. It stays on your PC until you send it."));
 }
 
 pub fn dialogs(ctx: &Context, core: &mut Core) {
@@ -409,12 +417,12 @@ pub fn dialogs(ctx: &Context, core: &mut Core) {
             }
             Dialog::Imported => {
                 ui.heading("Imported “Wet grip”");
-                ui.label("• 1 value was outside the safe range, so it was limited: ABS catch force, 100%");
-                ui.label("• 1 setting wasn't recognised and was ignored: abs.wobble");
-                ui.label("• 3 missing settings were filled in from Balanced");
+                ui.label("• ABS strength was too high to be safe, so it was lowered to 100%.");
+                ui.label("• 1 setting came from a different version of the app and was skipped.");
+                ui.label("• 3 settings were missing, so they use Balanced's values.");
             }
             Dialog::ForceTest(t) => {
-                ui.heading("Test the force mode");
+                ui.heading("Check trigger pulses");
                 let held = core.held[0] > 0.4;
                 if !held && *t < 6.0 {
                     if core.auto_hold && *t > 1.5 {
@@ -423,13 +431,13 @@ pub fn dialogs(ctx: &Context, core: &mut Core) {
                     ui.label("Rest your finger on the brake trigger (L2) and press it about halfway. Hold it lightly and still.");
                 } else if *t < 5.0 {
                     core.held[0] = 0.6;
-                    ui.label("Hold it there… the app is pulsing the trigger and watching whether it moves.");
+                    ui.label("Keep it there. You should feel it pulsing.");
                     ui.add(ProgressBar::new((*t - 2.0) / 3.0).desired_height(8.0));
                 } else if core.firmware_has_force {
-                    ui.label(RichText::new("✔ It works. The trigger moved with each pulse.").color(GREEN));
+                    ui.label(RichText::new("✔ Your controller supports detailed pulses.").color(GREEN));
                 } else {
                     ui.label(RichText::new("The trigger didn't move.").color(AMBER));
-                    ui.label("Either it was held too firmly, or this controller doesn't have the force mode. If the triggers go slack during ABS, turn the force mode off.");
+                    ui.label("Try again with a lighter touch. If it still doesn't move, your controller doesn't support detailed pulses.");
                 }
             }
         }
@@ -464,7 +472,7 @@ pub fn dialogs(ctx: &Context, core: &mut Core) {
             Dialog::Imported => keep = !ui.button("OK").clicked(),
             Dialog::ForceTest(t) => {
                 if *t > 5.0 && !core.firmware_has_force {
-                    if ui.button("Turn the force mode off").clicked() {
+                    if ui.button("Turn detailed pulses off").clicked() {
                         core.force = false;
                         keep = false;
                     }

@@ -18,20 +18,20 @@ impl Status {
         match self {
             Status::NoController => "Controller not found",
             Status::Waiting => "Waiting for ACE",
-            Status::Connected => "Connected to ACE",
+            Status::Connected => "Ready",
             Status::Driving => "Driving",
-            Status::Untested => "Driving · untested ACE version",
-            Status::Unrecognised => "ACE's telemetry wasn't recognised",
+            Status::Untested => "Driving (new ACE version)",
+            Status::Unrecognised => "This version of ACE isn't supported yet",
         }
     }
     pub fn detail(self) -> &'static str {
         match self {
             Status::NoController => "Plug in a DualSense by USB. Bluetooth isn't supported.",
-            Status::Waiting => "Start Assetto Corsa EVO whenever you like.",
-            Status::Connected => "Feedback starts when you're on track.",
-            Status::Driving => "Feedback is on.",
-            Status::Untested => "ACE 0.11.0 is newer than this app was tested with. Feedback is on. If it feels wrong, please report it.",
-            Status::Unrecognised => "Feedback is off until ACE restarts. An ACE update has probably changed its data, so look for an app update.",
+            Status::Waiting => "Start Assetto Corsa EVO and this app will connect by itself.",
+            Status::Connected => "ACE is running. You'll feel the car once you're on track.",
+            Status::Driving => "You should feel the car through the controller.",
+            Status::Untested => "ACE has updated to 0.11.0, which this app hasn't been tested with. Everything is on. If something feels wrong, tell us.",
+            Status::Unrecognised => "An ACE update changed how it shares driving data, so the controller effects are off. Check for a new version of this app.",
         }
     }
     pub fn color(self) -> Color32 {
@@ -63,6 +63,10 @@ pub struct Play {
     pub t: f32,
     pub waiting: bool,
     pub looped: bool,
+    /// Seconds left to pick the controller up.
+    pub count: f32,
+    /// Finished: let go, then squeeze to feel it again.
+    pub rearm: bool,
     wait_t: f32,
 }
 
@@ -98,6 +102,8 @@ pub struct Core {
     pub hold: [bool; 2],
     pub firmware_has_force: bool,
     pub drive_t: f32,
+    /// The trigger drawing being pressed with the mouse.
+    pub press: [Option<f32>; 2],
 }
 
 impl Core {
@@ -123,6 +129,7 @@ impl Core {
             hold: [false; 2],
             firmware_has_force: true,
             drive_t: 0.0,
+            press: [None; 2],
         }
     }
     pub fn preset(&self) -> &Preset {
@@ -151,8 +158,12 @@ impl Core {
         self.play.as_ref().is_some_and(|p| p.what == w)
     }
     pub fn toggle(&mut self, w: What, looped: bool) {
-        self.play = if self.playing(w) || self.no_test().is_some() { None } else { Some(Play { what: w, t: 0.0, waiting: false, looped, wait_t: 0.0 }) };
+        self.play = if self.playing(w) || self.no_test().is_some() { None } else { Some(Play { what: w, t: 0.0, waiting: true, looped, count: 0.0, rearm: false, wait_t: 0.0 }) };
         self.held = [0.0; 2];
+        // Squeezing a trigger shows the controller is in hand. Without one, count down.
+        if self.needs() == [false; 2] && w != What::Effect(LIGHTS) && let Some(p) = &mut self.play {
+            p.count = 3.0;
+        }
     }
     /// Which triggers the running test needs held.
     pub fn needs(&self) -> [bool; 2] {
@@ -172,12 +183,18 @@ impl Core {
         let needs = self.needs();
         let waited = self.play.as_ref().map_or(0.0, |p| p.wait_t);
         for i in 0..2 {
+            if let Some(x) = self.press[i].take() {
+                self.held[i] = x;
+                continue;
+            }
             let down = self.hold[i] || (self.auto_hold && needs[i] && waited > 1.4);
             self.held[i] = (self.held[i] + if down { dt * 5.0 } else { -dt * 6.0 }).clamp(0.0, 1.0);
         }
         let ready = (0..2).all(|i| !needs[i] || self.held[i] > 0.4);
-        let mut stop = false;
         if let Some(p) = &mut self.play {
+            p.count = (p.count - dt).max(0.0);
+            p.rearm &= self.held[0].max(self.held[1]) > 0.1;
+            let ready = ready && p.count <= 0.0 && !p.rearm;
             p.waiting = !ready;
             p.wait_t += dt;
             if ready {
@@ -185,13 +202,13 @@ impl Core {
                 if let What::Scenario(s) = p.what
                     && p.t > SCENARIOS[s].secs
                 {
-                    p.t = 0.0;
-                    stop = !p.looped;
+                    (p.t, p.wait_t) = (0.0, 0.0);
+                    if !p.looped {
+                        p.rearm = needs != [false; 2];
+                        p.count = if p.rearm { 0.0 } else { 1.5 };
+                    }
                 }
             }
-        }
-        if stop {
-            self.play = None;
         }
         if let Some((_, t)) = &mut self.toast {
             *t -= dt;
@@ -245,8 +262,11 @@ impl Core {
         if l <= 0.0 {
             return if self.status == Status::Waiting { Color32::from_rgb(25, 27, 32) } else { self.connected_color };
         }
+        self.light_at(60.0 + 40.0 * l)
+    }
+    /// The light at a share of the redline.
+    pub fn light_at(&self, rpm: f32) -> Color32 {
         let c = &self.preset().now;
-        let rpm = 60.0 + 40.0 * l;
         let v = &c.vals[LIGHTS];
         let base = if rpm < v[0] { Color32::from_rgb(25, 27, 32) } else if rpm < v[1] { c.colors[0] } else if rpm < v[2] { c.colors[1] } else { c.colors[2] };
         let base = if rpm >= v[3] && (self.drive_t * 8.0).fract() < 0.5 { Color32::from_rgb(25, 27, 32) } else { base };
@@ -254,7 +274,7 @@ impl Core {
     }
     /// The style an effect really plays with, when the force mode is off.
     pub fn fallback(&self, e: usize) -> Option<&'static str> {
-        (!self.force && self.preset().now.style[e] == Style::Pulse).then(|| if matches!(e, LOCK | SPIN) { "vibration" } else { "bursts" })
+        (!self.force && self.preset().now.style[e] == Style::Pulse).then(|| if matches!(e, LOCK | SPIN) { "a steady buzz" } else { "short buzzes" })
     }
 }
 

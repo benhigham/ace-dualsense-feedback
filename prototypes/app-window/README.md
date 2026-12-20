@@ -15,3 +15,7 @@ The yellow bar isn't part of any design. It switches variant (or use the left an
 | **C, Workbench** | The controller is the menu. A scenario loops on a timeline while an inspector changes what it feels like |
 
 `cargo test` draws the variants off-screen into `target/shots`.
+
+**D, Unfold with a bigger view** is the pick: B's column, with C's looping timeline and a drawing of whichever section is open behind a **Bigger** button. The wording was rewritten for players who don't know our terms, in every variant; the first commit has the original.
+
+**Starting a test:** anything on a trigger starts when you squeeze it. Anything in the grips counts down from 3, then repeats.

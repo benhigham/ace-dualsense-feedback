@@ -1,13 +1,14 @@
 //! PROTOTYPE for issue #29: what does the app look like? Throwaway.
 //!
-//! Three variants of the app's window, switchable with the bar at the bottom or the arrow keys:
-//! A (Pages), B (Unfold), C (Workbench). ACE and the controller are faked by the same bar.
+//! Four variants of the app's window, switchable with the bar at the bottom or the arrow keys:
+//! A (Pages), B (Unfold), C (Workbench) and D (B with C's timeline, the pick). ACE and the controller are faked by the same bar.
 //! Run: `cargo run`, or `cargo run -- --variant B`.
 
 mod a;
 mod b;
 mod c;
 mod core;
+mod d;
 mod model;
 mod widgets;
 
@@ -15,7 +16,7 @@ use crate::core::*;
 use eframe::egui::*;
 use widgets::*;
 
-const VARIANTS: [&str; 3] = ["A · Pages", "B · Unfold", "C · Workbench"];
+const VARIANTS: [&str; 4] = ["A · Pages", "B · Unfold", "C · Workbench", "D · Unfold, with a bigger view"];
 
 struct App {
     v: usize,
@@ -23,13 +24,14 @@ struct App {
     a: a::A,
     b: b::B,
     c: c::C,
+    d: d::D,
     tray: bool,
 }
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let arg = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1).cloned());
-    let app = App::new(match arg("--variant").as_deref() { Some("B") => 1, Some("C") => 2, _ => 0 });
+    let app = App::new(match arg("--variant").as_deref() { Some("A") => 0, Some("B") => 1, Some("C") => 2, _ => 3 });
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_inner_size([1000.0, 760.0]).with_app_id("app-window-prototype"),
         renderer: eframe::Renderer::Glow,
@@ -49,7 +51,7 @@ impl eframe::App for App {
 
 impl App {
     fn new(v: usize) -> Self {
-        App { v, core: Core::new(), a: Default::default(), b: Default::default(), c: Default::default(), tray: false }
+        App { v, core: Core::new(), a: Default::default(), b: Default::default(), c: Default::default(), d: Default::default(), tray: false }
     }
 
     fn show(&mut self, ui: &mut Ui) {
@@ -57,13 +59,14 @@ impl App {
         self.core.tick(&ctx);
         if ctx.memory(|m| m.focused().is_none()) && self.core.dialog.is_none() {
             let d = ctx.input(|i| i.key_pressed(Key::ArrowRight) as i32 - i.key_pressed(Key::ArrowLeft) as i32);
-            self.v = (self.v as i32 + d).rem_euclid(3) as usize;
+            self.v = (self.v as i32 + d).rem_euclid(4) as usize;
         }
         self.bar(ui);
         match self.v {
             0 => self.a.ui(ui, &mut self.core),
             1 => self.b.ui(ui, &mut self.core),
-            _ => self.c.ui(ui, &mut self.core),
+            2 => self.c.ui(ui, &mut self.core),
+            _ => self.d.ui(ui, &mut self.core),
         }
         dialogs(&ctx, &mut self.core);
         if let Some((t, _)) = &self.core.toast {
@@ -89,11 +92,11 @@ impl App {
             ui.visuals_mut().widgets.open.weak_bg_fill = Color32::from_rgb(200, 170, 40);
             ui.horizontal_wrapped(|ui| {
                 if ui.button("⏴").clicked() {
-                    self.v = (self.v + 2) % 3;
+                    self.v = (self.v + 3) % 4;
                 }
                 ui.label(RichText::new(VARIANTS[self.v]).size(16.0).color(Color32::BLACK));
                 if ui.button("⏵").clicked() {
-                    self.v = (self.v + 1) % 3;
+                    self.v = (self.v + 1) % 4;
                 }
                 ui.separator();
                 ui.label("Pretend:");
@@ -105,7 +108,7 @@ impl App {
                 });
                 ui.checkbox(&mut self.core.first_run, "first run");
                 ui.checkbox(&mut self.tray, "tray menu");
-                ui.checkbox(&mut self.core.firmware_has_force, "force mode works");
+                ui.checkbox(&mut self.core.firmware_has_force, "supports detailed pulses");
                 ui.checkbox(&mut self.core.auto_hold, "triggers press themselves");
                 if !self.core.auto_hold {
                     ui.checkbox(&mut self.core.hold[0], "L2");
