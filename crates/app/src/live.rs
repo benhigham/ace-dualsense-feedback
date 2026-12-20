@@ -1,0 +1,258 @@
+//! Reads ACE's telemetry while it's running, and steps the core with it.
+//!
+//! Reading has its own thread, so that stepping can follow the controller's reports once there's a
+//! controller. The two share only the latest pages.
+
+use std::mem;
+use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use feedback_core::{Core, Pages, Settings, State, Status};
+
+use crate::telemetry::{Latest, STEP};
+use crate::windows::{self, Process, SharedPage};
+
+const ACE: &str = "AssettoCorsaEVO.exe";
+
+/// How often to look for ACE while it isn't running. Each look lists every process.
+const FIND_EVERY: Duration = Duration::from_millis(500);
+
+/// How often to try pages that aren't open. The physics page only appears once a session has loaded.
+const OPEN_EVERY: Duration = Duration::from_millis(100);
+
+const READ_EVERY: Duration = Duration::from_millis(1);
+
+/// What went into one step of the core, and what came out.
+pub struct Step<'a> {
+    /// The time since the app started.
+    pub at: Duration,
+    pub pages: Pages<'a>,
+    pub status: Status,
+    /// The drive so far, or the last one while Idle.
+    pub drive: DriveTiming,
+}
+
+/// How well the loop kept time over one drive, from leaving Idle until it's Idle again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DriveTiming {
+    pub lasted: Duration,
+    pub steps: u32,
+    /// The longest time from one step to the next.
+    pub longest_gap: Duration,
+    /// How many steps came so late that at least one was missed.
+    pub late: u32,
+    /// How many physics frames were read. ACE writes about 333 a second.
+    pub physics_frames: u64,
+}
+
+/// Follows ACE, calling `on_step` after each step of the core until it says to stop.
+pub fn run(mut on_step: impl FnMut(&Step) -> ControlFlow<()>) {
+    windows::stay_at_full_speed();
+    windows::raise_thread_priority();
+    let started = Instant::now();
+    let reader = Reader::start();
+    let settings = Settings::default();
+    let mut core = Core::default();
+    let mut timer = DriveTimer::default();
+    let mut pace = Pace::new(STEP);
+    loop {
+        let (latest, physics_frames) = reader.latest();
+        let at = started.elapsed();
+        let pages = latest.pages();
+        // Nothing uses the frame until there's a controller to send it to.
+        let (status, _frame) = core.step(at, &pages, &settings);
+        let step = Step {
+            at,
+            pages,
+            status,
+            drive: timer.step(at, status.state, physics_frames),
+        };
+        if on_step(&step).is_break() {
+            return;
+        }
+        pace.wait();
+    }
+}
+
+/// Measures each drive as the steps go by.
+#[derive(Default)]
+struct DriveTimer {
+    drive: DriveTiming,
+    in_drive: bool,
+    last_step: Duration,
+    last_physics_frames: u64,
+}
+
+impl DriveTimer {
+    /// The step that ends a drive still counts, in case it was late.
+    fn step(&mut self, at: Duration, state: State, physics_frames: u64) -> DriveTiming {
+        let was_in_drive = mem::replace(&mut self.in_drive, state != State::Idle);
+        if self.in_drive && !was_in_drive {
+            self.drive = DriveTiming::default();
+        }
+        let gap = at - mem::replace(&mut self.last_step, at);
+        let new_frames = physics_frames - self.last_physics_frames;
+        self.last_physics_frames = physics_frames;
+        if self.in_drive || was_in_drive {
+            self.drive.lasted += gap;
+            self.drive.steps += 1;
+            self.drive.longest_gap = self.drive.longest_gap.max(gap);
+            self.drive.late += u32::from(gap >= 2 * STEP);
+            self.drive.physics_frames += new_frames;
+        }
+        self.drive
+    }
+}
+
+/// The thread that reads ACE's pages. It stops when this is dropped.
+struct Reader {
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct Shared {
+    latest: Mutex<Latest>,
+    /// How many physics frames have been read since the app started.
+    physics_frames: AtomicU64,
+    stopping: AtomicBool,
+}
+
+impl Reader {
+    fn start() -> Self {
+        let shared = Arc::new(Shared::default());
+        let thread = thread::spawn({
+            let shared = shared.clone();
+            move || shared.read()
+        });
+        Self {
+            shared,
+            thread: Some(thread),
+        }
+    }
+
+    /// The latest pages, and how many physics frames have been read so far.
+    fn latest(&self) -> (Latest, u64) {
+        let latest = self.shared.latest.lock().unwrap().clone();
+        (latest, self.shared.physics_frames.load(Relaxed))
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.shared.stopping.store(true, Relaxed);
+        if let Some(thread) = self.thread.take() {
+            // A panic has already been printed.
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Shared {
+    fn read(&self) {
+        windows::raise_thread_priority();
+        while !self.stopping.load(Relaxed) {
+            if let Some(ace) = Process::find(ACE) {
+                self.read_until_exit(&ace);
+                *self.latest.lock().unwrap() = Latest::default();
+            }
+            thread::sleep(FIND_EVERY);
+        }
+    }
+
+    /// Closes the pages before it returns, because Windows would keep them for as long as they're
+    /// open here.
+    fn read_until_exit(&self, ace: &Process) {
+        let mut pages = OpenPages::default();
+        let mut next = Latest::default();
+        let mut pace = Pace::new(READ_EVERY);
+        let mut opened = None;
+        let mut counter = None;
+        while ace.is_running() && !self.stopping.load(Relaxed) {
+            if opened.is_none_or(|at: Instant| at.elapsed() >= OPEN_EVERY) {
+                pages.open_missing();
+                opened = Some(Instant::now());
+            }
+            if pages.copy_to(&mut next) {
+                let last = mem::replace(&mut counter, next.pages().counter());
+                if counter.is_some() && counter != last {
+                    self.physics_frames.fetch_add(1, Relaxed);
+                }
+                mem::swap(&mut *self.latest.lock().unwrap(), &mut next);
+            }
+            if pages.any_open() {
+                pace.wait();
+            } else {
+                thread::sleep(OPEN_EVERY);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct OpenPages {
+    graphics: Option<SharedPage>,
+    physics: Option<SharedPage>,
+    static_page: Option<SharedPage>,
+}
+
+impl OpenPages {
+    fn open_missing(&mut self) {
+        let open = |page: &mut Option<_>, name| {
+            if page.is_none() {
+                *page = SharedPage::open(name);
+            }
+        };
+        open(&mut self.graphics, r"Local\acevo_pmf_graphics");
+        open(&mut self.physics, r"Local\acevo_pmf_physics");
+        open(&mut self.static_page, r"Local\acevo_pmf_static");
+    }
+
+    fn any_open(&self) -> bool {
+        self.graphics.is_some() || self.physics.is_some() || self.static_page.is_some()
+    }
+
+    /// Returns false if any page was half-written. None of them should be used then, because a new
+    /// status must never go with an old physics page.
+    fn copy_to(&self, latest: &mut Latest) -> bool {
+        let copy = |page: &Option<SharedPage>, bytes: &mut Option<Vec<u8>>| match page {
+            Some(page) => page.copy_to(bytes.get_or_insert_default()),
+            None => {
+                *bytes = None;
+                true
+            }
+        };
+        latest.ace_running = true;
+        // Graphics has to come before physics. When ACE goes live, the counter's last move comes
+        // just before the new status, and the core must never see that move as a later one.
+        copy(&self.graphics, &mut latest.graphics)
+            && copy(&self.physics, &mut latest.physics)
+            && copy(&self.static_page, &mut latest.static_page)
+    }
+}
+
+/// Keeps a loop to a steady pace. The standard library's sleep uses Windows' high-resolution timer.
+struct Pace {
+    every: Duration,
+    next: Instant,
+}
+
+impl Pace {
+    fn new(every: Duration) -> Self {
+        Self {
+            every,
+            next: Instant::now(),
+        }
+    }
+
+    /// Waits for the next turn. A loop that has fallen behind carries on from now, and doesn't rush
+    /// to catch up.
+    fn wait(&mut self) {
+        let now = Instant::now();
+        self.next = (self.next + self.every).max(now);
+        thread::sleep(self.next - now);
+    }
+}

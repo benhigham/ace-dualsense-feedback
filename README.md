@@ -2,11 +2,11 @@
 
 DualSense adaptive triggers and telemetry-driven haptic feedback for Assetto Corsa Evo.
 
-It's at an early stage: it plays recordings of real drives, but doesn't read live telemetry or drive a controller yet.
+It's at an early stage: it reads live telemetry from ACE and plays recordings of real drives, but doesn't drive a controller yet.
 
 ## Development
 
-You need [rustup](https://rustup.rs), which installs the right version of Rust by itself. Playback works on Linux too, so you can do most work without Windows, ACE or a controller.
+You need [rustup](https://rustup.rs), which installs the right version of Rust by itself. Live telemetry only works on Windows. Playback works on Linux too, so you can do most work without Windows, ACE or a controller.
 
 **Build:**
 
@@ -20,6 +20,24 @@ cargo build
 scripts/fetch-recordings.sh
 cargo test
 ```
+
+The live telemetry tests run only on Windows, against a fake ACE. Close the real one first. CI runs them too.
+
+**Follow ACE live (Windows):**
+
+```sh
+cargo run
+```
+
+Start it before or after ACE. It prints each change of state with its time, until you press Ctrl+C.
+
+**Check how well the loop kept time:** after each drive, including when you pause, it also prints a line like this:
+
+```text
+Drive lasted 600.0 s: 149988 steps, longest gap 5.1 ms, 0 late, 199940 physics frames read
+```
+
+Steps should be about 4 ms apart. A step is late if it comes 8 ms or more after the one before, so at least one was missed. ACE writes about 333 physics frames a second.
 
 **Play a recording:**
 

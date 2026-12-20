@@ -1,0 +1,192 @@
+//! The calls to Windows that live telemetry needs, wrapped so that they're safe to use.
+
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::slice;
+use std::sync::atomic::{
+    AtomicU64,
+    Ordering::{Acquire, Relaxed},
+    fence,
+};
+
+use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::Memory::{
+    FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
+    OpenFileMappingW, UnmapViewOfFile, VirtualQuery,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_SYNCHRONIZE, ProcessPowerThrottling,
+    SetProcessInformation, SetThreadPriority, THREAD_PRIORITY_HIGHEST, WaitForSingleObject,
+};
+
+/// Asks Windows not to slow this program down while it's behind a full-screen game. The app still
+/// works if Windows refuses, only less steadily.
+pub fn stay_at_full_speed() {
+    let ask = |what| {
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: what,
+            StateMask: 0,
+        };
+        // SAFETY: the handle always means this process, and the state outlives the call, which is
+        // given its size.
+        let accepted = unsafe {
+            SetProcessInformation(
+                GetCurrentProcess(),
+                ProcessPowerThrottling,
+                (&raw const state).cast(),
+                size_of_val(&state) as u32,
+            )
+        };
+        accepted != 0
+    };
+    let speed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    // Windows 10 doesn't know about the timer, and refuses the whole request.
+    let _ = ask(speed | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION) || ask(speed);
+}
+
+/// Lets this thread run ahead of the game's. Only for a thread that sleeps most of the time.
+pub fn raise_thread_priority() {
+    // SAFETY: the handle always means this thread. If it fails, the priority stays as it was.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+}
+
+/// Another program that was running when it was found.
+pub struct Process(OwnedHandle);
+
+impl Process {
+    /// Finds a running program by its file name. This takes a few milliseconds, because it lists
+    /// every process.
+    pub fn find(file_name: &str) -> Option<Self> {
+        // SAFETY: it takes no pointers.
+        let list = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if list == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        // SAFETY: the handle was opened just above, and nothing else owns it.
+        let list = unsafe { OwnedHandle::from_raw_handle(list) };
+
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the list is open, and the entry is writable and gives its own size.
+        let mut more = unsafe { Process32FirstW(list.as_raw_handle(), &mut entry) };
+        while more != 0 {
+            if has_name(&entry, file_name)
+                && let Some(process) = Self::open(entry.th32ProcessID)
+                && process.is_running()
+            {
+                return Some(process);
+            }
+            // SAFETY: as for the first entry.
+            more = unsafe { Process32NextW(list.as_raw_handle(), &mut entry) };
+        }
+        None
+    }
+
+    fn open(id: u32) -> Option<Self> {
+        // SAFETY: it takes no pointers.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, id) };
+        // SAFETY: the handle isn't null, was opened just above, and nothing else owns it.
+        (!handle.is_null()).then(|| Self(unsafe { OwnedHandle::from_raw_handle(handle) }))
+    }
+
+    pub fn is_running(&self) -> bool {
+        // SAFETY: the handle is open for as long as `self` is. A wait of 0 ms only looks.
+        let wait = unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) };
+        wait == WAIT_TIMEOUT
+    }
+}
+
+fn has_name(entry: &PROCESSENTRY32W, file_name: &str) -> bool {
+    let name = entry.szExeFile.split(|&unit| unit == 0).next();
+    OsString::from_wide(name.unwrap_or_default()).eq_ignore_ascii_case(file_name)
+}
+
+/// ACE writes every 3 ms and a copy takes microseconds, so the second try nearly always works.
+const COPY_TRIES: u32 = 10;
+
+/// One of ACE's shared-memory pages, open for reading only.
+///
+/// Windows keeps a page for as long as any program has it open, so drop this when ACE ends.
+pub struct SharedPage {
+    /// Kept open so that this stays the same page as ACE's, even if ACE closes it and opens it
+    /// again.
+    _page: OwnedHandle,
+    view: MEMORY_MAPPED_VIEW_ADDRESS,
+    size: usize,
+}
+
+impl SharedPage {
+    /// Opens a page if it exists, and never creates it.
+    pub fn open(name: &str) -> Option<Self> {
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: the name is null-terminated and outlives the call.
+        let page = unsafe { OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr()) };
+        if page.is_null() {
+            return None;
+        }
+        // SAFETY: the handle was opened just above, and nothing else owns it.
+        let page = unsafe { OwnedHandle::from_raw_handle(page) };
+        // SAFETY: the handle is open, and 0 bytes asks for the whole page.
+        let view = unsafe { MapViewOfFile(page.as_raw_handle(), FILE_MAP_READ, 0, 0, 0) };
+        if view.Value.is_null() {
+            return None;
+        }
+        // From here on, dropping it unmaps the view.
+        let mut page = Self {
+            _page: page,
+            view,
+            size: 0,
+        };
+        let mut region = MEMORY_BASIC_INFORMATION::default();
+        // SAFETY: the view is mapped, and the region is writable and as big as it says.
+        let written = unsafe { VirtualQuery(view.Value, &mut region, size_of_val(&region)) };
+        page.size = region.RegionSize;
+        (written != 0).then_some(page)
+    }
+
+    /// Replaces `bytes` with the page as it is now. Returns false if ACE changed it during every
+    /// try, which leaves `bytes` half-written.
+    pub fn copy_to(&self, bytes: &mut Vec<u8>) -> bool {
+        let words = self.words();
+        bytes.resize(size_of_val(words), 0);
+        (0..COPY_TRIES).any(|_| {
+            let before = self.counter();
+            fence(Acquire);
+            for (bytes, word) in bytes.as_chunks_mut().0.iter_mut().zip(words) {
+                *bytes = word.load(Relaxed).to_ne_bytes();
+            }
+            fence(Acquire);
+            self.counter() == before
+        })
+    }
+
+    /// The packet counter in the page's first 4 bytes. The static page has text there instead, which
+    /// doesn't change once it's written.
+    fn counter(&self) -> u32 {
+        self.words()[0].load(Relaxed) as u32
+    }
+
+    /// ACE can write to the page at any moment, so it can only be read with atomics.
+    fn words(&self) -> &[AtomicU64] {
+        // SAFETY: the view is mapped and readable for `size` bytes for as long as `self` is, and
+        // starts on a memory page, so it's aligned. Relaxed loads of up to 8 bytes are allowed on
+        // read-only memory, and any bytes make a valid `AtomicU64`.
+        unsafe { slice::from_raw_parts(self.view.Value.cast(), self.size / 8) }
+    }
+}
+
+impl Drop for SharedPage {
+    fn drop(&mut self) {
+        // SAFETY: the view was mapped in `open`, and nothing can use it after this.
+        unsafe { UnmapViewOfFile(self.view) };
+    }
+}
