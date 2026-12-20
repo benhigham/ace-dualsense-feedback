@@ -142,7 +142,7 @@ impl D {
                     let live = (0..EFFECTS.len()).filter(|&e| EFFECTS[e].gain == g).map(|e| core.live(e)).fold(0.0, f32::max);
                     let head = ui.horizontal(|ui| {
                         let changed = (0..EFFECTS.len()).any(|e| EFFECTS[e].gain == g && !core.preset().now.same_effect(&core.preset().orig, e));
-                        if ui.add(Button::new(RichText::new(format!("{} {}", if open { "⏷" } else { "⏵" }, GAINS[g].0)).size(15.0)).frame(false)).clicked() {
+                        if ui.add(Button::new(RichText::new(format!("{} {}", if open { "⏷" } else { "⏵" }, core.gain_name(g))).size(15.0)).frame(false)).clicked() {
                             self.gain = if open { None } else { Some(g) };
                             self.effect = if open { None } else { only(g) };
                         }
@@ -201,7 +201,7 @@ impl D {
             } else {
                 ui.label(weak(EFFECTS[e].says).size(12.5));
             }
-            if !EFFECTS[e].styles.is_empty() {
+            if !EFFECTS[e].styles.is_empty() && (core.haptics || EFFECTS[e].output != Output::Grips) {
                 ui.add_space(2.0);
                 style_picker(ui, core, e);
                 let says = core.preset().now.style[e].says();

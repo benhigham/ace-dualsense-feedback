@@ -204,7 +204,7 @@ pub fn style_picker(ui: &mut Ui, core: &mut Core, e: usize) {
         }
     });
     if let Some(f) = core.fallback(e) {
-        ui.label(RichText::new(format!("You'll feel {f} instead, because the pulsed force mode is off in the settings.")).color(AMBER).size(12.0));
+        ui.label(RichText::new(format!("You'll feel {f} instead, because the force mode is off in the settings.")).color(AMBER).size(12.0));
     }
 }
 
@@ -397,7 +397,7 @@ pub fn settings(ui: &mut Ui, core: &mut Core) {
         ui.label(weak("Haptics travel as sound. This gives the app the controller's sound device to itself, so you feel things sooner. Turn it off to use headphones plugged into the controller."));
     }
     head(ui, "Triggers");
-    ui.checkbox(&mut core.force, "Pulsed force mode");
+    ui.checkbox(&mut core.force, "Force mode");
     ui.label(weak("Lets the triggers pulse without going loose. Sony doesn't document it, so an update could remove it. Turn it off if a trigger goes loose when it should pulse."));
     if ui.add_enabled(core.no_test().is_none(), Button::new("Check my controller…")).clicked() {
         core.dialog = Some(Dialog::ForceTest(0.0));
@@ -461,7 +461,7 @@ pub fn dialogs(ctx: &Context, core: &mut Core) {
                     ui.label("Keep it there. You should feel it pulsing.");
                     ui.add(ProgressBar::new((*t - 2.0) / 3.0).desired_height(8.0));
                 } else if core.firmware_has_force {
-                    ui.label(RichText::new("✔ Your controller supports the pulsed force mode.").color(GREEN));
+                    ui.label(RichText::new("✔ Your controller supports the force mode.").color(GREEN));
                 } else {
                     ui.label(RichText::new("The trigger didn't move.").color(AMBER));
                     ui.label("Try again with a lighter touch. If it still doesn't move, your controller doesn't support this mode.");
@@ -499,7 +499,7 @@ pub fn dialogs(ctx: &Context, core: &mut Core) {
             Dialog::Imported => keep = !ui.button("OK").clicked(),
             Dialog::ForceTest(t) => {
                 if *t > 5.0 && !core.firmware_has_force {
-                    if ui.button("Turn pulsed force mode off").clicked() {
+                    if ui.button("Turn force mode off").clicked() {
                         core.force = false;
                         keep = false;
                     }

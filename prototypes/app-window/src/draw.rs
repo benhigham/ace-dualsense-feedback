@@ -149,7 +149,7 @@ pub fn front(ui: &mut Ui, core: &Core, full: Rect, light: Option<Color32>) -> Op
     let line = Stroke::new(1.8, EDGE);
     let mut hit = None;
     let mut part = |r: Rect, n: &str, g: usize| {
-        let resp = ui.interact(r.intersect(full), ui.scope_id().with(("front", n)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(GAINS[g].0);
+        let resp = ui.interact(r.intersect(full), ui.scope_id().with(("front", n)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(core.gain_name(g));
         if resp.clicked() {
             hit = Some(g);
         }

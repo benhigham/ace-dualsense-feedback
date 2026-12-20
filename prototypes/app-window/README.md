@@ -25,4 +25,6 @@ The yellow bar isn't part of any design. It switches variant (or use the left an
 
 **Wording:** labels can be technical, more so the deeper you go. The explanation has to make sense to anyone. Changed in every variant; the first commit has the original wording.
 
+**Outcome:** D is the design. Still to fix in the build: the proportions of the line drawings. The kerb and road choices ended as ACE or Custom; playing both together was dropped.
+
 **Borrowed from:** Gran Turismo 7's car settings (technical label and unit; what it is, higher, lower, side effects, usual values) and Sony's PlayStation Accessories app (triggers from the side, the rest from the front, line art, a curve that follows the real input).

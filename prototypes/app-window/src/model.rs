@@ -26,7 +26,6 @@ pub enum Style {
     Drop,
     Ace,
     Ours,
-    Both,
     Build,
     Hum,
     One,
@@ -39,8 +38,7 @@ impl Style {
             Style::Vibration => "Vibration",
             Style::Drop => "Resistance drop",
             Style::Ace => "ACE",
-            Style::Ours => "App",
-            Style::Both => "Both",
+            Style::Ours => "Custom",
             Style::Build => "Build",
             Style::Hum => "Constant",
             Style::One => "",
@@ -52,6 +50,8 @@ impl Style {
             Style::Burst => "Quick buzzes, with the resistance still there between them.",
             Style::Vibration => "One long buzz. The trigger has no resistance while it lasts.",
             Style::Drop => "The trigger loses its resistance, as if the tyre had let go.",
+            Style::Ace => "The vibration ACE makes for this surface.",
+            Style::Ours => "This app's own version, with a frequency you can change.",
             _ => "",
         }
     }
@@ -147,7 +147,7 @@ pub const GAINS: [(&str, &str); 5] = [
     ("Brake resistance", "How hard the brake trigger pushes back"),
     ("Throttle resistance", "How hard the throttle trigger pushes back"),
     ("Trigger effects", "Feel ABS, locked wheels, wheelspin and more in the triggers"),
-    ("Haptics", "Feel the road, kerbs, slides and crashes in your hands"),
+    ("Haptics", "Feel the road, kerbs, slides and collisions in your hands"),
     ("Shift lights", "How bright the controller's light is"),
 ];
 
@@ -198,13 +198,13 @@ pub static EFFECTS: LazyLock<Vec<Effect>> = LazyLock::new(|| {
     use Style::*;
     let trig: &[Style] = &[Pulse, Burst, Vibration];
     let trig_drop: &[Style] = &[Pulse, Burst, Vibration, Drop];
-    let waves: &[Style] = &[Ace, Ours, Both];
-    const ACEW: &[Style] = &[Style::Ace, Style::Both];
-    const OURW: &[Style] = &[Style::Ours, Style::Both];
+    let waves: &[Style] = &[Ace, Ours];
+    const ACEW: &[Style] = &[Style::Ace];
+    const OURW: &[Style] = &[Style::Ours];
     let wave = |ace: [f32; 4], ours: f32, r: f32, hz: f32| {
         vec![
             p("Strength", "%", 0.0, 200.0, ace.map(|v| v * 100.0)).main().when(When::HapticsIn(ACEW)),
-            p("App amplitude", "%", 0.0, 100.0, same(ours)).main().when(When::HapticsIn(OURW)),
+            p("Strength", "%", 0.0, 100.0, same(ours)).main().when(When::HapticsIn(OURW)),
             p("Strength", "%", 0.0, 100.0, same(r)).step(0.5).main().when(When::Rumble),
             p("Frequency", "Hz", 20.0, 250.0, same(hz)).tone().when(When::HapticsIn(OURW)),
         ]

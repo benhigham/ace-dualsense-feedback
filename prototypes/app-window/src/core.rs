@@ -277,6 +277,10 @@ impl Core {
         let base = if rpm >= v[3] && (self.drive_t * 8.0).fract() < 0.5 { Color32::from_rgb(25, 27, 32) } else { base };
         base.gamma_multiply((self.gains[4] / 100.0).min(1.0))
     }
+    /// Haptics and rumble are the same gain, named for the one in use.
+    pub fn gain_name(&self, g: usize) -> &'static str {
+        if g == 3 && !self.haptics { "Rumble" } else { GAINS[g].0 }
+    }
     /// The style an effect really plays with, when the force mode is off.
     pub fn fallback(&self, e: usize) -> Option<&'static str> {
         (!self.force && self.preset().now.style[e] == Style::Pulse).then(|| if matches!(e, LOCK | SPIN) { "vibration" } else { "bursts" })

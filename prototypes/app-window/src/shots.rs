@@ -99,6 +99,15 @@ fn d_narrow() {
         a.d.open(REAR);
         a.core.toggle(What::Effect(REAR), false);
     });
+    shot("3-rumble", 3, 1.0, |a| {
+        a.core.haptics = false;
+        a.d.open(ROAD);
+        a.core.now().style[ROAD] = crate::model::Style::Ours;
+    });
+    shot("3-custom", 3, 1.0, |a| {
+        a.d.open(ROAD);
+        a.core.now().style[ROAD] = crate::model::Style::Ours;
+    });
     shot("3-settings", 3, 0.1, |a| a.d.settings = true);
 }
 #[test]
