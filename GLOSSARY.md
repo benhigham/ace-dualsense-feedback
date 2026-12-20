@@ -60,17 +60,29 @@ _Avoid_: L2 (outside hardware detail)
 The right **adaptive trigger** (R2), which controls the throttle.
 _Avoid_: R2 (outside hardware detail), gas trigger
 
-**Weight**:
-The resistance an **adaptive trigger** always holds while driving, shaped by a curve along its travel.
-_Avoid_: Load, force, stiffness
+**Resistance**:
+How hard an **adaptive trigger** pushes back all the time while driving, shaped by a curve along its travel.
+_Avoid_: Weight (the old term, still used in closed tickets and prototypes; drivers take it to mean the car's), load, stiffness
+
+**Wall**:
+The point in an **adaptive trigger**'s travel where its **resistance** gets firmer.
+_Avoid_: Stop, bite point
 
 **Pulse**:
-An **effect** that repeatedly catches and lets go of a trigger's **weight**, so the weight stays under the finger.
-_Avoid_: Vibration (the trigger's official vibration mode, which leaves it slack)
+An **effect** that repeatedly pushes back harder and then lets go, so the trigger keeps its **resistance** under the finger.
+_Avoid_: Vibration (the trigger's official vibration mode, which leaves it loose)
 
-**Weight drop**:
-An **effect** in which a trigger loses some or all of its **weight** for as long as the **event** lasts, as if the tyre had let go.
-_Avoid_: Slack, falls away, release
+**Burst**:
+An **effect** made of short vibrations with the trigger's **resistance** still there between them.
+_Avoid_: Buzz, rattle
+
+**Force mode**:
+The trigger mode that makes a **pulse** possible. Sony doesn't document it, so the app has to work without it.
+_Avoid_: Unofficial mode, detailed pulses
+
+**Resistance drop**:
+An **effect** in which a trigger loses some or all of its **resistance** for as long as the **event** lasts, as if the tyre had let go.
+_Avoid_: Weight drop (the old term), slack, falls away, release (the end of any effect)
 
 **Shift lights**:
 The **lightbar**'s display of engine speed against the car's redline, flashing at the **shift point** and on the **limiter**.
@@ -92,13 +104,13 @@ _Avoid_: Engine layer, engine hum, engine note
 The slip angle at which the car's tyres grip most. It differs by car, and slides are measured against it.
 _Avoid_: Threshold, peak slip, traction limit
 
-**Front slide**:
-The front tyres nearing or passing the **grip limit**, so the car turns less than the driver asks (understeer).
-_Avoid_: Scrub, slide (on its own)
+**Understeer**:
+The front tyres nearing or passing the **grip limit**, so the car turns less than the driver asks. It can happen at the same time as **oversteer**.
+_Avoid_: Front slide (the old term), scrub
 
-**Rear slide**:
-The rear tyres nearing or passing the **grip limit**, so the back of the car steps out (oversteer).
-_Avoid_: Drift, slide (on its own)
+**Oversteer**:
+The rear tyres nearing or passing the **grip limit**, so the back of the car steps out.
+_Avoid_: Rear slide (the old term), drift
 
 **Off track**:
 Wheels on grass or gravel, which **ACE**'s **telemetry** can't tell apart, so they share one **effect**. Kerbs and paved run-off are not off track.
@@ -121,11 +133,11 @@ A complete composition of how the feedback feels on every **output**, like a car
 _Avoid_: Profile (suggests per-car), setup (the car's), config
 
 **Style**:
-The way an **effect** expresses its **event**, such as **pulse**, vibration or **weight drop**. Some effects offer a choice.
+The way an **effect** expresses its **event**, such as **pulse**, **burst**, vibration or **resistance drop**. Some effects offer a choice.
 _Avoid_: Mode, type
 
 **Gain**:
-The player's own overall level for one part of the feedback, applied on top of whichever **preset** is loaded, like a sim's force feedback gain.
+The player's own overall level for one part of the feedback, applied on top of whichever **preset** is loaded, like a sim's force feedback gain. There are five: brake resistance, throttle resistance, trigger effects, **haptics** (or **rumble**) and **shift lights**.
 _Avoid_: Strength, master, volume
 
 **App settings**:
@@ -136,12 +148,16 @@ _Avoid_: Setup (the car's), preferences
 A few seconds of driving, trimmed and cleaned from a **recording**, that a player can feel without **ACE** to judge how a **preset**'s **effects** work together.
 _Avoid_: Demo, recording (the untouched original)
 
+**Test drive**:
+The part of the app where a player feels a **scenario** and sees every **output** respond.
+_Avoid_: Try it, simulation, playback (of a whole **recording**)
+
 **Driving**:
 The state in which **ACE** is live and its **telemetry** is fresh and trusted, so every **effect** runs.
 _Avoid_: Live (ACE's live status also covers **Resuming**), in session
 
 **Resuming**:
-The state just after a pause ends, when **ACE** says it's live but the **telemetry** is still fading back in. Only **weight** is held.
+The state just after a pause ends, when **ACE** says it's live but the **telemetry** is still fading back in. Only **resistance** is held.
 _Avoid_: Unpausing, blending
 
 **Idle**:
