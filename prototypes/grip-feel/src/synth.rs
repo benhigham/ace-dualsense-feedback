@@ -155,19 +155,19 @@ pub struct Tuning {
 }
 
 impl Default for Tuning {
-    /// Where issue #19 ended, with this ticket's new effects on top.
+    /// What the maintainer chose in issue #17.
     fn default() -> Self {
         Tuning {
             master: 0.8,
-            mixing: Mixing::Duck,
+            mixing: Mixing::Clip,
             kerb: effect(1.0, 0.8, 80.0),
-            kerb_wave: Wave::Ours,
+            kerb_wave: Wave::Ace,
             road: effect(0.5, 0.05, 90.0),
-            road_wave: Wave::Ours,
+            road_wave: Wave::Ace,
             ace_kerb: 1.4,
             ace_road: 0.6,
             off: effect(0.9, 0.8, 58.0),
-            off_style: OffStyle::Bumps,
+            off_style: OffStyle::Churn,
             off_spacing_m: 1.4,
             shift: effect(0.9, 0.8, 62.0),
             shift_style: ShiftStyle::Clunk,

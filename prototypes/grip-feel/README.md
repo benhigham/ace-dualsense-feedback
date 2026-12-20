@@ -1,5 +1,7 @@
 # Prototype: how the grips feel
 
+**Answered: see [FINDINGS.md](FINDINGS.md).** The defaults are now the versions chosen there.
+
 **Throwaway code.** It answers [issue #17](https://github.com/benhigham/ace-dualsense-feedback/issues/17): what should each grip haptic effect feel like, and how do they combine? Only [`src/synth.rs`](src/synth.rs) (the grip effects) and [`src/tele.rs`](src/tele.rs) (ACE telemetry to those effects) are meant to outlive it. Built on the [grip layers prototype](https://github.com/benhigham/ace-dualsense-feedback/tree/prototype/grip-layers/prototypes/grip-layers).
 
 ## Build
@@ -31,6 +33,6 @@ Rumble has one version of each effect, with its own lengths.
 
 ## What's new in reading the telemetry
 
-- **The surface:** `kerbVibration` is a sawtooth whose height and length depend only on what's under the tyres: 0.10 every 0.6 m on grass, 0.10 every 0.5 m on painted edges or run-off, 0.30 every 0.8 or 2 m on kerbs, and 0.50 every 3 m on one surface at the Nordschleife. The names are our reading of where each turns up.
+- **The surface:** `kerbVibration` is a sawtooth whose height and length depend only on what's under the tyres: see [FINDINGS.md](FINDINGS.md#reading-the-surface).
 - **Impacts:** a jump in horizontal g starts a hit, and the change in `localVelocity` over 40 ms says how hard it was. Peak g lasts a frame or two, so an app that looks every 4 ms can miss it.
 - **Recorded drives:** six 22-second stretches of [real recordings](https://github.com/benhigham/ace-dualsense-feedback/releases/tag/recordings-ace-0.10.1), cut out by [`tools/stretches.py`](tools/stretches.py) into `src/rec/`.

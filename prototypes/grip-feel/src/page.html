@@ -192,7 +192,7 @@ function render(v) {
   const s = v.scene;
   const bar = (label, x, text) => el('div', { className: 'row' }, el('span', { textContent: label }),
     el('div', { className: 'bar' }, el('i', { style: `width:${Math.min(100, Math.abs(x) * 100)}%` })), el('span', { className: 'v', textContent: text ?? x.toFixed(2) }));
-  const g = v.surface, where = { Track: 'track', Edge: 'painted edge or run-off', Kerb: 'kerb', Grass: 'grass', Unknown: 'unknown' }[g.kind];
+  const g = v.surface, where = { Track: 'track', LowKerb: 'low kerb', Kerb: 'kerb', OffTrack: 'grass or gravel', Unknown: 'unknown' }[g.kind];
   $('now').replaceChildren(
     el('p', { className: 'hint', textContent: `Under the car: ${where}` + (g.kind === 'Track' ? '' : ` (${g.height.toFixed(2)} every ${g.length.toFixed(2)} m)`) }),
     bar('Progress', v.progress, v.playing ? Math.round(Math.max(0, v.progress) * 100) + '%' : '–'),

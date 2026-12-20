@@ -59,13 +59,13 @@ pub const FRAME: f32 = 0.003;
 pub enum Kind {
     #[default]
     Track,
-    /// 0.10 high, every 0.5 m, at full speed and with full grip: painted edges or run-off.
-    Edge,
-    /// 0.15, 0.30 or 0.50 high.
+    /// 0.10 high, every 0.5 m: a low kerb, confirmed while driving.
+    LowKerb,
+    /// 0.15 to 0.60 high.
     Kerb,
-    /// 0.10 high, every 0.6 m: what cars cross after going off.
-    Grass,
-    /// Low like grass, but with another length: not seen in the recordings. Perhaps gravel.
+    /// 0.10 high, every 0.6 m: grass and gravel alike, confirmed while driving.
+    OffTrack,
+    /// Low like grass, but with another length: never seen so far. Treated as off the track.
     Unknown,
 }
 
@@ -117,12 +117,12 @@ impl Surfaces {
         let slope = slopes[slopes.len() / 2];
         let peak = self.recent.iter().fold(0.0f32, |a, r| a.max(r.1.abs()));
         // Samples rarely land on the very top: take the nearest height seen in the recordings.
-        let height = [0.1f32, 0.15, 0.3, 0.5].into_iter().find(|h| peak <= h * 1.04).unwrap_or(peak);
+        let height = [0.1f32, 0.15, 0.3, 0.5, 0.6].into_iter().find(|h| peak <= h * 1.04).unwrap_or(peak);
         let length = 2.0 * height / slope;
         let kind = match () {
             _ if height > 0.12 => Kind::Kerb,
-            _ if (length - 0.5).abs() < 0.04 => Kind::Edge,
-            _ if (length - 0.6).abs() < 0.05 => Kind::Grass,
+            _ if (length - 0.5).abs() < 0.04 => Kind::LowKerb,
+            _ if (length - 0.6).abs() < 0.05 => Kind::OffTrack,
             _ => Kind::Unknown,
         };
         self.now = Surface { kind, height, length };
@@ -245,7 +245,7 @@ impl Derive {
         let sides = [self.shake[0] + self.shake[2], self.shake[1] + self.shake[3]];
         let most = sides[0].max(sides[1]).max(1e-9);
 
-        let off = matches!(surface.kind, Kind::Grass | Kind::Unknown);
+        let off = matches!(surface.kind, Kind::OffTrack | Kind::Unknown);
         let kerb = if off { 0.0 } else { surface.height * 2.0 };
         follow(&mut self.kerb, kerb.min(1.0), 0.06, dt);
         s.kerb = sides.map(|x| self.kerb * x / most);
@@ -370,7 +370,7 @@ mod tests {
     /// Drives each sawtooth at several speeds, seeing one frame in one or two, as the app does.
     #[test]
     fn surfaces_by_waveform() {
-        for (height, length, kind) in [(0.1, 0.5, Kind::Edge), (0.1, 0.6, Kind::Grass), (0.3, 0.8, Kind::Kerb), (0.5, 3.0, Kind::Kerb), (0.1, 0.3, Kind::Unknown)] {
+        for (height, length, kind) in [(0.1, 0.5, Kind::LowKerb), (0.1, 0.6, Kind::OffTrack), (0.3, 0.8, Kind::Kerb), (0.5, 3.0, Kind::Kerb), (0.6, 0.8, Kind::Kerb), (0.1, 0.3, Kind::Unknown)] {
             for speed_kmh in [40.0, 100.0, 180.0] {
                 let mut d = Derive::default();
                 let mut packet = 0;

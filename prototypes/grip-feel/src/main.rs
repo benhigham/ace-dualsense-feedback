@@ -584,9 +584,9 @@ fn control_loop() {
                 if s.say_surface && !ground.2 && surface.kind != Kind::Track && ground.1.elapsed() > Duration::from_millis(300) {
                     ground.2 = true;
                     say(match surface.kind {
-                        Kind::Edge => "edge",
+                        Kind::LowKerb => "low kerb",
                         Kind::Kerb => "kerb",
-                        Kind::Grass => "grass",
+                        Kind::OffTrack => "off track",
                         _ => "unknown surface",
                     });
                 }
