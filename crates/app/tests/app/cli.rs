@@ -32,6 +32,7 @@ fn text(bytes: &[u8]) -> &str {
 fn prints_each_state_change_with_its_time() {
     let path = MadeUp::new()
         .status(1, 2)
+        .counter_runs(6, 1500)
         .status(1500, 3)
         .save("cli-changes");
     let output = play(&path, "max");
@@ -39,10 +40,11 @@ fn prints_each_state_change_with_its_time() {
     assert_eq!(text(&output.stderr), "");
     let lines: Vec<_> = text(&output.stdout).lines().collect();
     assert_eq!(
-        lines[..3],
+        lines[..4],
         [
             "   0.000 s  Idle",
-            "   0.004 s  Driving",
+            "   0.004 s  Resuming",
+            "   0.008 s  Driving",
             "   1.500 s  Idle"
         ]
     );
@@ -66,7 +68,7 @@ fn says_when_a_recording_is_cut_off() {
     let path = made_up::save("cli-cut", &bytes[..bytes.len() - 1]);
     let output = play(&path, "max");
     assert!(output.status.success());
-    assert!(text(&output.stdout).contains("Driving"));
+    assert!(text(&output.stdout).contains("Resuming"));
     assert!(
         text(&output.stderr).contains("cut off at 0.012 s"),
         "{output:?}"

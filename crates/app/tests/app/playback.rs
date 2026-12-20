@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use ace_dualsense_feedback::playback::Ending;
-use feedback_core::State::{self, Driving, Idle};
+use feedback_core::State::{self, Driving, Idle, Resuming};
 
 use crate::made_up::{self, MadeUp};
 use crate::play_all;
@@ -30,7 +30,19 @@ fn each_step_sees_only_the_latest_pages() {
         .status(17, 3);
     assert_eq!(
         changes(recording, "latest"),
-        [(0, Idle), (4, Driving), (20, Idle)]
+        [(0, Idle), (4, Resuming), (20, Idle)]
+    );
+}
+
+#[test]
+fn driving_while_the_physics_counter_runs() {
+    let recording = MadeUp::new()
+        .status(1, 2)
+        .counter_runs(6, 1000)
+        .status(2000, 2);
+    assert_eq!(
+        changes(recording, "counter"),
+        [(0, Idle), (4, Resuming), (8, Driving), (1104, Resuming)]
     );
 }
 
@@ -43,7 +55,7 @@ fn half_written_pages_are_never_used() {
         .status(25, 3);
     assert_eq!(
         changes(recording, "half-written"),
-        [(0, Idle), (12, Driving), (28, Idle)]
+        [(0, Idle), (12, Resuming), (28, Idle)]
     );
 }
 
@@ -55,7 +67,7 @@ fn idle_once_ace_exits_though_its_last_page_says_live() {
         .status(20, 2);
     assert_eq!(
         changes(recording, "exit"),
-        [(0, Idle), (4, Driving), (12, Idle)]
+        [(0, Idle), (4, Resuming), (12, Idle)]
     );
 }
 
@@ -68,7 +80,7 @@ fn a_closed_page_is_gone_until_it_is_read_again() {
         .status(21, 2);
     assert_eq!(
         changes(recording, "closed"),
-        [(0, Idle), (4, Driving), (12, Idle), (24, Driving)]
+        [(0, Idle), (4, Resuming), (12, Idle), (24, Resuming)]
     );
 }
 
@@ -79,7 +91,11 @@ fn a_recording_cut_off_anywhere_plays_up_to_the_cut() {
         let path = made_up::save("cut-file", &bytes[..bytes.len() - lost]);
         let (changes, _, ending) = play_all(&path);
         assert_eq!(ending, Ending::CutOff, "{lost} bytes lost");
-        assert_eq!(changes[..2], [(0, Idle), (4, Driving)], "{lost} bytes lost");
+        assert_eq!(
+            changes[..2],
+            [(0, Idle), (4, Resuming)],
+            "{lost} bytes lost"
+        );
     }
 }
 
@@ -90,6 +106,6 @@ fn a_recording_cut_off_inside_a_record_plays_up_to_the_cut() {
         let path = made_up::save("cut-record", &made_up::gzip(&whole[..whole.len() - lost]));
         let (changes, _, ending) = play_all(&path);
         assert_eq!(ending, Ending::CutOff, "{lost} bytes lost");
-        assert_eq!(changes, [(0, Idle), (4, Driving)], "{lost} bytes lost");
+        assert_eq!(changes, [(0, Idle), (4, Resuming)], "{lost} bytes lost");
     }
 }

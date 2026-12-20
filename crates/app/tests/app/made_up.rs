@@ -7,19 +7,37 @@ use std::path::{Path, PathBuf};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
+const PHYSICS: u8 = 0;
 const GRAPHICS: u8 = 1;
 const EVENT: u8 = 3;
 
 pub struct MadeUp(Vec<u8>);
 
 impl MadeUp {
-    /// A recording with ACE already running and no pages yet.
+    /// A recording with ACE already running. Its physics counter is still, so going live leads to
+    /// Resuming until `counter_runs`.
     pub fn new() -> Self {
         let header = br#"{"label":"made-up","ticksPerSecond":1000}"#;
         let mut bytes = b"ACETREC1".to_vec();
         bytes.extend((header.len() as u32).to_le_bytes());
         bytes.extend(header);
-        Self(bytes).event(0, "game process started or found")
+        Self(bytes)
+            .event(0, "game process started or found")
+            .counter(0, 1)
+    }
+
+    fn counter(self, ms: i64, counter: i32) -> Self {
+        let mut page = vec![0; 4096];
+        page[..4].copy_from_slice(&counter.to_le_bytes());
+        self.record(PHYSICS, ms, (counter, counter), &page)
+    }
+
+    /// Moves the physics counter on every 3 ms, as ACE does while driving.
+    pub fn counter_runs(self, from_ms: i64, to_ms: i64) -> Self {
+        (from_ms..to_ms)
+            .step_by(3)
+            .zip(2..)
+            .fold(self, |made_up, (ms, counter)| made_up.counter(ms, counter))
     }
 
     pub fn event(self, ms: i64, text: &str) -> Self {

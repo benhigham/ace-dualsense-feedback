@@ -1,0 +1,196 @@
+//! All 24 real recordings, fetched by `scripts/fetch-recordings.sh`.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ace_dualsense_feedback::playback::Ending;
+use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
+use feedback_core::State::{self, Driving, Idle, Resuming};
+use feedback_core::{Colour, ControllerFrame, Rumble, Trigger};
+
+use crate::play_all;
+
+const OFF: ControllerFrame = ControllerFrame {
+    brake_trigger: Trigger::Off,
+    throttle_trigger: Trigger::Off,
+    lightbar: Colour {
+        red: 0,
+        green: 0,
+        blue: 0,
+    },
+    rumble: Rumble { heavy: 0, light: 0 },
+};
+
+/// Idle and Resuming can show for a step or two when ACE is first seen or goes live, before the
+/// counter has had time to move.
+const SETTLING_MS: u128 = 30;
+
+/// How far a change can be from the expected time, which is rounded to 0.1 s.
+const TOLERANCE: f64 = 0.1;
+
+fn recording(name: &str) -> PathBuf {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../recordings")
+        .join(name)
+        .with_extension("acetrec");
+    assert!(
+        path.exists(),
+        "the recording {name} is missing: run scripts/fetch-recordings.sh first"
+    );
+    path
+}
+
+/// Plays a recording, and checks that every output stays off and that the state changes at the
+/// expected times, in seconds. `END` is when the recorder stopped, which closes the pages.
+fn check(name: &str, expected: &[(f64, State)]) {
+    let (changes, capture, ending) = play_all(&recording(name));
+
+    assert_eq!(ending, Ending::Complete);
+    for (at, frame) in &capture.frames {
+        assert_eq!(*frame, OFF, "at {at:?}");
+    }
+
+    let end = capture.frames.last().unwrap().0.as_millis();
+    let changes: Vec<_> = changes
+        .iter()
+        .enumerate()
+        .filter(|&(index, &(at, state))| {
+            let lasted = changes.get(index + 1).map(|(next, _)| next - at);
+            state == Driving || lasted.is_none_or(|lasted| lasted > SETTLING_MS)
+        })
+        .map(|(_, &(at, state))| (at as f64 / 1000.0, state))
+        .collect();
+    let end = end as f64 / 1000.0;
+    let matches = changes.len() == expected.len()
+        && changes.iter().zip(expected).all(|(change, expected)| {
+            change.1 == expected.1 && (change.0 - expected.0.min(end)).abs() <= TOLERANCE
+        });
+    assert!(
+        matches,
+        "expected {expected:?}\n but got {changes:?}\n and the recording ends at {end}"
+    );
+}
+
+const END: f64 = f64::INFINITY;
+
+macro_rules! timelines {
+    ($($test:ident: $name:literal, $expected:expr;)*) => {
+        $(
+            #[test]
+            fn $test() {
+                check($name, &$expected);
+            }
+        )*
+    };
+}
+
+const DRIVING_THROUGHOUT: [(f64, State); 2] = [(0.0, Driving), (END, Idle)];
+
+timelines! {
+    amg_abs_off: "amg-abs-off-20261214-162127", DRIVING_THROUGHOUT;
+    amg_abs_on: "amg-abs-on-20261214-161929", DRIVING_THROUGHOUT;
+    amg_collision_heavy: "amg-collision-heavy-20261214-183306", DRIVING_THROUGHOUT;
+    amg_collision_no_damage: "amg-collision-no-damage-20261214-183533", DRIVING_THROUGHOUT;
+    amg_gears: "amg-gears-20261214-182227", DRIVING_THROUGHOUT;
+    amg_idle: "amg-idle-20261214-161113", DRIVING_THROUGHOUT;
+    amg_kerbs_left: "amg-kerbs-left-20261214-163807", DRIVING_THROUGHOUT;
+    amg_kerbs_no_vibration: "amg-kerbs-no-vibration-20261214-164809", DRIVING_THROUGHOUT;
+    amg_kerbs_right: "amg-kerbs-right-20261214-164300", DRIVING_THROUGHOUT;
+    amg_lap: "amg-lap-20261214-161346", DRIVING_THROUGHOUT;
+    amg_tc_off: "amg-tc-off-20261214-162708", DRIVING_THROUGHOUT;
+    amg_tc_on: "amg-tc-on-20261214-162422", DRIVING_THROUGHOUT;
+    caterham: "caterham-20261214-193337", DRIVING_THROUGHOUT;
+    i30n_aids_off: "i30n-20261214-185843", DRIVING_THROUGHOUT;
+    i30n_aids_on: "i30n-20261214-200027", DRIVING_THROUGHOUT;
+    junior: "junior-20261214-192239", DRIVING_THROUGHOUT;
+    rs3: "rs3-20261214-190948", DRIVING_THROUGHOUT;
+
+    amg_replay: "amg-replay-20261214-184416", [(0.0, Idle)];
+    amg_collision_light: "amg-collision-light-20261214-183145", [(0.0, Driving), (63.1, Idle)];
+    amg_pause: "amg-pause-20261214-183822", [
+        (0.0, Driving),
+        (10.9, Idle),
+        (22.3, Resuming),
+        (24.3, Driving),
+        (65.1, Idle),
+    ];
+    amg_slide: "amg-slide-20261214-180506", [
+        (0.0, Driving),
+        (164.8, Idle),
+        (178.0, Resuming),
+        (180.0, Driving),
+        (END, Idle),
+    ];
+    pilot: "pilot-20261214-155421", [
+        (0.0, Driving),
+        (29.1, Idle),
+        (41.9, Resuming),
+        (43.9, Driving),
+        (115.7, Idle),
+        (123.7, Resuming),
+        (125.7, Driving),
+        (129.8, Idle),
+    ];
+
+    // The counter stalls a few times in the first two seconds after a session loads.
+    amg_quit: "amg-quit-20261214-184610", [
+        (0.0, Idle),
+        (53.0, Driving),
+        (53.3, Resuming),
+        (53.7, Driving),
+        (54.3, Resuming),
+        (54.4, Driving),
+        (98.8, Idle),
+    ];
+    // ACE hangs at 101.3, with its status still live until its process ends at 115.7.
+    amg_kill: "amg-kill-20261214-185002", [
+        (0.0, Idle),
+        (49.0, Driving),
+        (49.4, Resuming),
+        (49.8, Driving),
+        (50.4, Resuming),
+        (50.6, Driving),
+        (101.4, Resuming),
+        (104.3, Idle),
+    ];
+}
+
+/// Checks that gear, rpm and `currentMaxRpm` are back each time a resume turns into Driving.
+fn check_resumes(name: &str, expected: usize) {
+    let path = recording(name);
+    let (changes, ..) = play_all(&path);
+    let resumed: Vec<_> = changes
+        .windows(3)
+        .filter(
+            |states| matches!(states, [(paused, Idle), (_, Resuming), (_, Driving)] if *paused > 0),
+        )
+        .map(|states| Duration::from_millis(states[2].0 as u64))
+        .collect();
+    assert_eq!(resumed.len(), expected, "{changes:?}");
+
+    let mut records = Recording::open(&path).unwrap();
+    let mut next = records.next_record().unwrap();
+    let mut physics = Vec::new();
+    for at in resumed {
+        while let Some(record) = next.take_if(|record| record.at <= at) {
+            if let Content::Page(PageKind::Physics, page) = record.content {
+                physics = page;
+            }
+            next = records.next_record().unwrap();
+        }
+        for (field, offset) in [("gear", 16), ("rpms", 20), ("currentMaxRpm", 588)] {
+            let value = i32::from_le_bytes(physics[offset..offset + 4].try_into().unwrap());
+            assert!(
+                value > 0,
+                "{field} is {value} when Driving starts at {at:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn no_resume_is_driving_before_its_values_are_back() {
+    check_resumes("amg-pause-20261214-183822", 1);
+    check_resumes("amg-slide-20261214-180506", 1);
+    check_resumes("pilot-20261214-155421", 2);
+}

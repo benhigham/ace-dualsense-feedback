@@ -1,24 +1,30 @@
 #!/usr/bin/env bash
-# Downloads the recording the tests play into recordings/, and checks it against the release's
-# checksums. Does nothing if it's already there and intact.
+# Downloads the 24 recordings the tests play into recordings/ (about 960 MB), and checks them
+# against the release's checksums. Only downloads the ones that are missing or damaged.
 set -euo pipefail
 
 release=https://github.com/benhigham/ace-dualsense-feedback/releases/download/recordings-ace-0.10.1
-recording=amg-collision-light-20261214-183145.acetrec
 
 mkdir -p "$(dirname "$0")/../recordings"
 cd "$(dirname "$0")/../recordings"
 
-download() {
-  curl --fail --location --no-progress-meter --retry 3 --output "$1" "$release/$1"
-}
-
-check() {
-  grep --fixed-strings "  $recording" SHA256SUMS | sha256sum --check "$@"
-}
-
-if ! check --status 2> /dev/null; then
-  download SHA256SUMS
-  download "$recording"
-  check
+if [[ ! -s SHA256SUMS ]]; then
+  # Moved into place once complete, so an interrupted download can't leave a shorter list behind.
+  curl --fail --location --no-progress-meter --retry 3 --output SHA256SUMS.part "$release/SHA256SUMS"
+  mv SHA256SUMS.part SHA256SUMS
 fi
+
+urls=()
+while read -r sum name; do
+  if ! sha256sum --check --status <<< "$sum  $name" 2> /dev/null; then
+    urls+=("$release/$name")
+  fi
+done < SHA256SUMS
+
+if ((${#urls[@]})); then
+  echo "Downloading ${#urls[@]} recordings..."
+  curl --fail --location --no-progress-meter --retry 3 --parallel --parallel-max 6 \
+    --remote-name-all "${urls[@]}"
+fi
+sha256sum --check --strict --quiet SHA256SUMS
+echo "All recordings are in place."
