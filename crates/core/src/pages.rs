@@ -21,7 +21,7 @@ impl Pages<'_> {
     }
 
     /// The physics page's packet counter, which ACE moves on with every physics frame.
-    pub(crate) fn counter(&self) -> Option<i32> {
+    pub fn counter(&self) -> Option<i32> {
         int(self.physics?, 0)
     }
 }

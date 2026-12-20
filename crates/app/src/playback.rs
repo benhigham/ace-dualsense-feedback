@@ -4,13 +4,11 @@ use std::io::{self, ErrorKind};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use feedback_core::{Core, Pages, Settings, Status};
+use feedback_core::{Core, Settings, Status};
 
 use crate::capture::Capture;
 use crate::recording::{Content, PageKind, Recording};
-
-/// About how often the controller reports, which sets the pace in live use.
-const STEP: Duration = Duration::from_millis(4);
+use crate::telemetry::{Latest, STEP};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Speed {
@@ -25,15 +23,6 @@ pub enum Ending {
     Complete,
     /// The end of the file is missing, so the drive went on for longer.
     CutOff,
-}
-
-/// The latest telemetry in the recording so far.
-#[derive(Default)]
-struct Latest {
-    ace_running: bool,
-    physics: Option<Vec<u8>>,
-    graphics: Option<Vec<u8>>,
-    static_page: Option<Vec<u8>>,
 }
 
 impl Latest {
@@ -52,15 +41,6 @@ impl Latest {
             PageKind::Physics => &mut self.physics,
             PageKind::Graphics => &mut self.graphics,
             PageKind::Static => &mut self.static_page,
-        }
-    }
-
-    fn pages(&self) -> Pages<'_> {
-        Pages {
-            ace_running: self.ace_running,
-            physics: self.physics.as_deref(),
-            graphics: self.graphics.as_deref(),
-            static_page: self.static_page.as_deref(),
         }
     }
 }

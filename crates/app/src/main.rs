@@ -1,24 +1,36 @@
 use std::env;
 use std::ffi::OsString;
 use std::io;
+#[cfg(windows)]
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use ace_dualsense_feedback::capture::Capture;
+#[cfg(windows)]
+use ace_dualsense_feedback::live;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recording::Recording;
+#[cfg(windows)]
+use feedback_core::State;
 
 const USAGE: &str = "\
-Usage: ace-dualsense-feedback --play <file> [--to capture] [--speed 1|max]
+Usage: ace-dualsense-feedback [--play <file> [--to capture] [--speed 1|max]]
+
+Without options, it reads live telemetry from ACE, which only works on Windows.
 
   --play <file>    Play a recording as if ACE were running
   --to capture     Send the controller frames to the capture connection (the default)
   --speed 1|max    Play in real time (the default), or as fast as possible";
 
-struct Args {
-    play: PathBuf,
-    speed: Speed,
+enum Args {
+    #[cfg(windows)]
+    Live,
+    Play {
+        path: PathBuf,
+        speed: Speed,
+    },
 }
 
 fn main() -> ExitCode {
@@ -29,16 +41,28 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(&args.play, args.speed) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("Can't play {}: {error}", args.play.display());
-            ExitCode::FAILURE
+    match args {
+        #[cfg(windows)]
+        Args::Live => {
+            follow_ace();
+            ExitCode::SUCCESS
         }
+        Args::Play { path, speed } => match play_recording(&path, speed) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Can't play {}: {error}", path.display());
+                ExitCode::FAILURE
+            }
+        },
     }
 }
 
-fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
+fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
+    let mut args = args.peekable();
+    #[cfg(windows)]
+    if args.peek().is_none() {
+        return Ok(Args::Live);
+    }
     let mut play = None;
     let mut speed = Speed::Real;
     while let Some(flag) = args.next() {
@@ -60,11 +84,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             _ => return Err(format!("Unknown option: {flag}")),
         }
     }
-    let play = play.ok_or("--play is missing")?;
-    Ok(Args { play, speed })
+    let path = play.ok_or("--play is missing")?;
+    Ok(Args::Play { path, speed })
 }
 
-fn run(path: &Path, speed: Speed) -> io::Result<()> {
+fn play_recording(path: &Path, speed: Speed) -> io::Result<()> {
     let recording = Recording::open(path)?;
     let mut capture = Capture::default();
     let ending = play(recording, speed, &mut capture, |at, status| {
@@ -83,6 +107,34 @@ fn run(path: &Path, speed: Speed) -> io::Result<()> {
         );
     }
     Ok(())
+}
+
+/// Prints each change of state, and how well the loop kept time after each drive. Runs until the
+/// window is closed or Ctrl+C is pressed.
+#[cfg(windows)]
+fn follow_ace() {
+    println!("Reading live telemetry from ACE. Press Ctrl+C to stop.");
+    let mut shown = None;
+    live::run(|step| {
+        let state = step.status.state;
+        if shown != Some(state) {
+            println!("{}  {state:?}", seconds(step.at));
+            if state == State::Idle && shown.is_some() {
+                let drive = step.drive;
+                println!(
+                    "Drive lasted {:.1} s: {} steps, longest gap {:.1} ms, {} late, \
+                     {} physics frames read",
+                    drive.lasted.as_secs_f64(),
+                    drive.steps,
+                    drive.longest_gap.as_secs_f64() * 1000.0,
+                    drive.late,
+                    drive.physics_frames
+                );
+            }
+            shown = Some(state);
+        }
+        ControlFlow::Continue(())
+    });
 }
 
 fn seconds(time: Duration) -> String {

@@ -106,14 +106,17 @@ fn says_when_a_file_cannot_be_read() {
 
 #[test]
 fn explains_itself_when_the_arguments_are_wrong() {
-    let bad: [&[&str]; 6] = [
-        &[],
+    let mut bad: Vec<&[&str]> = vec![
         &["--play"],
         &["--to", "capture"],
         &["--play", "x", "--to", "usb"],
         &["--play", "x", "--speed", "2"],
         &["--wat"],
     ];
+    // On Windows, this reads live telemetry.
+    if !cfg!(windows) {
+        bad.push(&[]);
+    }
     for args in bad {
         let output = app(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
