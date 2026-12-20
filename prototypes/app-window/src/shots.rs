@@ -82,9 +82,11 @@ fn wide(name: &str, e: Option<usize>, s: Option<usize>, secs: f32) {
         a.d.wide = true;
         if let Some(e) = e {
             a.d.open(e);
+            a.core.explain = Some((e, 4.min(EFFECTS[e].params.len() - 1)));
         }
         if let Some(s) = s {
             a.d.c.scenario = s;
+            a.d.test = true;
             a.core.toggle(What::Scenario(s), true);
         }
     });
@@ -106,5 +108,32 @@ fn d_wide() {
     wide("3w-abs", Some(ABS), Some(0), 4.0);
     wide("3w-hit", Some(HIT), Some(8), 5.2);
     wide("3w-lights", Some(LIGHTS), None, 1.0);
-    wide("3w-spin", Some(SPIN), None, 0.1);
+    wide("3w-spin", Some(SPIN), None, 1.0);
+    wide("3w-brake", Some(BRAKE_W), None, 1.0);
+    wide("3w-rear", Some(REAR), None, 1.0);
+    wide("3w-kerbs", Some(KERBS), Some(5), 4.4);
+}
+
+#[test]
+fn d_popover() {
+    let mut app = App::new(3);
+    app.d.open(ABS);
+    let mut themed = false;
+    let mut h = Harness::builder().with_size(vec2(1000.0, 760.0)).with_pixels_per_point(1.0).with_step_dt(1.0 / 30.0).with_accessibility_check(false).wgpu().build_ui(move |ui| {
+        if !themed {
+            theme(ui.ctx());
+            themed = true;
+        }
+        app.show(ui);
+    });
+    h.run_steps(40);
+    let p = pos2(350.0, 538.0); // Duty cycle
+    h.hover_at(p);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+    h.run_steps(6);
+    h.render().unwrap().save("target/shots/3-popover.png").unwrap();
 }

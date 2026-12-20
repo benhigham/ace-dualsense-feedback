@@ -87,17 +87,28 @@ pub fn dot(ui: &mut Ui, c: Color32) {
 
 /// Slider with a notch at the preset's original value, a number that can be typed, and an undo.
 /// With the slider selected, arrow keys move one step.
-pub fn value(ui: &mut Ui, v: &mut f32, orig: Option<f32>, min: f32, max: f32, step: f32, unit: &str, label: &str, label_w: f32) {
+pub fn value(ui: &mut Ui, v: &mut f32, orig: Option<f32>, min: f32, max: f32, step: f32, unit: &str, label: &str, label_w: f32) -> (bool, Option<Response>) {
     ui.push_id(label, |ui| {
     ui.horizontal(|ui| {
+        let mut touched = false;
+        let mut about = None;
         let changed = orig.is_some_and(|o| (o - *v).abs() > step * 0.01);
         if label_w > 0.0 {
-            let (r, _) = ui.allocate_exact_size(vec2(label_w, 20.0), Sense::hover());
-            ui.painter().with_clip_rect(r).text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(14.0), TEXT);
+            let (r, resp) = ui.allocate_exact_size(vec2(label_w, 20.0), if orig.is_some() { Sense::click() } else { Sense::hover() });
+            let t = ui.painter().with_clip_rect(r).text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(14.0), TEXT);
+            if orig.is_some() {
+                let hot = resp.hovered() || resp.has_focus();
+                let c = pos2(t.right() + 12.0, r.center().y);
+                ui.painter().circle_stroke(c, 6.5, Stroke::new(1.0, if hot { ACCENT } else { LINE }));
+                ui.painter().text(c, Align2::CENTER_CENTER, "?", FontId::proportional(10.0), if hot { ACCENT } else { WEAK });
+                touched |= resp.clicked();
+                about = Some(resp.on_hover_cursor(CursorIcon::PointingHand));
+            }
         }
         let undo_w = if orig.is_some() { 24.0 } else { 0.0 };
         ui.spacing_mut().slider_width = (ui.available_width() - 74.0 - undo_w - 16.0).max(60.0);
         let s = ui.add(Slider::new(v, min..=max).step_by(step as f64).show_value(false));
+        touched |= s.changed() || s.drag_started();
         if let Some(o) = orig {
             let rad = s.rect.height() / 2.5;
             let x = remap_clamp(o, min..=max, s.rect.left() + rad..=s.rect.right() - rad);
@@ -109,7 +120,8 @@ pub fn value(ui: &mut Ui, v: &mut f32, orig: Option<f32>, min: f32, max: f32, st
         let mut d = DragValue::new(v).range(min..=max).speed(step as f64 * 0.25).fixed_decimals(dec);
         let short = unit.split(' ').next().unwrap_or("");
         d = if unit == "×" { d.prefix("×") } else { d.suffix(format!(" {short}")) };
-        ui.add_sized([70.0, 22.0], d).on_hover_text(if unit.contains(' ') { unit } else { "Drag, or click to type" });
+        let n = ui.add_sized([70.0, 22.0], d).on_hover_text(if unit.contains(' ') { unit } else { "Drag, or click to type" });
+        touched |= n.changed() || n.gained_focus();
         if let Some(o) = orig {
             if changed {
                 if ui.add_sized([20.0, 20.0], Button::new(RichText::new("⟲").color(AMBER)).frame(false)).on_hover_text("Back to the preset's value").clicked() {
@@ -119,12 +131,14 @@ pub fn value(ui: &mut Ui, v: &mut f32, orig: Option<f32>, min: f32, max: f32, st
                 ui.add_space(20.0);
             }
         }
-    });
-    });
+        (touched, about)
+    }).inner
+    }).inner
 }
 
 /// The settings of one effect: the main ones, or the fine tuning.
 pub fn params(ui: &mut Ui, core: &mut Core, e: usize, main: bool, label_w: f32) {
+    let mut abouts = vec![];
     let haptics = core.haptics;
     let pr = &mut core.presets[core.cur];
     let style = pr.now.style[e];
@@ -135,9 +149,22 @@ pub fn params(ui: &mut Ui, core: &mut Core, e: usize, main: bool, label_w: f32) 
         if e == LIGHTS && i == 3 {
             continue; // Drawn with the learned shift point.
         }
-        value(ui, &mut pr.now.vals[e][i], Some(pr.orig.vals[e][i]), p.min, p.max, p.step, p.unit, p.label, label_w);
+        let (touched, about) = value(ui, &mut pr.now.vals[e][i], Some(pr.orig.vals[e][i]), p.min, p.max, p.step, p.unit, p.label, label_w);
+        if touched {
+            core.explain = Some((e, i));
+        }
+        abouts.extend(about.map(|r| (r, i)));
         if p.tone {
             tone_hint(ui, pr.now.vals[e][i], label_w);
+        }
+    }
+    // Beside the settings when there is room, otherwise over them.
+    if !core.wide {
+        for (r, i) in abouts {
+            Popup::from_toggle_button_response(&r).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                ui.set_width(350.0);
+                crate::explain::explain(ui, core, e, i);
+            });
         }
     }
 }
@@ -177,7 +204,7 @@ pub fn style_picker(ui: &mut Ui, core: &mut Core, e: usize) {
         }
     });
     if let Some(f) = core.fallback(e) {
-        ui.label(RichText::new(format!("You'll feel {f} instead, because detailed trigger pulses are off in the settings.")).color(AMBER).size(12.0));
+        ui.label(RichText::new(format!("You'll feel {f} instead, because the pulsed force mode is off in the settings.")).color(AMBER).size(12.0));
     }
 }
 
@@ -359,19 +386,19 @@ pub fn settings(ui: &mut Ui, core: &mut Core) {
         ui.add_space(10.0);
         ui.label(strong(t));
     };
-    head(ui, "Vibration");
+    head(ui, "Grips");
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut core.haptics, true, "Detailed");
-        ui.selectable_value(&mut core.haptics, false, "Basic");
+        ui.selectable_value(&mut core.haptics, true, "Haptics");
+        ui.selectable_value(&mut core.haptics, false, "Rumble");
     });
-    ui.label(weak("Detailed lets you tell a kerb from gravel. Choose Basic if you don't feel anything."));
+    ui.label(weak("Haptics are detailed enough to tell a kerb from gravel. Rumble is the simpler vibration of older controllers. Try it if you don't feel anything."));
     if core.haptics {
-        ui.checkbox(&mut core.exclusive, "Fastest response");
-        ui.label(weak("Turn this off if you plug headphones into the controller. Vibration will arrive slightly later."));
+        ui.checkbox(&mut core.exclusive, "Exclusive audio mode");
+        ui.label(weak("Haptics travel as sound. This gives the app the controller's sound device to itself, so you feel things sooner. Turn it off to use headphones plugged into the controller."));
     }
     head(ui, "Triggers");
-    ui.checkbox(&mut core.force, "Detailed trigger pulses");
-    ui.label(weak("Turn this off if a trigger goes loose when ABS or traction control should be pulsing."));
+    ui.checkbox(&mut core.force, "Pulsed force mode");
+    ui.label(weak("Lets the triggers pulse without going loose. Sony doesn't document it, so an update could remove it. Turn it off if a trigger goes loose when it should pulse."));
     if ui.add_enabled(core.no_test().is_none(), Button::new("Check my controller…")).clicked() {
         core.dialog = Some(Dialog::ForceTest(0.0));
         core.held = [0.0; 2];
@@ -434,10 +461,10 @@ pub fn dialogs(ctx: &Context, core: &mut Core) {
                     ui.label("Keep it there. You should feel it pulsing.");
                     ui.add(ProgressBar::new((*t - 2.0) / 3.0).desired_height(8.0));
                 } else if core.firmware_has_force {
-                    ui.label(RichText::new("✔ Your controller supports detailed pulses.").color(GREEN));
+                    ui.label(RichText::new("✔ Your controller supports the pulsed force mode.").color(GREEN));
                 } else {
                     ui.label(RichText::new("The trigger didn't move.").color(AMBER));
-                    ui.label("Try again with a lighter touch. If it still doesn't move, your controller doesn't support detailed pulses.");
+                    ui.label("Try again with a lighter touch. If it still doesn't move, your controller doesn't support this mode.");
                 }
             }
         }
@@ -472,7 +499,7 @@ pub fn dialogs(ctx: &Context, core: &mut Core) {
             Dialog::Imported => keep = !ui.button("OK").clicked(),
             Dialog::ForceTest(t) => {
                 if *t > 5.0 && !core.firmware_has_force {
-                    if ui.button("Turn detailed pulses off").clicked() {
+                    if ui.button("Turn pulsed force mode off").clicked() {
                         core.force = false;
                         keep = false;
                     }

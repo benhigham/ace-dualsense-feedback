@@ -14,7 +14,7 @@ pub enum Output {
 pub const OUTPUTS: [(Output, &str); 4] = [
     (Output::Brake, "Brake trigger"),
     (Output::Throttle, "Throttle trigger"),
-    (Output::Grips, "Vibration"),
+    (Output::Grips, "Haptics"),
     (Output::Lightbar, "Light"),
 ];
 
@@ -35,14 +35,14 @@ impl Style {
     pub fn name(self) -> &'static str {
         match self {
             Style::Pulse => "Pulse",
-            Style::Burst => "Short buzzes",
-            Style::Vibration => "Steady buzz",
-            Style::Drop => "Go loose",
-            Style::Ace => "From the game",
-            Style::Ours => "From this app",
+            Style::Burst => "Burst",
+            Style::Vibration => "Vibration",
+            Style::Drop => "Resistance drop",
+            Style::Ace => "ACE",
+            Style::Ours => "App",
             Style::Both => "Both",
-            Style::Build => "Builds to the redline",
-            Style::Hum => "Always humming",
+            Style::Build => "Build",
+            Style::Hum => "Constant",
             Style::One => "",
         }
     }
@@ -147,7 +147,7 @@ pub const GAINS: [(&str, &str); 5] = [
     ("Brake resistance", "How hard the brake trigger pushes back"),
     ("Throttle resistance", "How hard the throttle trigger pushes back"),
     ("Trigger effects", "Feel ABS, locked wheels, wheelspin and more in the triggers"),
-    ("Vibration", "Feel the road, kerbs, slides and crashes in your hands"),
+    ("Haptics", "Feel the road, kerbs, slides and crashes in your hands"),
     ("Shift lights", "How bright the controller's light is"),
 ];
 
@@ -158,34 +158,34 @@ fn event(catch: [f32; 4], letgo: [f32; 4], hz: f32, caught: f32, fade: [f32; 2],
     const D: &[Style] = &[Style::Drop];
     const RATE: &[Style] = &[Style::Pulse, Style::Burst];
     let mut v = vec![
-        p("Strength", "%", 0.0, 100.0, catch).main().when(When::In(P)),
-        p("Strength", "%", 0.0, 100.0, vib).main().when(When::In(B)),
-        p("Strength", "%", 0.0, 100.0, vib).main().when(When::In(V)),
-        p("How loose it goes", "%", 0.0, 100.0, same(100.0)).main().when(When::In(D)),
-        p("Softness between beats", "%", 0.0, 100.0, letgo).when(When::In(P)),
+        p("Pulse force", "%", 0.0, 100.0, catch).main().when(When::In(P)),
+        p("Burst amplitude", "%", 0.0, 100.0, vib).main().when(When::In(B)),
+        p("Amplitude", "%", 0.0, 100.0, vib).main().when(When::In(V)),
+        p("Drop depth", "%", 0.0, 100.0, same(100.0)).main().when(When::In(D)),
+        p("Pulse depth", "%", 0.0, 100.0, letgo).when(When::In(P)),
     ];
     if hz > 0.0 {
-        v.push(p("Beats per second", "", 2.0, 40.0, same(hz)).when(When::In(RATE)));
-        v.push(p("Length of each beat", "%", 10.0, 90.0, same(caught)).when(When::In(P)));
-        v.push(p("Buzz pitch", "Hz", 1.0, 100.0, same(40.0)).when(When::In(V)));
+        v.push(p("Pulse frequency", "Hz", 2.0, 40.0, same(hz)).when(When::In(RATE)));
+        v.push(p("Duty cycle", "%", 10.0, 90.0, same(caught)).when(When::In(P)));
+        v.push(p("Frequency", "Hz", 1.0, 100.0, same(40.0)).when(When::In(V)));
     }
-    v.push(p("Length of each buzz", "ms", 5.0, 60.0, same(20.0)).when(When::In(B)));
-    v.push(p("Buzz pitch", "Hz", 10.0, 200.0, same(60.0)).when(When::In(B)));
-    v.push(p("Fade in", "ms", 0.0, 300.0, same(fade[0])));
-    v.push(p("Fade out", "ms", 0.0, 500.0, same(fade[1])));
+    v.push(p("Burst duration", "ms", 5.0, 60.0, same(20.0)).when(When::In(B)));
+    v.push(p("Burst frequency", "Hz", 10.0, 200.0, same(60.0)).when(When::In(B)));
+    v.push(p("Attack", "ms", 0.0, 300.0, same(fade[0])));
+    v.push(p("Release", "ms", 0.0, 500.0, same(fade[1])));
     if let Some([a, b]) = slip {
-        v.push(p("Starts at", "% tyre slip", 0.0, 100.0, same(a)));
-        v.push(p("Strongest at", "% tyre slip", 0.0, 150.0, same(b)));
+        v.push(p("Slip threshold", "% tyre slip", 0.0, 100.0, same(a)));
+        v.push(p("Full-strength slip", "% tyre slip", 0.0, 150.0, same(b)));
     }
     v
 }
 
 fn weight(start: [f32; 4], wall: [f32; 4], at: f32, end: [f32; 4]) -> Vec<Param> {
     vec![
-        p("Start of the press", "%", 0.0, 100.0, start),
-        p("Before the firm part", "%", 0.0, 100.0, wall),
-        p("Firm part starts", "% of travel", 10.0, 95.0, same(at)),
-        p("Fully pressed", "%", 0.0, 100.0, end),
+        p("Initial force", "%", 0.0, 100.0, start),
+        p("Force at the wall", "%", 0.0, 100.0, wall),
+        p("Wall position", "% of travel", 10.0, 95.0, same(at)),
+        p("End force", "%", 0.0, 100.0, end),
     ]
 }
 
@@ -204,9 +204,9 @@ pub static EFFECTS: LazyLock<Vec<Effect>> = LazyLock::new(|| {
     let wave = |ace: [f32; 4], ours: f32, r: f32, hz: f32| {
         vec![
             p("Strength", "%", 0.0, 200.0, ace.map(|v| v * 100.0)).main().when(When::HapticsIn(ACEW)),
-            p("App strength", "%", 0.0, 100.0, same(ours)).main().when(When::HapticsIn(OURW)),
+            p("App amplitude", "%", 0.0, 100.0, same(ours)).main().when(When::HapticsIn(OURW)),
             p("Strength", "%", 0.0, 100.0, same(r)).step(0.5).main().when(When::Rumble),
-            p("Pitch", "Hz", 20.0, 250.0, same(hz)).tone().when(When::HapticsIn(OURW)),
+            p("Frequency", "Hz", 20.0, 250.0, same(hz)).tone().when(When::HapticsIn(OURW)),
         ]
     };
     let mut fx = vec![];
@@ -218,7 +218,7 @@ pub static EFFECTS: LazyLock<Vec<Effect>> = LazyLock::new(|| {
         weight([35., 20., 30., 35.], [75., 45., 60., 75.], 85., [100., 65., 80., 100.]));
     add("ABS", Output::Brake, 2, "When the car's ABS steps in to stop the wheels locking.", trig, [Pulse; 4], on,
         event([80., 55., 65., 95.], [80., 60., 60., 90.], 16., 40., [30., 100.], None, [80., 55., 65., 95.]));
-    add("Locked wheel", Output::Brake, 2, "When you brake too hard and a wheel stops turning.", trig_drop, [Pulse, Pulse, Drop, Vibration], on,
+    add("Wheel lock", Output::Brake, 2, "When you brake too hard and a wheel stops turning.", trig_drop, [Pulse, Pulse, Drop, Vibration], on,
         event([80., 60., 80., 95.], [85., 70., 85., 90.], 8., 40., [50., 135.], Some([30., 80.]), [80., 60., 80., 90.]));
     add("Throttle resistance", Output::Throttle, 1, "How hard the throttle pushes back as you press.", &[], [One; 4], on,
         weight([20., 10., 10., 20.], [45., 30., 30., 45.], 90., [60., 40., 40., 60.]));
@@ -231,44 +231,44 @@ pub static EFFECTS: LazyLock<Vec<Effect>> = LazyLock::new(|| {
     add("Kerbs", Output::Grips, 3, "When you run over a kerb. You feel it on the side that's touching.", waves, [Ace; 4], on, wave([1.12, 1.12, 1.12, 1.40], 80., 64., 80.));
     add("Road surface", Output::Grips, 3, "Bumps and texture in the road, all the time.", waves, [Ace; 4], on, wave([0.48, 0.48, 0.48, 0.60], 40., 4., 90.));
     let mut v = level([72., 72., 72., 90.], 64.);
-    v.push(p("Pitch", "Hz", 20., 250., same(58.)).tone().when(When::Haptics));
-    v.push(p("Distance between bumps", "m", 0.3, 5.0, same(1.4)).when(When::Haptics));
-    add("Grass and gravel", Output::Grips, 3, "When your wheels leave the track.", &[], [One; 4], on, v);
+    v.push(p("Frequency", "Hz", 20., 250., same(58.)).tone().when(When::Haptics));
+    v.push(p("Bump spacing", "m", 0.3, 5.0, same(1.4)).when(When::Haptics));
+    add("Off track", Output::Grips, 3, "When your wheels are on grass or gravel.", &[], [One; 4], on, v);
     let mut v = level([36., 36., 36., 45.], 32.);
-    v.push(p("Pitch", "Hz", 20., 250., same(170.)).tone().when(When::Haptics));
-    v.push(p("Flutter", "Hz", 5., 60., same(32.)).when(When::Haptics));
-    v.push(p("Starts at", "% of the tyres' grip", 50., 150., same(80.)));
-    v.push(p("Strongest at", "% of the tyres' grip", 60., 250., same(115.)));
-    add("Front tyres sliding", Output::Grips, 3, "When the car won't turn as much as you ask (understeer).", &[], [One; 4], on, v);
+    v.push(p("Frequency", "Hz", 20., 250., same(170.)).tone().when(When::Haptics));
+    v.push(p("Modulation", "Hz", 5., 60., same(32.)).when(When::Haptics));
+    v.push(p("Slide threshold", "% of the tyres' grip", 50., 150., same(80.)));
+    v.push(p("Full-strength slide", "% of the tyres' grip", 60., 250., same(115.)));
+    add("Understeer", Output::Grips, 3, "When the car won't turn as much as you ask, because the front tyres are sliding.", &[], [One; 4], on, v);
     let mut v = level([64., 64., 64., 80.], 48.);
-    v.push(p("Pitch", "Hz", 20., 250., same(58.)).tone().when(When::Haptics));
-    v.push(p("Throb", "Hz", 2., 30., same(9.)).when(When::Haptics));
-    v.push(p("Starts at", "% of the tyres' grip", 50., 150., same(80.)));
-    v.push(p("Strongest at", "% of the tyres' grip", 60., 250., same(200.)));
-    add("Rear tyres sliding", Output::Grips, 3, "When the back of the car steps out (oversteer).", &[], [One; 4], on, v);
+    v.push(p("Frequency", "Hz", 20., 250., same(58.)).tone().when(When::Haptics));
+    v.push(p("Modulation", "Hz", 2., 30., same(9.)).when(When::Haptics));
+    v.push(p("Slide threshold", "% of the tyres' grip", 50., 150., same(80.)));
+    v.push(p("Full-strength slide", "% of the tyres' grip", 60., 250., same(200.)));
+    add("Oversteer", Output::Grips, 3, "When the back of the car steps out, because the rear tyres are sliding.", &[], [One; 4], on, v);
     let mut v = level([72., 72., 72., 90.], 64.);
-    v.push(p("Downshift strength", "% of an upshift", 0., 150., same(60.)));
-    v.push(p("Pitch", "Hz", 20., 250., same(62.)).tone().when(When::Haptics));
-    v.push(p("Length", "ms", 20., 200., same(70.)).when(When::Haptics));
-    v.push(p("Length", "ms", 20., 200., same(40.)).when(When::Rumble));
+    v.push(p("Downshift ratio", "% of an upshift", 0., 150., same(60.)));
+    v.push(p("Frequency", "Hz", 20., 250., same(62.)).tone().when(When::Haptics));
+    v.push(p("Duration", "ms", 20., 200., same(70.)).when(When::Haptics));
+    v.push(p("Duration", "ms", 20., 200., same(40.)).when(When::Rumble));
     add("Gear shifts", Output::Grips, 3, "A clunk each time you change gear.", &[], [One; 4], on, v);
     let mut v = level([80., 80., 80., 100.], 80.);
-    v.push(p("Pitch", "Hz", 20., 250., same(60.)).tone().when(When::Haptics));
-    v.push(p("Longest crash", "ms", 100., 1200., same(700.)).when(When::Haptics));
-    v.push(p("Longest crash", "ms", 100., 1200., same(600.)).when(When::Rumble));
-    v.push(p("Strongest at", "km/h of impact", 5., 70., same(32.)));
-    add("Crashes", Output::Grips, 3, "When you hit something. Harder hits feel stronger.", &[], [One; 4], on, v);
-    add("High revs", Output::Grips, 3, "A faint hum that grows as you near the redline.", &[Build, Hum], [Build; 4], on, vec![
+    v.push(p("Frequency", "Hz", 20., 250., same(60.)).tone().when(When::Haptics));
+    v.push(p("Maximum duration", "ms", 100., 1200., same(700.)).when(When::Haptics));
+    v.push(p("Maximum duration", "ms", 100., 1200., same(600.)).when(When::Rumble));
+    v.push(p("Full-strength impact", "km/h of impact", 5., 70., same(32.)));
+    add("Collisions", Output::Grips, 3, "When you hit something. Harder hits feel stronger.", &[], [One; 4], on, v);
+    add("Engine", Output::Grips, 3, "A faint hum that grows as you near the redline.", &[Build, Hum], [Build; 4], on, vec![
         p("Strength", "%", 0.0, 20.0, same(2.4)).main().when(When::Haptics),
         p("Strength", "%", 0.0, 20.0, same(0.0)).main().when(When::Rumble),
-        p("Pitch at the redline", "Hz", 20., 250., same(115.)).tone().when(When::Haptics),
-        p("Starts at", "% of redline", 0., 100., same(75.)).when(When::In(&[Style::Build])),
+        p("Frequency at redline", "Hz", 20., 250., same(115.)).tone().when(When::Haptics),
+        p("Rev threshold", "% of redline", 0., 100., same(75.)).when(When::In(&[Style::Build])),
     ]);
     add("Shift lights", Output::Lightbar, 4, "The controller's light changes colour as revs rise, then flashes when it's time to shift.", &[], [One; 4], on, vec![
         p("Green from", "% of redline", 40., 100., same(75.)),
         p("Yellow from", "% of redline", 40., 100., same(85.)),
         p("Red from", "% of redline", 40., 100., same(92.)),
-        p("Flash at", "% of redline", 80., 100., same(95.)),
+        p("Shift point", "% of redline", 80., 100., same(95.)),
     ]);
     fx
 });

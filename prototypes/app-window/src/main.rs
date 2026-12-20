@@ -9,6 +9,8 @@ mod b;
 mod c;
 mod core;
 mod d;
+mod draw;
+mod explain;
 mod model;
 mod widgets;
 
@@ -108,7 +110,7 @@ impl App {
                 });
                 ui.checkbox(&mut self.core.first_run, "first run");
                 ui.checkbox(&mut self.tray, "tray menu");
-                ui.checkbox(&mut self.core.firmware_has_force, "supports detailed pulses");
+                ui.checkbox(&mut self.core.firmware_has_force, "supports pulsed force");
                 ui.checkbox(&mut self.core.auto_hold, "triggers press themselves");
                 if !self.core.auto_hold {
                     ui.checkbox(&mut self.core.hold[0], "L2");

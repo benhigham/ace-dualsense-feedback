@@ -104,6 +104,9 @@ pub struct Core {
     pub drive_t: f32,
     /// The trigger drawing being pressed with the mouse.
     pub press: [Option<f32>; 2],
+    /// The setting being explained, and whether there is room to do it beside the settings.
+    pub explain: Option<(usize, usize)>,
+    pub wide: bool,
 }
 
 impl Core {
@@ -130,6 +133,8 @@ impl Core {
             firmware_has_force: true,
             drive_t: 0.0,
             press: [None; 2],
+            explain: None,
+            wide: false,
         }
     }
     pub fn preset(&self) -> &Preset {
@@ -274,7 +279,7 @@ impl Core {
     }
     /// The style an effect really plays with, when the force mode is off.
     pub fn fallback(&self, e: usize) -> Option<&'static str> {
-        (!self.force && self.preset().now.style[e] == Style::Pulse).then(|| if matches!(e, LOCK | SPIN) { "a steady buzz" } else { "short buzzes" })
+        (!self.force && self.preset().now.style[e] == Style::Pulse).then(|| if matches!(e, LOCK | SPIN) { "vibration" } else { "bursts" })
     }
 }
 
