@@ -24,3 +24,7 @@ target/
 .claude/settings.local.json
 .claude/worktrees/
 .worktrees/
+
+# Recordings, downloaded by scripts/fetch-recordings.sh or saved by the app
+/recordings/
+*.acetrec

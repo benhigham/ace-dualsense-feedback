@@ -1,0 +1,90 @@
+use std::env;
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use ace_dualsense_feedback::capture::Capture;
+use ace_dualsense_feedback::playback::{Ending, Speed, play};
+use ace_dualsense_feedback::recording::Recording;
+
+const USAGE: &str = "\
+Usage: ace-dualsense-feedback --play <file> [--to capture] [--speed 1|max]
+
+  --play <file>    Play a recording as if ACE were running
+  --to capture     Send the controller frames to the capture connection (the default)
+  --speed 1|max    Play in real time (the default), or as fast as possible";
+
+struct Args {
+    play: PathBuf,
+    speed: Speed,
+}
+
+fn main() -> ExitCode {
+    let args = match parse(env::args_os().skip(1)) {
+        Ok(args) => args,
+        Err(problem) => {
+            eprintln!("{problem}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&args.play, args.speed) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Can't play {}: {error}", args.play.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
+    let mut play = None;
+    let mut speed = Speed::Real;
+    while let Some(flag) = args.next() {
+        let flag = flag.to_string_lossy();
+        let mut value = || args.next().ok_or(format!("{flag} needs a value"));
+        match &*flag {
+            "--play" => play = Some(PathBuf::from(value()?)),
+            "--to" => match value()?.to_str() {
+                Some("capture") => {}
+                _ => return Err("--to can only be capture so far".into()),
+            },
+            "--speed" => {
+                speed = match value()?.to_str() {
+                    Some("1") => Speed::Real,
+                    Some("max") => Speed::Max,
+                    _ => return Err("--speed can only be 1 or max".into()),
+                }
+            }
+            _ => return Err(format!("Unknown option: {flag}")),
+        }
+    }
+    let play = play.ok_or("--play is missing")?;
+    Ok(Args { play, speed })
+}
+
+fn run(path: &Path, speed: Speed) -> io::Result<()> {
+    let recording = Recording::open(path)?;
+    let mut capture = Capture::default();
+    let ending = play(recording, speed, &mut capture, |at, status| {
+        println!("{}  {:?}", seconds(at), status.state);
+    })?;
+    let end = capture.frames.last().map_or(Duration::ZERO, |(at, _)| *at);
+    println!(
+        "{}  End, {} frames captured",
+        seconds(end),
+        capture.frames.len()
+    );
+    if ending == Ending::CutOff {
+        eprintln!(
+            "The recording is cut off at {}, so the drive ended early",
+            seconds(end).trim()
+        );
+    }
+    Ok(())
+}
+
+fn seconds(time: Duration) -> String {
+    format!("{:8.3} s", time.as_secs_f64())
+}

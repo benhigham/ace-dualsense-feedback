@@ -1,0 +1,17 @@
+[package]
+name = "ace-dualsense-feedback"
+description = "Telemetry-driven DualSense feedback for Assetto Corsa EVO."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+feedback-core = { path = "../core" }
+flate2 = "1.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true
