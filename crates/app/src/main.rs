@@ -47,7 +47,7 @@ fn main() -> ExitCode {
             follow_ace();
             ExitCode::SUCCESS
         }
-        Args::Play { path, speed } => match run(&path, speed) {
+        Args::Play { path, speed } => match play_recording(&path, speed) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("Can't play {}: {error}", path.display());
@@ -88,7 +88,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     Ok(Args::Play { path, speed })
 }
 
-fn run(path: &Path, speed: Speed) -> io::Result<()> {
+fn play_recording(path: &Path, speed: Speed) -> io::Result<()> {
     let recording = Recording::open(path)?;
     let mut capture = Capture::default();
     let ending = play(recording, speed, &mut capture, |at, status| {

@@ -1,9 +1,7 @@
 //! The app itself, as a player would run it.
 
-use std::io::{BufRead, BufReader};
 use std::os::windows::io::AsRawHandle;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
@@ -11,11 +9,12 @@ use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::Threading::GetProcessTimes;
 
 use crate::fake_ace::FakeAce;
+use crate::lines::Lines;
 use crate::one_at_a_time;
 
 struct Exe {
     process: Child,
-    lines: Receiver<String>,
+    lines: Lines,
 }
 
 impl Exe {
@@ -24,27 +23,8 @@ impl Exe {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let output = BufReader::new(process.stdout.take().unwrap());
-        let (sender, lines) = mpsc::channel();
-        thread::spawn(move || {
-            for line in output.lines() {
-                if sender.send(line.unwrap()).is_err() {
-                    return;
-                }
-            }
-        });
+        let lines = Lines::from(process.stdout.take().unwrap());
         Self { process, lines }
-    }
-
-    /// Waits for a line containing `wanted`, and returns it.
-    fn wait_for(&self, wanted: &str) -> String {
-        loop {
-            let line = (self.lines.recv_timeout(Duration::from_secs(5)))
-                .unwrap_or_else(|_| panic!("never printed {wanted:?}"));
-            if line.contains(wanted) {
-                return line;
-            }
-        }
     }
 
     /// The processor time it has used since it started.
@@ -78,17 +58,17 @@ impl Drop for Exe {
 fn prints_each_state_then_the_timing_after_a_drive() {
     let _guard = one_at_a_time();
     let exe = Exe::start();
-    exe.wait_for("Idle");
+    exe.lines.wait_for("Idle");
 
     let mut ace = FakeAce::start();
     ace.menu();
     ace.load();
     ace.drive();
-    exe.wait_for("Driving");
+    exe.lines.wait_for("Driving");
     thread::sleep(Duration::from_secs(1));
     ace.quit();
-    exe.wait_for("Idle");
-    let timing = exe.wait_for("Drive lasted");
+    exe.lines.wait_for("Idle");
+    let timing = exe.lines.wait_for("Drive lasted");
     for part in ["steps", "longest gap", "late", "physics frames"] {
         assert!(timing.contains(part), "{timing}");
     }
@@ -98,13 +78,29 @@ fn prints_each_state_then_the_timing_after_a_drive() {
 fn waiting_for_pages_uses_little_processor_time() {
     let _guard = one_at_a_time();
     let exe = Exe::start();
-    exe.wait_for("Idle");
-    let _ace = FakeAce::start();
+    exe.lines.wait_for("Idle");
+    let mut ace = FakeAce::start();
     // By now it has found ACE, which has no pages yet.
     thread::sleep(Duration::from_secs(1));
+    let used = used_in_2_s(&exe);
+    assert!(
+        used < Duration::from_millis(100),
+        "used {used:?} with no pages"
+    );
 
+    // Real ACE takes over 30 s from here to open the physics page. Meanwhile the app reads the
+    // other two at full speed, in a test build that isn't optimised.
+    ace.menu();
+    thread::sleep(Duration::from_millis(200));
+    let used = used_in_2_s(&exe);
+    assert!(
+        used < Duration::from_millis(400),
+        "used {used:?} with no physics page"
+    );
+}
+
+fn used_in_2_s(exe: &Exe) -> Duration {
     let before = exe.processor_time();
-    thread::sleep(Duration::from_secs(3));
-    let used = exe.processor_time() - before;
-    assert!(used < Duration::from_millis(150), "used {used:?} in 3 s");
+    thread::sleep(Duration::from_secs(2));
+    exe.processor_time() - before
 }

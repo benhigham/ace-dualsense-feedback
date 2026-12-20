@@ -5,9 +5,9 @@
 
 use std::env;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::ptr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
@@ -23,6 +23,8 @@ use windows_sys::Win32::System::Memory::{
     PAGE_READWRITE,
 };
 
+use crate::lines::Lines;
+
 const PHYSICS: &str = r"Local\acevo_pmf_physics";
 const GRAPHICS: &str = r"Local\acevo_pmf_graphics";
 const STATIC: &str = r"Local\acevo_pmf_static";
@@ -35,7 +37,7 @@ pub const PAUSED: i32 = 3;
 pub struct FakeAce {
     process: Child,
     commands: ChildStdin,
-    replies: BufReader<ChildStdout>,
+    replies: Lines,
 }
 
 impl FakeAce {
@@ -49,7 +51,7 @@ impl FakeAce {
             .unwrap();
         Self {
             commands: process.stdin.take().unwrap(),
-            replies: BufReader::new(process.stdout.take().unwrap()),
+            replies: Lines::from(process.stdout.take().unwrap()),
             process,
         }
     }
@@ -69,7 +71,7 @@ impl FakeAce {
         self.tell("drive")
     }
 
-    /// Drives with a physics frame every 0.1 ms, so that many copies are interrupted.
+    /// Drives with a frame every 37 µs, so that many of the app's copies are interrupted.
     pub fn rush(&mut self) {
         self.tell("rush");
     }
@@ -96,20 +98,15 @@ impl FakeAce {
     /// Waits until it has been done. Returns the physics counter.
     fn tell(&mut self, command: &str) -> i32 {
         writeln!(self.commands, "{command}").unwrap();
-        loop {
-            let mut line = String::new();
-            let length = self.replies.read_line(&mut line).unwrap();
-            assert!(length > 0, "the fake ACE stopped at {command:?}");
-            if let Some((_, counter)) = line.split_once("done ") {
-                return counter.trim().parse().unwrap();
-            }
-        }
+        let reply = self.replies.wait_for("done ");
+        let (_, counter) = reply.split_once("done ").unwrap();
+        counter.trim().parse().unwrap()
     }
 }
 
 impl Drop for FakeAce {
     fn drop(&mut self) {
-        // Fails if it has already quit, which is fine.
+        // It may have already quit.
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
@@ -197,11 +194,13 @@ fn fake_ace() {
     let mut counter = 0;
     let mut doing = Doing::Nothing;
     let mut next = Instant::now();
-    let write_frame = |physics: Option<&[AtomicI32]>, counter: i32| {
-        // The counter goes first, so that a whole page never ends with a later one.
+    let write_frame = |physics: Option<&[AtomicI32]>, graphics: Option<&[AtomicI32]>, counter| {
+        // Physics goes first, so its counter is never behind the graphics page's. Within it the
+        // counter goes first, so that a whole page never ends with a later one.
         let physics = physics.unwrap();
         physics.first().unwrap().store(counter, SeqCst);
         physics.last().unwrap().store(counter, SeqCst);
+        graphics.unwrap()[0].store(counter, SeqCst);
     };
     let set_status = |graphics: Option<&[AtomicI32]>, status| {
         graphics.unwrap()[1].store(status, SeqCst);
@@ -234,7 +233,7 @@ fn fake_ace() {
             }
             "resume" => {
                 counter += 1;
-                write_frame(physics, counter);
+                write_frame(physics, graphics, counter);
                 // In the recordings, the last move comes 1 to 3 ms before the status changes.
                 thread::sleep(Duration::from_millis(1));
                 set_status(graphics, LIVE);
@@ -257,7 +256,9 @@ fn fake_ace() {
 
         let every = match doing {
             Doing::Driving => Duration::from_millis(3),
-            Doing::Rushing => Duration::from_micros(100),
+            // The app reads every 1 ms. This doesn't divide into that, so over time its reads land
+            // at every point of a frame.
+            Doing::Rushing => Duration::from_micros(37),
             Doing::Paused(still_until) if Instant::now() >= still_until => {
                 Duration::from_micros(1250)
             }
@@ -274,7 +275,7 @@ fn fake_ace() {
             }
         };
         counter += 1;
-        write_frame(physics, counter);
+        write_frame(physics, graphics, counter);
         // After a stall it carries on from there, because real physics frames never bunch up.
         next = (next + every).max(Instant::now());
         match doing {

@@ -169,17 +169,23 @@ impl SharedPage {
         })
     }
 
-    /// The packet counter in the page's first 4 bytes. The static page has text there instead, which
-    /// doesn't change once it's written.
+    /// The packet counter in the page's first 4 bytes. The static page has text there instead,
+    /// which doesn't change once it's written.
     fn counter(&self) -> u32 {
         self.words()[0].load(Relaxed) as u32
     }
 
-    /// ACE can write to the page at any moment, so it can only be read with atomics.
+    /// The page in pieces that can be read while ACE is writing to it.
     fn words(&self) -> &[AtomicU64] {
         // SAFETY: the view is mapped and readable for `size` bytes for as long as `self` is, and
-        // starts on a memory page, so it's aligned. Relaxed loads of up to 8 bytes are allowed on
-        // read-only memory, and any bytes make a valid `AtomicU64`.
+        // starts on a memory page, so it's aligned. Any bytes make a valid `AtomicU64`.
+        //
+        // The memory is read-only here. Relaxed loads of 8 bytes are allowed on that on x86-64,
+        // the only Windows ACE runs on, and nothing else is done with these.
+        //
+        // ACE's writes are in another process, so Rust's rules can't cover them. Atomics stop the
+        // compiler from assuming that the bytes hold still, and the processor makes each load
+        // whole. `copy_to` checks for a mix of old and new loads.
         unsafe { slice::from_raw_parts(self.view.Value.cast(), self.size / 8) }
     }
 }

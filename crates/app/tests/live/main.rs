@@ -4,6 +4,7 @@
 
 mod exe;
 mod fake_ace;
+mod lines;
 
 use std::mem;
 use std::ops::ControlFlow;
@@ -32,6 +33,7 @@ struct Seen {
     status: Option<i32>,
     /// From the physics page, if it's open.
     counter: Option<i32>,
+    graphics_counter: Option<i32>,
     /// Whether the physics page is all from one frame. The fake ACE writes the counter at its start
     /// and then at its end, so the end is only ever later if the counter moved during the copy.
     whole: bool,
@@ -39,7 +41,7 @@ struct Seen {
     drive: DriveTiming,
 }
 
-/// The app's live telemetry, running on its own thread as the other tests act.
+/// The app's live telemetry, running on its own thread while a test tells the fake ACE what to do.
 struct App {
     seen: Arc<Mutex<Vec<Seen>>>,
     stop: Arc<Mutex<bool>>,
@@ -64,7 +66,8 @@ impl App {
                         ace_running: step.pages.ace_running,
                         static_page: step.pages.static_page.is_some(),
                         status: step.pages.graphics.map(|page| int(page, 4)),
-                        counter: step.pages.physics.map(|page| int(page, 0)),
+                        counter: step.pages.counter(),
+                        graphics_counter: step.pages.graphics.map(|page| int(page, 0)),
                         whole: (step.pages.physics)
                             .is_none_or(|page| int(page, page.len() - 4) <= int(page, 0)),
                         state: step.status.state,
@@ -144,11 +147,6 @@ fn follows_ace_through_a_drive_a_pause_a_quit_and_a_kill() {
     let before = ace.drive();
     let start = app.wait_for("Driving", |seen| seen.state == Driving);
     assert!(start.last().unwrap().counter > Some(before));
-    assert!(
-        start[..start.len() - 1]
-            .iter()
-            .all(|seen| seen.state != Driving)
-    );
 
     thread::sleep(Duration::from_secs(1));
     let last = ace.pause();
@@ -201,7 +199,7 @@ fn assert_closed(seen: &Seen) {
 }
 
 #[test]
-fn half_written_pages_never_reach_the_core() {
+fn pages_that_change_while_being_read_reach_the_core_whole_and_in_order() {
     let _guard = one_at_a_time();
     let app = App::start();
     let mut ace = FakeAce::start();
@@ -216,6 +214,17 @@ fn half_written_pages_never_reach_the_core() {
     let counters = rush.iter().map(|seen| seen.counter);
     assert!(counters.is_sorted_by(|a, b| a <= b));
     assert!(rush.iter().all(|seen| seen.whole));
+    // The fake ACE writes each frame to the physics page first. If the app read that page first
+    // too, it could miss a frame there and then see it on the graphics page. After a pause, the
+    // core would see the new status before the counter's last move, and take that move for a fresh
+    // one.
+    let behind = rush
+        .iter()
+        .find(|seen| seen.counter < seen.graphics_counter);
+    assert!(
+        behind.is_none(),
+        "physics was read before graphics: {behind:?}"
+    );
 }
 
 #[test]

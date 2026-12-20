@@ -1,7 +1,7 @@
 //! Reads ACE's telemetry while it's running, and steps the core with it.
 //!
 //! Reading has its own thread, so that stepping can follow the controller's reports once there's a
-//! controller. The two share only the latest pages.
+//! controller. They share the latest pages and a count of the physics frames read.
 
 use std::mem;
 use std::ops::ControlFlow;
@@ -20,7 +20,8 @@ const ACE: &str = "AssettoCorsaEVO.exe";
 /// How often to look for ACE while it isn't running. Each look lists every process.
 const FIND_EVERY: Duration = Duration::from_millis(500);
 
-/// How often to try pages that aren't open. The physics page only appears once a session has loaded.
+/// How often to try pages that aren't open. The physics page only appears once a session has
+/// loaded.
 const OPEN_EVERY: Duration = Duration::from_millis(100);
 
 const READ_EVERY: Duration = Duration::from_millis(1);
@@ -35,7 +36,8 @@ pub struct Step<'a> {
     pub drive: DriveTiming,
 }
 
-/// How well the loop kept time over one drive, from leaving Idle until it's Idle again.
+/// How well the loop kept time over one drive. Here a drive runs from leaving Idle until it's Idle
+/// again, so a pause ends it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DriveTiming {
     pub lasted: Duration,
@@ -169,12 +171,12 @@ impl Shared {
         let mut pages = OpenPages::default();
         let mut next = Latest::default();
         let mut pace = Pace::new(READ_EVERY);
-        let mut opened = None;
+        let mut last_tried = None;
         let mut counter = None;
         while ace.is_running() && !self.stopping.load(Relaxed) {
-            if opened.is_none_or(|at: Instant| at.elapsed() >= OPEN_EVERY) {
+            if last_tried.is_none_or(|at: Instant| at.elapsed() >= OPEN_EVERY) {
                 pages.open_missing();
-                opened = Some(Instant::now());
+                last_tried = Some(Instant::now());
             }
             if pages.copy_to(&mut next) {
                 let last = mem::replace(&mut counter, next.pages().counter());
