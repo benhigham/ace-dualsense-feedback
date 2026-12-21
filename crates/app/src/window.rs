@@ -16,7 +16,8 @@ use feedback_core::{State, Status, Version};
 
 const TITLE: &str = "ACE DualSense Feedback";
 
-/// The size of the window's contents, before the display's scale.
+/// The size of the window's contents, before the display's scale. It's also the smallest size,
+/// because the longest message only just fits.
 pub const SIZE: [f32; 2] = [440.0, 140.0];
 
 const REPORT_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new");
@@ -44,18 +45,18 @@ pub fn run(statuses: Receiver<Status>) -> eframe::Result<Closed> {
         viewport: ViewportBuilder::default()
             .with_app_id("ace-dualsense-feedback")
             .with_inner_size(SIZE)
-            .with_min_inner_size([300.0, 120.0]),
+            .with_min_inner_size(SIZE),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    let latest = Arc::new(Mutex::new(Latest::default()));
+    let latest = Arc::new(Mutex::new(Slot::default()));
     eframe::run_native(
         TITLE,
         options,
         Box::new({
             let latest = latest.clone();
             |cc| {
-                Ok(Box::new(StatusWindow::following(
+                Ok(Box::new(StatusWindow::with_slot(
                     &cc.egui_ctx,
                     statuses,
                     latest,
@@ -70,23 +71,24 @@ pub fn run(statuses: Receiver<Status>) -> eframe::Result<Closed> {
     })
 }
 
-#[derive(Clone, Copy, Default)]
-struct Latest {
+/// Where the window finds the latest status.
+#[derive(Default)]
+struct Slot {
     status: Status,
     ended: bool,
 }
 
 pub struct StatusWindow {
-    latest: Arc<Mutex<Latest>>,
+    latest: Arc<Mutex<Slot>>,
 }
 
 impl StatusWindow {
     /// A window that shows the latest of these statuses, and closes when they end.
     pub fn new(ctx: &Context, statuses: Receiver<Status>) -> Self {
-        Self::following(ctx, statuses, Arc::default())
+        Self::with_slot(ctx, statuses, Arc::default())
     }
 
-    fn following(ctx: &Context, statuses: Receiver<Status>, latest: Arc<Mutex<Latest>>) -> Self {
+    fn with_slot(ctx: &Context, statuses: Receiver<Status>, latest: Arc<Mutex<Slot>>) -> Self {
         set_style(ctx);
         // Waking the window can mean waiting for it, so a thread of its own does that.
         thread::spawn({
@@ -117,9 +119,10 @@ impl eframe::App for StatusWindow {
         CentralPanel::default()
             .frame(Frame::new().fill(BACKGROUND).inner_margin(14))
             .show(ui, |ui| {
-                // Everything fits, unless the player makes the text bigger or the window smaller.
+                // Everything fits, unless the player zooms in with Ctrl and +.
                 ScrollArea::vertical()
                     .auto_shrink(false)
+                    .min_scrolled_height(0.0)
                     .show(ui, |ui| message.show(ui));
             });
     }
@@ -130,18 +133,18 @@ enum Message {
     Waiting,
     Ready,
     Driving,
-    DrivingNewVersion(Version),
-    NotSupported,
+    DrivingUntested(Version),
+    Unrecognised,
 }
 
 impl From<Status> for Message {
     fn from(status: Status) -> Self {
         match (status.state, status.untested_version) {
-            _ if status.unrecognised.is_some() => Self::NotSupported,
+            _ if status.unrecognised.is_some() => Self::Unrecognised,
             _ if !status.ace_running => Self::Waiting,
             (State::Idle, _) => Self::Ready,
             (State::Driving | State::Resuming, None) => Self::Driving,
-            (State::Driving | State::Resuming, Some(version)) => Self::DrivingNewVersion(version),
+            (State::Driving | State::Resuming, Some(version)) => Self::DrivingUntested(version),
         }
     }
 }
@@ -152,8 +155,8 @@ impl Message {
             Self::Waiting => "Waiting for ACE",
             Self::Ready => "Ready",
             Self::Driving => "Driving",
-            Self::DrivingNewVersion(_) => "Driving (new ACE version)",
-            Self::NotSupported => "This version of ACE isn't supported yet",
+            Self::DrivingUntested(_) => "Driving (new ACE version)",
+            Self::Unrecognised => "This version of ACE isn't supported yet",
         }
     }
 
@@ -162,12 +165,12 @@ impl Message {
             Self::Waiting => "Start Assetto Corsa EVO and this app will connect by itself.".into(),
             Self::Ready => "ACE is running. Its driving data starts once you're on track.".into(),
             Self::Driving => "Reading the car's driving data from ACE.".into(),
-            Self::DrivingNewVersion(version) => format!(
+            Self::DrivingUntested(version) => format!(
                 "This app hasn't been tested with ACE {version}. Everything still runs. \
                  If something seems wrong, tell us."
             )
             .into(),
-            Self::NotSupported => "ACE's driving data isn't what this app expects, probably because \
+            Self::Unrecognised => "ACE's driving data isn't what this app expects, probably because \
                  of an ACE update. The app does nothing until ACE restarts. Check for a new version \
                  of this app."
                 .into(),
@@ -180,8 +183,16 @@ impl Message {
             Self::Waiting => GREY,
             Self::Ready => BLUE,
             Self::Driving => GREEN,
-            Self::DrivingNewVersion(_) => AMBER,
-            Self::NotSupported => RED,
+            Self::DrivingUntested(_) => AMBER,
+            Self::Unrecognised => RED,
+        }
+    }
+
+    /// Whether something may be wrong, so the player might want to report it.
+    fn needs_attention(&self) -> bool {
+        match self {
+            Self::Waiting | Self::Ready | Self::Driving => false,
+            Self::DrivingUntested(_) | Self::Unrecognised => true,
         }
     }
 
@@ -198,14 +209,17 @@ impl Message {
             ui.ctx()
                 .accesskit_node_builder(headline.id, |node| node.set_live(Live::Polite));
         });
-        let needs_attention = matches!(self, Self::DrivingNewVersion(_) | Self::NotSupported);
+        let needs_attention = self.needs_attention();
         let colour = match needs_attention {
             true => self.colour(),
             false => QUIET_TEXT,
         };
         ui.label(RichText::new(self.detail()).color(colour).size(12.5));
         if needs_attention {
-            ui.hyperlink_to("Report a problem", REPORT_URL);
+            let link = ui.hyperlink_to("Report a problem", REPORT_URL);
+            if link.gained_focus() {
+                link.scroll_to_me(None);
+            }
         }
     }
 }

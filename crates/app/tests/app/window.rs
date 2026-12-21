@@ -267,3 +267,19 @@ fn closes_when_the_statuses_end() {
     window.statuses = None;
     window.wait_for("it closing", Window::is_closing);
 }
+
+/// The text no longer fits once the player zooms in with Ctrl and +.
+#[test]
+fn a_control_scrolls_into_view_when_the_keyboard_reaches_it() {
+    let mut window = Window::open(1.0);
+    let [.., (not_supported, _)] = every_status("scroll");
+    window.show(not_supported, NOT_SUPPORTED);
+    window.harness.set_size([440.0, 70.0].into());
+    window.harness.run();
+    let bottom = |window: &Window| window.harness.get_by_label(REPORT).rect().bottom();
+    assert!(bottom(&window) > 70.0, "it already fits");
+
+    window.harness.key_press(Key::Tab);
+    window.harness.run();
+    assert!(bottom(&window) <= 70.0, "it's at {}", bottom(&window));
+}
