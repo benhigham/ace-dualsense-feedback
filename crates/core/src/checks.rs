@@ -24,8 +24,10 @@ const LIVE_WITHOUT_PHYSICS: Duration = Duration::from_secs(5);
 /// How long ACE's process can run without any of its pages opening. In the 24 recordings, a page
 /// opens within 7 ms when ACE was already running, and 1.7 to 2.0 s after its process starts in the
 /// two that catch it starting, `amg-kill` and `amg-quit`. Loading a session leaves only the physics
-/// page missing, for up to 38 s, and the graphics and static pages stay open.
-const NO_PAGES_FOR: Duration = Duration::from_secs(120);
+/// page missing, for up to 38 s, and the graphics and static pages stay open. 2 minutes is a
+/// starting value, with a wide margin.
+const NO_PAGES_FOR_MINUTES: u64 = 2;
+const NO_PAGES_FOR: Duration = Duration::from_secs(60 * NO_PAGES_FOR_MINUTES);
 
 /// How long values can make no sense for before the telemetry is unrecognised. Until then, the
 /// frames are skipped.
@@ -132,8 +134,7 @@ impl fmt::Display for Unrecognised {
         match self {
             Self::NoPages => write!(
                 f,
-                "none of ACE's telemetry pages opened within {} minutes",
-                NO_PAGES_FOR.as_secs() / 60
+                "none of ACE's telemetry pages opened within {NO_PAGES_FOR_MINUTES} minutes"
             ),
             Self::NoPhysicsPage => write!(f, "ACE is live but its physics page is missing"),
             Self::PageTooSmall(kind) => write!(
@@ -223,8 +224,7 @@ impl Checks {
 
     fn any_page(&mut self, now: Duration, pages: &Pages) -> Result<(), Unrecognised> {
         let since = *self.running_since.get_or_insert(now);
-        self.page_opened |=
-            pages.physics.is_some() || pages.graphics.is_some() || pages.static_page.is_some();
+        self.page_opened |= pages.any_open();
         match !self.page_opened && now - since >= NO_PAGES_FOR {
             true => Err(Unrecognised::NoPages),
             false => Ok(()),
