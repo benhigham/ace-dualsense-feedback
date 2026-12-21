@@ -92,3 +92,14 @@ fn idle_without_both_pages() {
     let status = Ace::found(LIVE).step_with(None, graphics.as_deref());
     assert_eq!(status.state, Idle, "without physics");
 }
+
+#[test]
+fn the_status_says_whether_ace_is_running() {
+    let mut ace = Ace::found(PAUSED);
+    let open = ace.step();
+    assert_eq!((open.state, open.ace_running), (Idle, true));
+
+    ace.running = false;
+    let closed = ace.step();
+    assert_eq!((closed.state, closed.ace_running), (Idle, false));
+}

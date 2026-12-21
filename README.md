@@ -2,7 +2,7 @@
 
 DualSense adaptive triggers and telemetry-driven haptic feedback for Assetto Corsa Evo.
 
-It's at an early stage: it reads live telemetry from ACE and plays recordings of real drives, but doesn't drive a controller yet.
+It's at an early stage: it reads live telemetry from ACE, or plays recordings of real drives, and shows the status in a small window. It doesn't drive a controller yet.
 
 ## Development
 
@@ -29,7 +29,7 @@ The live telemetry tests run only on Windows, against a fake ACE. Close the real
 cargo run
 ```
 
-Start it before or after ACE. It prints each change of state with its time, until you press Ctrl+C.
+Start it before or after ACE. A small window shows the status, and closing it ends the app. The terminal also shows each change of state with its time.
 
 **Check how well the loop kept time:** after each drive, including when you pause, it also prints a line like this:
 
@@ -45,6 +45,6 @@ Steps should be about 4 ms apart. A step is late if it comes 8 ms or more after 
 cargo run -- --play recordings/amg-collision-light-20261214-183145.acetrec --to capture --speed max
 ```
 
-This prints each change of state with its time. `--to capture` keeps the controller frames in memory instead of sending them to a controller, and `--speed 1` plays in real time. The [recordings' release](https://github.com/benhigham/ace-dualsense-feedback/releases/tag/recordings-ace-0.10.1) says what each one covers.
+This prints each change of state with its time. `--to capture` keeps the controller frames in memory instead of sending them to a controller. `--speed 1` plays in real time and shows the status in the window, which closes when the recording ends. `--speed max` has no window. The [recordings' release](https://github.com/benhigham/ace-dualsense-feedback/releases/tag/recordings-ace-0.10.1) says what each one covers.
 
 Each [CI run](https://github.com/benhigham/ace-dualsense-feedback/actions/workflows/ci.yml) keeps a Windows build of the app as a download.

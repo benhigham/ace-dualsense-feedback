@@ -6,5 +6,6 @@ pub mod live;
 pub mod playback;
 pub mod recording;
 mod telemetry;
+pub mod window;
 #[cfg(windows)]
 mod windows;
