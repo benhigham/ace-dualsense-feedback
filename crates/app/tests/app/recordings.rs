@@ -8,6 +8,7 @@ use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
 use feedback_core::State::{self, Driving, Idle, Resuming};
 use feedback_core::{Colour, ControllerFrame, Rumble, Trigger};
 
+use crate::window::headline;
 use crate::{play_all, states};
 
 const OFF: ControllerFrame = ControllerFrame {
@@ -205,4 +206,22 @@ fn no_resume_is_driving_before_its_values_are_back() {
     check_resumes("amg-pause-20261214-183822", 1);
     check_resumes("amg-slide-20261214-180506", 1);
     check_resumes("pilot-20261214-155421", 2);
+}
+
+#[test]
+fn the_window_shows_ready_during_a_pause() {
+    let (changes, ..) = play_all(&recording("amg-pause-20261214-183822"));
+    // Either side of each change in the recording's timeline.
+    for (at, expected) in [
+        (100, "Driving"),
+        (10_800, "Driving"),
+        (11_000, "Ready"),
+        (22_200, "Ready"),
+        (22_400, "Driving"),
+        (65_000, "Driving"),
+        (65_200, "Ready"),
+    ] {
+        let (_, status) = changes.iter().rfind(|(changed, _)| *changed <= at).unwrap();
+        assert_eq!(headline(*status), expected, "at {at} ms");
+    }
 }

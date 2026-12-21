@@ -5,6 +5,8 @@ use std::io;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc::{self, Sender};
+use std::thread;
 use std::time::Duration;
 
 use ace_dualsense_feedback::capture::Capture;
@@ -12,6 +14,7 @@ use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::live;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recording::Recording;
+use ace_dualsense_feedback::window::{self, Closed};
 use feedback_core::{State, Status, Version};
 
 const USAGE: &str = "\
@@ -21,7 +24,7 @@ Without options, it reads live telemetry from ACE, which only works on Windows.
 
   --play <file>    Play a recording as if ACE were running
   --to capture     Send the controller frames to the capture connection (the default)
-  --speed 1|max    Play in real time (the default), or as fast as possible";
+  --speed 1|max    Play in real time with the window (the default), or as fast as possible without";
 
 enum Args {
     #[cfg(windows)]
@@ -42,18 +45,47 @@ fn main() -> ExitCode {
     };
     match args {
         #[cfg(windows)]
-        Args::Live => {
-            follow_ace();
+        Args::Live => with_window(|window| {
+            follow_ace(&window);
             ExitCode::SUCCESS
-        }
-        Args::Play { path, speed } => match play_recording(&path, speed) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("Can't play {}: {error}", path.display());
-                ExitCode::FAILURE
+        }),
+        Args::Play { path, speed } => {
+            // Opened before the window, so that nothing flashes up for a file that can't be played.
+            let recording = match Recording::open(&path) {
+                Ok(recording) => recording,
+                Err(error) => return cannot_play(&path, &error),
+            };
+            let play = move |window: Option<&Sender<Status>>| match play_recording(
+                recording, speed, window,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => cannot_play(&path, &error),
+            };
+            match speed {
+                Speed::Real => with_window(move |window| play(Some(&window))),
+                Speed::Max => play(None),
             }
-        },
+        }
     }
+}
+
+fn cannot_play(path: &Path, error: &io::Error) -> ExitCode {
+    eprintln!("Can't play {}: {error}", path.display());
+    ExitCode::FAILURE
+}
+
+/// Runs the telemetry on its own thread, so that the window can never delay it, and shows the
+/// statuses it sends. Closing the window ends the app.
+fn with_window(telemetry: impl FnOnce(Sender<Status>) -> ExitCode + Send + 'static) -> ExitCode {
+    let (sender, statuses) = mpsc::channel();
+    let telemetry = thread::spawn(move || telemetry(sender));
+    match window::run(statuses) {
+        Ok(Closed::ByPlayer) => return ExitCode::SUCCESS,
+        Ok(Closed::StatusesEnded) => {}
+        Err(error) => eprintln!("Carrying on without the window, because it can't open: {error}"),
+    }
+    // A panic has already been printed.
+    telemetry.join().unwrap_or(ExitCode::FAILURE)
 }
 
 fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
@@ -87,12 +119,19 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     Ok(Args::Play { path, speed })
 }
 
-fn play_recording(path: &Path, speed: Speed) -> io::Result<()> {
-    let recording = Recording::open(path)?;
+fn play_recording(
+    recording: Recording,
+    speed: Speed,
+    window: Option<&Sender<Status>>,
+) -> io::Result<()> {
     let mut capture = Capture::default();
     let mut report = Report::default();
     let ending = play(recording, speed, &mut capture, |at, status| {
         report.status(at, status);
+        if let Some(window) = window {
+            // It fails once the window has closed or couldn't open, and then nobody is looking.
+            let _ = window.send(status);
+        }
     })?;
     let end = capture.frames.last().map_or(Duration::ZERO, |(at, _)| *at);
     println!(
@@ -147,12 +186,17 @@ impl Report {
 /// Prints each change of status, and how well the loop kept time after each drive. Runs until the
 /// window is closed or Ctrl+C is pressed.
 #[cfg(windows)]
-fn follow_ace() {
-    println!("Reading live telemetry from ACE. Press Ctrl+C to stop.");
+fn follow_ace(window: &Sender<Status>) {
+    println!("Reading live telemetry from ACE. Close the window or press Ctrl+C to stop.");
     let mut report = Report::default();
+    let mut shown = None;
     live::run(|step| {
         let was = report.state;
         report.status(step.at, step.status);
+        if shown.replace(step.status) != Some(step.status) {
+            // It fails once the window has closed or couldn't open, and then nobody is looking.
+            let _ = window.send(step.status);
+        }
         if step.status.state == State::Idle && was.is_some_and(|was| was != State::Idle) {
             let drive = step.drive;
             println!(

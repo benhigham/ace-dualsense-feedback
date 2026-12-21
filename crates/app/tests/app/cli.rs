@@ -6,9 +6,13 @@ use std::time::{Duration, Instant};
 
 use crate::made_up::{self, MadeUp};
 
+/// On Linux it has no display, so no window opens during the tests.
 fn app(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ace-dualsense-feedback"))
         .args(args)
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("WAYLAND_SOCKET")
         .output()
         .unwrap()
 }
@@ -60,6 +64,19 @@ fn speed_1_plays_in_real_time_and_max_does_not_wait() {
     };
     assert!(time("1") >= Duration::from_secs(1));
     assert!(time("max") < Duration::from_secs(1));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn plays_on_without_a_window_when_there_is_no_display() {
+    let path = MadeUp::new().status(1, 2).status(20, 3).save("cli-window");
+    let output = play(&path, "1");
+    assert!(output.status.success());
+    assert!(text(&output.stdout).contains("End, "), "{output:?}");
+    assert!(
+        text(&output.stderr).contains("Carrying on without the window"),
+        "{output:?}"
+    );
 }
 
 #[test]

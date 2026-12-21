@@ -26,6 +26,8 @@ pub struct Settings {}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Status {
     pub state: State,
+    /// Whether ACE's process is running. The state is Idle without it, and often with it.
+    pub ace_running: bool,
     /// Why ACE's telemetry wasn't recognised, if it wasn't. The state is then Idle until ACE's
     /// process restarts.
     pub unrecognised: Option<Unrecognised>,
@@ -57,6 +59,7 @@ impl Core {
                 Some(_) => State::Idle,
                 None => state,
             },
+            ace_running: pages.ace_running,
             unrecognised: verdict.unrecognised,
             untested_version: verdict.untested_version,
         };
