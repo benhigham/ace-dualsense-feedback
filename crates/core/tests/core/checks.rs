@@ -147,6 +147,70 @@ fn no_physics_page_once_ace_has_been_live_for_5_s_is_unrecognised() {
     assert_eq!(ace.run(400), [Idle]);
 }
 
+/// The made-up ACE, running with none of its pages open, as if an update had renamed them all.
+fn without_pages() -> Ace {
+    let mut ace = Ace::found(LIVE);
+    close_pages(&mut ace);
+    ace
+}
+
+fn close_pages(ace: &mut Ace) {
+    (ace.physics, ace.graphics, ace.static_page) = (None, None, None);
+}
+
+#[test]
+fn no_page_for_2_minutes_after_ace_starts_is_unrecognised() {
+    let mut ace = without_pages();
+    assert_eq!(ace.stall(119_996), [Idle]);
+    assert_eq!(ace.step().unrecognised, None);
+
+    let status = ace.step();
+    assert_eq!(status.state, Idle);
+    assert_eq!(status.unrecognised, Some(Unrecognised::NoPages));
+    assert_eq!(
+        status.unrecognised.unwrap().to_string(),
+        "none of ACE's telemetry pages opened within 2 minutes"
+    );
+}
+
+#[test]
+fn a_page_that_opens_before_2_minutes_ends_the_wait_even_if_it_closes_again() {
+    for kind in [PageKind::Physics, PageKind::Graphics, PageKind::Static] {
+        let open = Ace::found(LIVE);
+        let mut ace = without_pages();
+        ace.stall(119_992);
+        match kind {
+            PageKind::Physics => ace.physics = open.physics,
+            PageKind::Graphics => ace.graphics = open.graphics,
+            PageKind::Static => ace.static_page = open.static_page,
+        }
+        ace.step();
+        close_pages(&mut ace);
+        ace.stall(10_000);
+        assert_eq!(ace.step().unrecognised, None, "{kind:?}");
+    }
+}
+
+#[test]
+fn no_pages_stays_unrecognised_until_ace_restarts_and_the_restart_starts_the_wait_again() {
+    let open = Ace::found(LIVE);
+    let mut ace = without_pages();
+    ace.stall(120_004);
+    assert_eq!(ace.step().unrecognised, Some(Unrecognised::NoPages));
+
+    (ace.physics, ace.graphics, ace.static_page) = (open.physics, open.graphics, open.static_page);
+    assert_eq!(ace.run(10_000), [Idle]);
+    assert_eq!(ace.step().unrecognised, Some(Unrecognised::NoPages));
+
+    ace.running = false;
+    assert_eq!(ace.step().unrecognised, None);
+    ace.running = true;
+    close_pages(&mut ace);
+    assert_eq!(ace.stall(119_996), [Idle]);
+    assert_eq!(ace.step().unrecognised, None);
+    assert_eq!(ace.step().unrecognised, Some(Unrecognised::NoPages));
+}
+
 /// Offsets in the physics page.
 const ABS: usize = 252;
 

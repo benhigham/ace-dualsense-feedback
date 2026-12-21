@@ -21,6 +21,14 @@ const TESTED_VERSIONS: [&[u8]; 2] = [b"0.10.1", b"0.10.2"];
 /// 38 s, the page is missing but the status isn't live.
 const LIVE_WITHOUT_PHYSICS: Duration = Duration::from_secs(5);
 
+/// How long ACE's process can run without any of its pages opening. In the 24 recordings, a page
+/// opens within 7 ms when ACE was already running, and 1.7 to 2.0 s after its process starts in the
+/// two that catch it starting, `amg-kill` and `amg-quit`. Loading a session leaves only the physics
+/// page missing, for up to 38 s, and the graphics and static pages stay open. 2 minutes is a
+/// starting value, with a wide margin.
+const NO_PAGES_FOR_MINUTES: u64 = 2;
+const NO_PAGES_FOR: Duration = Duration::from_secs(60 * NO_PAGES_FOR_MINUTES);
+
 /// How long values can make no sense for before the telemetry is unrecognised. Until then, the
 /// frames are skipped.
 const IMPLAUSIBLE_FOR: Duration = Duration::from_secs(1);
@@ -74,8 +82,11 @@ impl PageKind {
 /// Why ACE's telemetry wasn't recognised.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unrecognised {
+    /// ACE's process has been running for a while without any of its pages opening, as if an
+    /// update had renamed them all.
+    NoPages,
     /// ACE has been live for a while without its physics page. If an update renamed every page, as
-    /// 0.6 did, the status would be missing too, and this couldn't tell.
+    /// 0.6 did, the status would be missing too and this couldn't fail. `NoPages` catches that.
     NoPhysicsPage,
     PageTooSmall(PageKind),
     /// `sm_version` isn't 1.0.
@@ -121,6 +132,10 @@ impl fmt::Display for Implausible {
 impl fmt::Display for Unrecognised {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
+            Self::NoPages => write!(
+                f,
+                "none of ACE's telemetry pages opened within {NO_PAGES_FOR_MINUTES} minutes"
+            ),
             Self::NoPhysicsPage => write!(f, "ACE is live but its physics page is missing"),
             Self::PageTooSmall(kind) => write!(
                 f,
@@ -144,6 +159,11 @@ pub(crate) struct Checks {
     unrecognised: Option<Unrecognised>,
     /// ACE's version, once it's known. The static page empties while a session loads.
     game_version: Option<Version>,
+    /// When the checks first saw ACE's process running. That's when they start waiting for a page,
+    /// even if ACE was already running when the app started.
+    running_since: Option<Duration>,
+    /// Whether any page has opened since then. It may have closed again.
+    page_opened: bool,
     /// When ACE became live without a physics page, if it still hasn't one.
     live_without_physics_since: Option<Duration>,
     frame: Judged,
@@ -187,6 +207,7 @@ impl Checks {
         }
         let checks = page_sizes(pages)
             .and(format_version(pages))
+            .and(self.any_page(now, pages))
             .and(self.physics_page(now, pages))
             .and(self.plausibility(now, pages));
         if self.unrecognised.is_none() {
@@ -198,6 +219,15 @@ impl Checks {
                 .game_version
                 .filter(|version| !TESTED_VERSIONS.contains(&version.as_bytes())),
             frame_is_plausible: self.frame.wrong.is_none(),
+        }
+    }
+
+    fn any_page(&mut self, now: Duration, pages: &Pages) -> Result<(), Unrecognised> {
+        let since = *self.running_since.get_or_insert(now);
+        self.page_opened |= pages.any_open();
+        match !self.page_opened && now - since >= NO_PAGES_FOR {
+            true => Err(Unrecognised::NoPages),
+            false => Ok(()),
         }
     }
 

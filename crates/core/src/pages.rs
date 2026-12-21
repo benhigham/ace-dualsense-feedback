@@ -17,6 +17,11 @@ pub struct Pages<'a> {
 }
 
 impl Pages<'_> {
+    /// Whether any of the three pages is open.
+    pub(crate) fn any_open(&self) -> bool {
+        self.physics.is_some() || self.graphics.is_some() || self.static_page.is_some()
+    }
+
     /// ACE's own status, from the graphics page: 0 off, 1 replay, 2 live, 3 paused.
     pub(crate) fn status(&self) -> Option<i32> {
         int(self.graphics?, 4)
