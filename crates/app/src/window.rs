@@ -132,6 +132,7 @@ impl eframe::App for StatusWindow {
 enum Message {
     Waiting,
     Ready,
+    ReadyUntested(Version),
     Driving,
     DrivingUntested(Version),
     Unrecognised,
@@ -142,7 +143,8 @@ impl From<Status> for Message {
         match (status.state, status.untested_version) {
             _ if status.unrecognised.is_some() => Self::Unrecognised,
             _ if !status.ace_running => Self::Waiting,
-            (State::Idle, _) => Self::Ready,
+            (State::Idle, None) => Self::Ready,
+            (State::Idle, Some(version)) => Self::ReadyUntested(version),
             (State::Driving | State::Resuming, None) => Self::Driving,
             (State::Driving | State::Resuming, Some(version)) => Self::DrivingUntested(version),
         }
@@ -153,7 +155,7 @@ impl Message {
     fn headline(&self) -> &'static str {
         match self {
             Self::Waiting => "Waiting for ACE",
-            Self::Ready => "Ready",
+            Self::Ready | Self::ReadyUntested(_) => "Ready",
             Self::Driving => "Driving",
             Self::DrivingUntested(_) => "Driving (new ACE version)",
             Self::Unrecognised => "This version of ACE isn't supported yet",
@@ -165,7 +167,7 @@ impl Message {
             Self::Waiting => "Start Assetto Corsa EVO and this app will connect by itself.".into(),
             Self::Ready => "ACE is running. Its driving data starts once you're on track.".into(),
             Self::Driving => "Reading the car's driving data from ACE.".into(),
-            Self::DrivingUntested(version) => format!(
+            Self::ReadyUntested(version) | Self::DrivingUntested(version) => format!(
                 "This app hasn't been tested with ACE {version}. Everything still runs. \
                  If something seems wrong, tell us."
             )
@@ -183,7 +185,7 @@ impl Message {
             Self::Waiting => GREY,
             Self::Ready => BLUE,
             Self::Driving => GREEN,
-            Self::DrivingUntested(_) => AMBER,
+            Self::ReadyUntested(_) | Self::DrivingUntested(_) => AMBER,
             Self::Unrecognised => RED,
         }
     }
@@ -192,7 +194,7 @@ impl Message {
     fn needs_attention(&self) -> bool {
         match self {
             Self::Waiting | Self::Ready | Self::Driving => false,
-            Self::DrivingUntested(_) | Self::Unrecognised => true,
+            Self::ReadyUntested(_) | Self::DrivingUntested(_) | Self::Unrecognised => true,
         }
     }
 

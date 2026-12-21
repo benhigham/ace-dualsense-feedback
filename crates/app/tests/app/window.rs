@@ -171,11 +171,21 @@ fn resuming_counts_as_driving() {
 }
 
 #[test]
-fn a_new_version_shows_only_while_driving() {
-    let paused = status(drive("0.11").status(100, 3), "window-new-paused");
-    assert_eq!(headline(paused), READY);
+fn a_new_version_can_still_be_reported_while_paused() {
+    let mut window = Window::open(1.0);
+    window.show(
+        status(drive("0.11").status(100, 3), "window-new-paused"),
+        READY,
+    );
+    assert_eq!(window.controls(), [Some(REPORT.to_owned())]);
+    let note = window
+        .harness
+        .query_by_label_contains("hasn't been tested with ACE 0.11");
+    assert!(note.is_some());
+
     let exited = drive("0.11").event(100, "game process exited");
-    assert_eq!(headline(status(exited, "window-new-exited")), WAITING);
+    window.show(status(exited, "window-new-exited"), WAITING);
+    assert_eq!(window.controls(), []);
 }
 
 #[test]
