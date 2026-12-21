@@ -79,7 +79,7 @@ fn a_format_version_other_than_1_0_is_unrecognised() {
 
 #[test]
 fn an_untested_ace_version_is_reported_and_everything_keeps_running() {
-    for game in [&b"0.10.1"[..], b""] {
+    for game in [&b"0.10.1"[..], b"0.10.2", b""] {
         let mut ace = Ace::found(LIVE);
         ace.set_versions(b"1.0", game);
         assert_eq!(ace.run(400), [Resuming, Driving], "{game:?}");

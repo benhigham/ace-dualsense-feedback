@@ -13,7 +13,9 @@ const FORMAT_VERSION: &[u8] = b"1.0";
 
 /// The versions of ACE the app has been tested with. Anything else gets a warning, and still runs,
 /// because most updates change nothing. Adding a version means a new release.
-const TESTED_VERSIONS: [&[u8]; 1] = [b"0.10.1"];
+///
+/// 0.10.1 is where the recordings come from, and 0.10.2 has been driven since it came out.
+const TESTED_VERSIONS: [&[u8]; 2] = [b"0.10.1", b"0.10.2"];
 
 /// How long ACE can say it's live without a physics page. While a session loads, which takes up to
 /// 38 s, the page is missing but the status isn't live.
