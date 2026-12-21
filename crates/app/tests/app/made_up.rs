@@ -28,9 +28,7 @@ impl MadeUp {
     }
 
     fn counter(self, ms: i64, counter: i32) -> Self {
-        let mut page = vec![0; 4096];
-        page[..4].copy_from_slice(&counter.to_le_bytes());
-        self.record(PHYSICS, ms, (counter, counter), &page)
+        self.record(PHYSICS, ms, (counter, counter), &physics(counter))
     }
 
     /// Moves the physics counter on every 3 ms, as ACE does while driving.
@@ -80,9 +78,16 @@ impl MadeUp {
     }
 }
 
+/// A physics page for a car standing still.
+pub fn physics(counter: i32) -> Vec<u8> {
+    let mut page = vec![0; 4096];
+    page[..4].copy_from_slice(&counter.to_le_bytes());
+    page
+}
+
 /// A graphics page with a status, and the car's name so that it passes the checks. Every other
 /// value is 0, as for a car standing still in reverse.
-fn graphics(status: i32) -> Vec<u8> {
+pub fn graphics(status: i32) -> Vec<u8> {
     let mut page = vec![0; 8192];
     page[4..8].copy_from_slice(&status.to_le_bytes());
     let name = b"Made-up GT3";

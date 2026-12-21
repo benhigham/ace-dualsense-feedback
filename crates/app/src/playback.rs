@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use feedback_core::{Core, Settings, Status};
 
 use crate::capture::Capture;
-use crate::recording::{Content, PageKind, Recording};
+use crate::recorder::Recorder;
+use crate::recording::Recording;
 use crate::telemetry::{Latest, STEP};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,38 +26,20 @@ pub enum Ending {
     CutOff,
 }
 
-impl Latest {
-    fn update(&mut self, content: Content) {
-        match content {
-            Content::Page(kind, data) => *self.page(kind) = Some(data),
-            Content::PageClosed(kind) => *self.page(kind) = None,
-            Content::AceStarted => self.ace_running = true,
-            Content::AceExited => self.ace_running = false,
-            Content::Other => {}
-        }
-    }
-
-    fn page(&mut self, kind: PageKind) -> &mut Option<Vec<u8>> {
-        match kind {
-            PageKind::Physics => &mut self.physics,
-            PageKind::Graphics => &mut self.graphics,
-            PageKind::Static => &mut self.static_page,
-        }
-    }
-}
-
 /// Plays a whole recording into `capture`, calling `on_change` with the first status and then
-/// whenever it changes.
+/// whenever it changes. A `recorder` records it as if ACE were running.
 pub fn play(
     mut recording: Recording,
     speed: Speed,
     capture: &mut Capture,
+    recorder: Option<&Recorder>,
     mut on_change: impl FnMut(Duration, Status),
 ) -> io::Result<Ending> {
     let started = Instant::now();
     let settings = Settings::default();
     let mut core = Core::default();
     let mut latest = Latest::default();
+    let mut tap = recorder.map(Recorder::tap);
     let mut shown = None;
     let mut now = Duration::ZERO;
     let mut ending = Ending::Complete;
@@ -71,6 +54,9 @@ pub fn play(
     loop {
         while let Some(record) = next.take_if(|record| record.at <= now) {
             latest.update(record.content);
+            if let Some(tap) = &mut tap {
+                tap.record(record.at, &latest.pages());
+            }
             next = read()?;
         }
         if speed == Speed::Real {
@@ -78,6 +64,9 @@ pub fn play(
         }
         let (status, frame) = core.step(now, &latest.pages(), &settings);
         capture.send(now, frame);
+        if let Some(recorder) = recorder {
+            recorder.follow(&status);
+        }
         if shown != Some(status) {
             shown = Some(status);
             on_change(now, status);

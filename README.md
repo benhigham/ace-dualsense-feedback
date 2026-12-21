@@ -39,12 +39,14 @@ Drive lasted 600.0 s: 149988 steps, longest gap 5.1 ms, 0 late, 199940 physics f
 
 Steps should be about 4 ms apart. A step is late if it comes 8 ms or more after the one before, so at least one was missed. ACE writes about 333 physics frames a second.
 
+**Record a drive for a bug report:** turn on "Record a drive" in the window, drive, then choose "Save recording". It saves the last 2 minutes to `%AppData%\ACE DualSense Feedback` (`~/.local/share/ACE DualSense Feedback` on Linux), where the app's settings are too. The driver's name and all car IDs are blanked before anything is kept, and it won't save if the player's car ID is anywhere else. The app won't save telemetry it doesn't recognise, because the name could be somewhere else in it. For the same reason, on an ACE version it hasn't been tested with, you have to drive for a moment before you can save.
+
 **Play a recording:**
 
 ```sh
 cargo run -- --play recordings/amg-collision-light-20261214-183145.acetrec --to capture --speed max
 ```
 
-This prints each change of state with its time. `--to capture` keeps the controller frames in memory instead of sending them to a controller. `--speed 1` plays in real time and shows the status in the window (and in the tray, on Windows), and the app ends when the recording does. On Linux there's no tray icon, so closing the window quits. `--speed max` has no window. The [recordings' release](https://github.com/benhigham/ace-dualsense-feedback/releases/tag/recordings-ace-0.10.1) says what each one covers.
+This prints each change of state with its time. `--to capture` keeps the controller frames in memory instead of sending them to a controller. `--speed 1` plays in real time and shows the status in the window (and in the tray, on Windows), and the app ends when the recording does. You can record during playback too. On Linux there's no tray icon, so closing the window quits. `--speed max` has no window. The [recordings' release](https://github.com/benhigham/ace-dualsense-feedback/releases/tag/recordings-ace-0.10.1) says what each one covers.
 
 Each [CI run](https://github.com/benhigham/ace-dualsense-feedback/actions/workflows/ci.yml) keeps a Windows build of the app as a download.

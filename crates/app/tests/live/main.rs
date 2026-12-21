@@ -6,13 +6,17 @@ mod exe;
 mod fake_ace;
 mod lines;
 
+use std::fs;
 use std::mem;
 use std::ops::ControlFlow;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ace_dualsense_feedback::live::{self, DriveTiming};
+use ace_dualsense_feedback::recorder::Recorder;
+use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
 use feedback_core::State::{self, Driving, Idle, Resuming};
 
 use fake_ace::{FakeAce, LIVE, OFF, PAUSED, pages_that_exist};
@@ -52,13 +56,17 @@ struct App {
 
 impl App {
     fn start() -> Self {
+        Self::start_with(Recorder::new("not used".into()))
+    }
+
+    fn start_with(recorder: Recorder) -> Self {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(Mutex::new(false));
         let hold_up = Arc::new(Mutex::new(Duration::ZERO));
         let thread = thread::spawn({
             let (seen, stop, hold_up) = (seen.clone(), stop.clone(), hold_up.clone());
             move || {
-                live::run(|step| {
+                live::run(&recorder, |step| {
                     let int = |page: &[u8], at: usize| {
                         i32::from_le_bytes(page[at..at + 4].try_into().unwrap())
                     };
@@ -267,5 +275,54 @@ fn a_drive_shows_how_well_the_loop_kept_time() {
         resumed.last().unwrap().drive.steps,
         1,
         "each drive starts again"
+    );
+}
+
+#[test]
+fn a_drive_can_be_saved_while_it_goes_on() {
+    let _guard = one_at_a_time();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("live-saved");
+    let _ = fs::remove_dir_all(&folder);
+    let recorder = Recorder::new(folder);
+    recorder.set_on(true);
+    let app = App::start_with(recorder.clone());
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    app.wait_for("a loaded session", |seen| seen.counter.is_some());
+    let before = ace.drive();
+    app.wait_for("Driving", |seen| seen.state == Driving);
+
+    // Saves one after another, for as long as the drive lasts.
+    let (sender, saved) = mpsc::channel();
+    for _ in 0..10 {
+        thread::sleep(Duration::from_millis(500));
+        let sender = sender.clone();
+        recorder.save(move |result| sender.send(result.unwrap()).unwrap());
+    }
+    let last = ace.pause();
+    let pause = app.wait_for("the pause", |seen| seen.status == Some(PAUSED));
+    let drive = pause.last().unwrap().drive;
+    assert!(drive.late < drive.steps / 100, "{drive:?}");
+
+    recorder.finish_saving();
+    recorder.save(move |result| sender.send(result.unwrap()).unwrap());
+    recorder.finish_saving();
+    let whole = saved.try_iter().last().unwrap();
+    let mut recording = Recording::open(&whole).unwrap();
+    let mut counters = Vec::new();
+    while let Some(record) = recording.next_record().unwrap() {
+        if let Content::Page(PageKind::Physics, page) = record.content {
+            counters.push(i32::from_le_bytes(page[..4].try_into().unwrap()));
+        }
+    }
+    counters.retain(|counter| (before..=last).contains(counter));
+    counters.dedup();
+    assert!(counters.is_sorted());
+    let written = (last - before) as usize;
+    assert!(
+        counters.len() * 100 >= written * 98,
+        "{} of {written}",
+        counters.len()
     );
 }

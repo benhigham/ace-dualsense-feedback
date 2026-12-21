@@ -8,6 +8,7 @@ use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
 use feedback_core::State::{self, Driving, Idle, Resuming};
 use feedback_core::{Colour, ControllerFrame, Rumble, Trigger};
 
+use crate::recorder::{empty_folder, record, recorder, save};
 use crate::window::headline;
 use crate::{play_all, states};
 
@@ -224,4 +225,56 @@ fn the_window_shows_ready_during_a_pause() {
         let (_, status) = changes.iter().rfind(|(changed, _)| *changed <= at).unwrap();
         assert_eq!(headline(*status), expected, "at {at} ms");
     }
+}
+
+/// Records while playing a real recording, and checks that what it saves has the same states as the
+/// original at the same moments.
+fn check_recording_again(name: &str) {
+    let original = recording(name);
+    let recorder = recorder(&empty_folder(&format!("again-{name}")));
+    record(&original, &recorder);
+    let saved = save(&recorder).unwrap();
+
+    let last_change = |path| {
+        let (mut recording, mut last) = (Recording::open(path).unwrap(), Duration::ZERO);
+        while let Some(record) = recording.next_record().unwrap() {
+            if !matches!(record.content, Content::Other) {
+                last = record.at;
+            }
+        }
+        last.as_millis()
+    };
+    let (lasts, original_lasts) = (last_change(&saved), last_change(&original));
+    let start = original_lasts - lasts;
+    assert!((118_000..=120_000).contains(&lasts), "it lasts {lasts} ms");
+
+    let expected = states(&play_all(&original).0);
+    let (changes, _, ending) = play_all(&saved);
+    assert_eq!(ending, Ending::Complete);
+    let actual = states(&changes);
+    let state_at = |changes: &[(u128, State)], at| {
+        let (_, state) = changes.iter().rfind(|(changed, _)| *changed <= at).unwrap();
+        *state
+    };
+    // It can't tell that it's Driving until the counter has moved.
+    for at in (12..lasts).step_by(4) {
+        let state = state_at(&actual, at);
+        // The steps of the two fall at different times, so changes can be a step or two apart.
+        let nearby = [0, 4, 8, 12, 16].map(|ms| state_at(&expected, start + at + ms - 8));
+        assert!(
+            nearby.contains(&state),
+            "{state:?} at {at} ms, but the original has {nearby:?}"
+        );
+    }
+    assert_eq!(
+        actual.last().unwrap().1,
+        expected.last().unwrap().1,
+        "at the end"
+    );
+}
+
+#[test]
+fn a_drive_recorded_again_has_the_same_states() {
+    check_recording_again("amg-slide-20261214-180506");
+    check_recording_again("pilot-20261214-155421");
 }

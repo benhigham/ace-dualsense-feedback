@@ -57,6 +57,38 @@ fn unrecognised_telemetry_stays_idle_until_ace_restarts() {
 }
 
 #[test]
+fn the_layout_is_checked_by_a_tested_version_or_by_values_that_make_sense() {
+    let mut ace = Ace::found(PAUSED);
+    ace.set_versions(b"1.0", b"0.10.1");
+    assert!(ace.step().layout_checked, "a tested version");
+    ace.set_versions(b"", b"");
+    assert!(ace.step().layout_checked, "the static page has emptied");
+    ace.running = false;
+    assert!(!ace.step().layout_checked, "ACE has closed");
+
+    for version in [&b"0.12"[..], b""] {
+        let mut ace = Ace::found(PAUSED);
+        ace.set_versions(b"1.0", version);
+        ace.run(400);
+        assert!(!ace.step().layout_checked, "nothing is checked in a pause");
+        let mut ace = Ace::driving();
+        ace.set_versions(b"1.0", version);
+        assert!(ace.step().layout_checked, "driving makes sense");
+
+        let mut ace = Ace::found(LIVE);
+        ace.set_versions(b"1.0", version);
+        ace.set_text_in_graphics(3086, b"");
+        ace.run(900);
+        let status = ace.step();
+        assert_eq!((status.unrecognised, status.layout_checked), (None, false));
+    }
+
+    let mut ace = Ace::driving();
+    ace.set_versions(b"2.0", b"0.10.1");
+    assert!(!ace.step().layout_checked, "unrecognised");
+}
+
+#[test]
 fn a_format_version_other_than_1_0_is_unrecognised() {
     for format in [&b"1.0"[..], b""] {
         let mut ace = Ace::found(LIVE);

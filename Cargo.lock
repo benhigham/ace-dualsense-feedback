@@ -118,6 +118,7 @@ dependencies = [
  "egui_kittest",
  "feedback-core",
  "flate2",
+ "memchr",
  "serde",
  "serde_json",
  "tray-icon",

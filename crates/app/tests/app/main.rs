@@ -1,6 +1,7 @@
 mod cli;
 mod made_up;
 mod playback;
+mod recorder;
 mod recordings;
 mod tray;
 mod window;
@@ -17,7 +18,7 @@ fn play_all(path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
     let mut changes = Vec::new();
     let mut capture = Capture::default();
     let recording = Recording::open(path).unwrap();
-    let ending = play(recording, Speed::Max, &mut capture, |at, status| {
+    let ending = play(recording, Speed::Max, &mut capture, None, |at, status| {
         changes.push((at.as_millis(), status));
     })
     .unwrap();
