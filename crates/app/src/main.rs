@@ -77,14 +77,14 @@ fn cannot_play(path: &Path, error: &io::Error) -> ExitCode {
 
 /// What follows the telemetry when there's a window.
 struct Watcher {
-    window: Sender<Status>,
+    statuses: Sender<Status>,
     recorder: Recorder,
 }
 
 impl Watcher {
     fn show(&self, status: Status) {
         // It fails once the window has closed or couldn't open, and then nobody is looking.
-        let _ = self.window.send(status);
+        let _ = self.statuses.send(status);
     }
 }
 
@@ -95,9 +95,9 @@ fn with_window(follow: impl FnOnce(Watcher) -> ExitCode + Send + 'static) -> Exi
     let folder = app_settings::folder();
     let settings = AppSettings::load(&folder);
     let recorder = Recorder::new(folder);
-    let (window, statuses) = mpsc::channel();
+    let (sender, statuses) = mpsc::channel();
     let watcher = Watcher {
-        window,
+        statuses: sender,
         recorder: recorder.clone(),
     };
     let follower = thread::spawn(move || follow(watcher));

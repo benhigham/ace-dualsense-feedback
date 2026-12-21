@@ -2,16 +2,18 @@
 
 use std::fs::{self, File};
 use std::io::Read;
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recorder::{NotSaved, Recorder, Tap};
 use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
-use feedback_core::Pages;
 use feedback_core::State::{Driving, Idle, Resuming};
+use feedback_core::{Pages, Status, Unrecognised};
 use flate2::read::GzDecoder;
 
 use crate::made_up::{self, MadeUp};
@@ -28,7 +30,17 @@ pub fn empty_folder(name: &str) -> PathBuf {
 pub fn recorder(folder: &Path) -> Recorder {
     let recorder = Recorder::new(folder.to_owned());
     recorder.set_on(true);
+    recorder.follow(&checked());
     recorder
+}
+
+/// What the core says once it's sure of the layout, for tests without a core.
+fn checked() -> Status {
+    Status {
+        ace_running: true,
+        layout_checked: true,
+        ..Status::default()
+    }
 }
 
 pub fn record(path: &Path, recorder: &Recorder) {
@@ -79,13 +91,7 @@ fn drive(tap: &mut Tap, from_ms: u64, to_ms: u64) {
     let graphics = made_up::graphics(2);
     for ms in (from_ms..to_ms).step_by(10) {
         let physics = made_up::physics(ms as i32 + 1);
-        let pages = Pages {
-            ace_running: true,
-            physics: Some(&physics),
-            graphics: Some(&graphics),
-            static_page: None,
-        };
-        tap.record(Duration::from_millis(ms), &pages);
+        tap.record(Duration::from_millis(ms), &running(&physics, &graphics));
     }
 }
 
@@ -96,17 +102,33 @@ fn uncompressed(path: &Path) -> Vec<u8> {
     bytes
 }
 
-/// The time of each physics frame in a saved recording, and its counter.
-pub fn frames(path: &Path) -> Vec<(Duration, i32)> {
+/// Each page of one kind in a recording, and when it came.
+fn pages(path: &Path, wanted: PageKind) -> Vec<(Duration, Vec<u8>)> {
     let mut recording = Recording::open(path).unwrap();
-    let mut frames = Vec::new();
-    while let Some(record) = recording.next_record().unwrap() {
-        if let Content::Page(PageKind::Physics, page) = record.content {
-            let counter = i32::from_le_bytes(page[..4].try_into().unwrap());
-            frames.push((record.at, counter));
-        }
+    iter::from_fn(|| recording.next_record().unwrap())
+        .filter_map(|record| match record.content {
+            Content::Page(kind, page) if kind == wanted => Some((record.at, page)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The time of each physics frame in a recording, and its counter.
+pub fn frames(path: &Path) -> Vec<(Duration, i32)> {
+    let counter = |page: Vec<u8>| i32::from_le_bytes(page[..4].try_into().unwrap());
+    (pages(path, PageKind::Physics).into_iter())
+        .map(|(at, page)| (at, counter(page)))
+        .collect()
+}
+
+/// ACE's pages while it's running, without the static page.
+fn running<'a>(physics: &'a [u8], graphics: &'a [u8]) -> Pages<'a> {
+    Pages {
+        ace_running: true,
+        physics: Some(physics),
+        graphics: Some(graphics),
+        static_page: None,
     }
-    frames
 }
 
 #[test]
@@ -173,13 +195,7 @@ fn names_and_ids_are_never_saved() {
     let mut tap = recorder.tap();
     let mut record = |ms, graphics: &[u8]| {
         let physics = made_up::physics(ms as i32);
-        let pages = Pages {
-            ace_running: true,
-            physics: Some(&physics),
-            graphics: Some(graphics),
-            static_page: None,
-        };
-        tap.record(Duration::from_millis(ms), &pages);
+        tap.record(Duration::from_millis(ms), &running(&physics, graphics));
     };
     // Once as the pages that a recording starts with, once as a change.
     record(0, &graphics);
@@ -194,17 +210,11 @@ fn names_and_ids_are_never_saved() {
     for secret in [&b"Ada"[..], b"Lovelace", b"ID-"] {
         assert!(!contains(secret), "{}", String::from_utf8_lossy(secret));
     }
-    let mut recording = Recording::open(&saved).unwrap();
-    let mut last = None;
-    while let Some(record) = recording.next_record().unwrap() {
-        if let Content::Page(PageKind::Graphics, page) = record.content {
-            last = Some(page);
-        }
-    }
+    let (_, last) = pages(&saved, PageKind::Graphics).pop().unwrap();
     let expected: Vec<_> = (graphics.iter().enumerate())
         .map(|(at, &byte)| if is_private(&at) { 0 } else { byte })
         .collect();
-    assert!(last.unwrap() == expected);
+    assert!(last == expected);
 }
 
 #[test]
@@ -228,6 +238,7 @@ fn the_header_says_nothing_about_the_player_or_their_pc() {
 fn nothing_is_saved_unless_something_was_recorded() {
     let folder = empty_folder("recorder-nothing");
     let recorder = Recorder::new(folder.clone());
+    recorder.follow(&checked());
     let assert_nothing = |when| {
         let result = save(&recorder);
         assert!(
@@ -267,25 +278,21 @@ fn unrecognised_telemetry_is_never_saved_even_after_ace_closes() {
             .versions(500, "2.0", "0.12")
             .counter_runs(503, 1000)
     };
-    record(&drive().save("recorder-unrecognised-open"), &recorder);
-    let result = save(&recorder);
-    assert!(
-        matches!(result, Err(NotSaved::Unrecognised(_))),
-        "{result:?}"
-    );
-    let reason = result.unwrap_err().to_string();
-    assert!(
-        reason.contains("ACE's telemetry format is 2.0, not 1.0"),
-        "{reason}"
-    );
-
     // Its pages can stay open for a while after it closes.
     let closed = drive()
         .event(1000, "game process exited")
         .event(1100, "recorder stopped");
-    record(&closed.save("recorder-unrecognised-closed"), &recorder);
-    let result = save(&recorder);
-    assert!(matches!(result, Err(NotSaved::Nothing)), "{result:?}");
+    for (drive, name) in [(drive(), "open"), (closed, "closed")] {
+        record(
+            &drive.save(&format!("recorder-unrecognised-{name}")),
+            &recorder,
+        );
+        let reason = save(&recorder).unwrap_err().to_string();
+        assert!(
+            reason.contains("ACE's telemetry format is 2.0, not 1.0"),
+            "with ACE {name}: {reason}"
+        );
+    }
     assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
 
     let restarted = drive()
@@ -304,6 +311,81 @@ fn unrecognised_telemetry_is_never_saved_even_after_ace_closes() {
             .windows(4)
             .any(|bytes| bytes == b"0.12")
     );
+}
+
+/// In a new version of ACE that has moved its layout, the name could be anywhere.
+#[test]
+fn nothing_is_saved_before_the_layout_has_been_checked() {
+    let folder = empty_folder("recorder-unchecked");
+    let recorder = Recorder::new(folder.clone());
+    recorder.set_on(true);
+    let result = |recording: MadeUp, name: &str| {
+        record(
+            &recording.save(&format!("recorder-unchecked-{name}")),
+            &recorder,
+        );
+        save(&recorder)
+    };
+    let menu = |version| MadeUp::new().versions(0, "1.0", version).status(1, 0);
+    // The car's name isn't where it should be. That takes 1 s to count as unrecognised.
+    let mut moved = made_up::graphics(2);
+    moved.copy_within(3086..3119, 3166);
+    moved[3086..3119].fill(0);
+    let moved = || {
+        menu("0.12")
+            .record(1, 10, (7, 7), &moved)
+            .counter_runs(20, 900)
+    };
+    for (unchecked, name) in [
+        (menu("0.12"), "menu"),
+        (menu(""), "no-version"),
+        (moved(), "moved"),
+    ] {
+        let result = result(unchecked, name);
+        assert!(
+            matches!(result, Err(NotSaved::Unchecked)),
+            "{name}: {result:?}"
+        );
+    }
+    // It never can be checked now, so it's gone.
+    let closed = moved().event(900, "game process exited");
+    let result_closed = result(closed, "closed");
+    assert!(
+        matches!(result_closed, Err(NotSaved::Nothing)),
+        "{result_closed:?}"
+    );
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+
+    result(menu("0.10.1"), "tested-menu").unwrap();
+    let drive = || menu("0.12").status(10, 2).counter_runs(20, 100);
+    result(drive(), "driven").unwrap();
+    let closed = drive().event(100, "game process exited");
+    result(closed, "driven-closed").unwrap();
+}
+
+#[test]
+fn a_save_that_has_started_is_dropped_if_the_telemetry_turns_out_wrong() {
+    let folder = empty_folder("recorder-turns-out-wrong");
+    let recorder = recorder(&folder);
+    drive(&mut recorder.tap(), 0, 120_000);
+    let (sender, result) = mpsc::channel();
+    recorder.save(move |saved| sender.send(saved).unwrap());
+    let started = Instant::now();
+    while fs::read_dir(&folder).unwrap().count() == 0 {
+        assert!(started.elapsed() < Duration::from_secs(60), "no file");
+        thread::yield_now();
+    }
+    // ACE closes and starts again straight after, all while the file is being written.
+    recorder.follow(&Status {
+        ace_running: true,
+        unrecognised: Some(Unrecognised::NoPhysicsPage),
+        ..Status::default()
+    });
+    recorder.follow(&Status::default());
+    recorder.follow(&checked());
+    let result = result.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
 }
 
 #[test]
@@ -353,13 +435,10 @@ fn a_recorder_that_falls_behind_catches_up_with_the_latest_pages() {
     let mut offer = |counter: i32, graphics: &[u8]| {
         let physics = &mut noisy_pages[counter as usize % 16];
         physics[..4].copy_from_slice(&counter.to_le_bytes());
-        let pages = Pages {
-            ace_running: true,
-            physics: Some(physics),
-            graphics: Some(graphics),
-            static_page: None,
-        };
-        tap.offer(Duration::from_micros(counter as u64), &pages);
+        tap.offer(
+            Duration::from_micros(counter as u64),
+            &running(physics, graphics),
+        );
     };
     for counter in 0..50_000_i32 {
         graphics[100..104].copy_from_slice(&counter.to_le_bytes());
@@ -371,15 +450,8 @@ fn a_recorder_that_falls_behind_catches_up_with_the_latest_pages() {
 
     // The graphics page is the same as last time, but the recorder had no room for it then.
     offer(50_000, &graphics);
-    let mut recording = Recording::open(&save(&recorder).unwrap()).unwrap();
-    let mut last = (Vec::new(), Vec::new());
-    while let Some(record) = recording.next_record().unwrap() {
-        match record.content {
-            Content::Page(PageKind::Physics, page) => last.0 = page[..4].to_vec(),
-            Content::Page(PageKind::Graphics, page) => last.1 = page[100..104].to_vec(),
-            _ => {}
-        }
-    }
-    let expected = [50_000_i32, 49_999].map(|counter| counter.to_le_bytes().to_vec());
-    assert_eq!([last.0, last.1], expected);
+    let saved = save(&recorder).unwrap();
+    assert_eq!(frames(&saved).last().unwrap().1, 50_000);
+    let (_, last) = pages(&saved, PageKind::Graphics).pop().unwrap();
+    assert!(last == graphics);
 }

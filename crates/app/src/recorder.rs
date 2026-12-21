@@ -1,8 +1,8 @@
 //! Keeps the last 2 minutes of telemetry while the player has "Record a drive" on, so that they can
 //! save it for a bug report.
 //!
-//! The telemetry only ever hands over a copy of each page that changed. One thread compresses them,
-//! and another writes the file, so neither a busy computer nor a slow disk can hold it up.
+//! Live telemetry only ever hands over a copy of each page that changed. One thread compresses
+//! them, and another writes the file, so neither a busy computer nor a slow disk can hold it up.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -32,11 +32,8 @@ const CHUNK: Duration = Duration::from_secs(1);
 
 /// The parts of the graphics page that say who's driving: the IDs of the car in view and the
 /// player's car, the driver's name and surname, and the ID of every car. They're zeroed before
-/// anything is kept. If you change them, change `BLANKED` too.
+/// anything is kept.
 const PRIVATE: [Range<usize>; 3] = [8..40, 3020..3086, 3940..4900];
-
-/// What the file says was zeroed, in the same words as the prototype's `scrub.py`.
-const BLANKED: &str = "graphics bytes 8 to 39, 3020 to 3085, 3940 to 4899";
 
 /// How many changes can wait to be compressed. ACE makes about 450 a second, so this is several
 /// seconds' worth, and at most about 25 MB.
@@ -47,6 +44,8 @@ const QUEUE: usize = 4096;
 pub enum NotSaved {
     /// Blanking could have missed a name, because the layout may have moved.
     Unrecognised(Unrecognised),
+    /// The same, because the checks haven't had a chance to pass yet.
+    Unchecked,
     Nothing,
     Failed {
         folder: PathBuf,
@@ -61,10 +60,15 @@ impl fmt::Display for NotSaved {
                 f,
                 "Not saved, because {reason}. The app couldn't be sure of leaving out your name."
             ),
+            Self::Unchecked => write!(
+                f,
+                "Not saved, because the app hasn't checked this version of ACE yet, and couldn't \
+                 be sure of leaving out your name. Drive for a few seconds, then try again."
+            ),
             Self::Nothing => write!(
                 f,
-                "Nothing to save yet. The app only records while \"Record a drive\" is on and ACE is \
-                 running."
+                "Nothing to save yet. The app only records while \"Record a drive\" is on and \
+                 ACE is running."
             ),
             Self::Failed { folder, error } => {
                 write!(f, "Couldn't save to {}: {error}", folder.display())
@@ -78,7 +82,7 @@ impl fmt::Display for NotSaved {
 pub struct Recorder {
     folder: Arc<Path>,
     control: Arc<Mutex<Control>>,
-    keeper: SyncSender<Message>,
+    keeper: SyncSender<Request>,
     saves: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
@@ -86,20 +90,34 @@ pub struct Recorder {
 #[derive(Default)]
 struct Control {
     on: bool,
-    unrecognised: Option<Unrecognised>,
+    ace_running: bool,
+    trust: Trust,
     /// Goes up whenever everything recorded so far has to be forgotten. Records carry it, so that
     /// any still on their way are forgotten too.
-    drive: u64,
+    generation: u64,
+    /// How many of those were because the telemetry couldn't be trusted.
+    distrusted: u64,
 }
 
-enum Message {
+/// Whether the parts that say who's driving are known to be where the app blanks them.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Trust {
+    /// It isn't known yet. What's recorded meanwhile is kept, but not saved.
+    #[default]
+    Unchecked,
+    Checked,
+    /// They may not be. This stays after ACE closes, so that the player can still see why.
+    Unrecognised(Unrecognised),
+}
+
+enum Request {
     Record {
-        drive: u64,
+        generation: u64,
         record: Record,
     },
     /// Asks for everything kept so far.
     Save(Sender<Vec<Arc<Chunk>>>),
-    /// The drive may have to be forgotten, which every message checks.
+    /// What's kept may have to be forgotten, which every request checks.
     Check,
 }
 
@@ -107,10 +125,10 @@ impl Recorder {
     /// A recorder that's off, and saves to this folder. It creates the folder when it's needed.
     pub fn new(folder: PathBuf) -> Self {
         let control = Arc::new(Mutex::new(Control::default()));
-        let (keeper, messages) = mpsc::sync_channel(QUEUE);
+        let (keeper, requests) = mpsc::sync_channel(QUEUE);
         thread::spawn({
             let control = control.clone();
-            move || keep(&messages, &control)
+            move || keep(&requests, &control)
         });
         Self {
             folder: folder.into(),
@@ -134,28 +152,44 @@ impl Recorder {
 
     /// Tells the recorder what the core made of the telemetry. While it's unrecognised, nothing is
     /// recorded. What came before is forgotten, because it may have been wrong for a while before
-    /// the core could tell.
+    /// the core could tell. It's also forgotten if ACE closes before the core could check it.
     pub fn follow(&self, status: &Status) {
-        let unrecognised = status.unrecognised;
-        let was = mem::replace(&mut self.control.lock().unwrap().unrecognised, unrecognised);
-        if unrecognised.is_some() && was.is_none() {
+        let distrusted = {
+            let mut control = self.control.lock().unwrap();
+            let was_running = mem::replace(&mut control.ace_running, status.ace_running);
+            let trust = match status.unrecognised {
+                Some(reason) => Trust::Unrecognised(reason),
+                None if !status.ace_running => control.trust,
+                None if status.layout_checked => Trust::Checked,
+                None => Trust::Unchecked,
+            };
+            let was = mem::replace(&mut control.trust, trust);
+            let distrusted = match trust {
+                Trust::Unrecognised(_) => !matches!(was, Trust::Unrecognised(_)),
+                Trust::Unchecked => was_running && !status.ace_running,
+                Trust::Checked => false,
+            };
+            control.distrusted += u64::from(distrusted);
+            distrusted
+        };
+        if distrusted {
             self.forget();
         }
     }
 
     fn forget(&self) {
-        self.control.lock().unwrap().drive += 1;
-        // If there's no room, the messages already waiting do the same.
-        let _ = self.keeper.try_send(Message::Check);
+        self.control.lock().unwrap().generation += 1;
+        // If there's no room, the requests already waiting do the same.
+        let _ = self.keeper.try_send(Request::Check);
     }
 
     /// Where a source of telemetry hands over what it reads. Only one is used at a time, and a new
-    /// one starts a new drive.
+    /// one starts a new recording.
     pub fn tap(&self) -> Tap {
         self.forget();
         Tap {
             recorder: self.clone(),
-            drive: 0,
+            generation: 0,
             sent: Latest::default(),
             blanked: Vec::new(),
         }
@@ -178,14 +212,21 @@ impl Recorder {
     }
 
     fn save_now(&self) -> Result<PathBuf, NotSaved> {
-        self.check_recognised()?;
+        let distrusted = {
+            let control = self.control.lock().unwrap();
+            if let Trust::Unrecognised(reason) = control.trust {
+                return Err(NotSaved::Unrecognised(reason));
+            }
+            control.distrusted
+        };
         let (sender, chunks) = mpsc::channel();
         // If the other thread has panicked, nothing is kept any more.
-        let _ = self.keeper.send(Message::Save(sender));
+        let _ = self.keeper.send(Request::Save(sender));
         let chunks = chunks.recv().unwrap_or_default();
         if !chunks.iter().any(|chunk| chunk.has_pages) {
             return Err(NotSaved::Nothing);
         }
+        self.check_trusted(distrusted)?;
         let failed = |error| NotSaved::Failed {
             folder: self.folder.to_path_buf(),
             error,
@@ -193,19 +234,22 @@ impl Recorder {
         let (path, file) = new_file(&self.folder).map_err(failed)?;
         write_chunks(file, &chunks)
             .map_err(failed)
-            // The core may only have been able to tell by now.
-            .and_then(|()| self.check_recognised())
+            // The core may have found something wrong in the meantime.
+            .and_then(|()| self.check_trusted(distrusted))
             .inspect_err(|_| {
-                // There's nothing more to do if this fails too, and `error` already says why.
+                // If this fails too, there's nothing more to do, and the first reason matters more.
                 let _ = fs::remove_file(&path);
             })?;
         Ok(path)
     }
 
-    fn check_recognised(&self) -> Result<(), NotSaved> {
-        match self.control.lock().unwrap().unrecognised {
-            Some(reason) => Err(NotSaved::Unrecognised(reason)),
-            None => Ok(()),
+    /// Whether everything recorded since `distrusted` was read can be trusted.
+    fn check_trusted(&self, distrusted: u64) -> Result<(), NotSaved> {
+        let control = self.control.lock().unwrap();
+        match control.trust {
+            Trust::Unrecognised(reason) => Err(NotSaved::Unrecognised(reason)),
+            Trust::Checked if control.distrusted == distrusted => Ok(()),
+            Trust::Checked | Trust::Unchecked => Err(NotSaved::Unchecked),
         }
     }
 }
@@ -227,8 +271,8 @@ fn new_file(folder: &Path) -> io::Result<(PathBuf, File)> {
 /// Takes telemetry from one source, and passes on what has changed.
 pub struct Tap {
     recorder: Recorder,
-    /// Which drive `sent` belongs to.
-    drive: u64,
+    /// Which generation `sent` belongs to.
+    generation: u64,
     /// What the recorder has been told so far.
     sent: Latest,
     /// Kept only so that its memory is reused.
@@ -256,15 +300,15 @@ impl Tap {
     }
 
     fn pass_on(&mut self, at: Duration, pages: &Pages, behind: Behind) {
-        let drive = {
+        let generation = {
             let control = self.recorder.control.lock().unwrap();
-            if !control.on || control.unrecognised.is_some() {
+            if !control.on || matches!(control.trust, Trust::Unrecognised(_)) {
                 return;
             }
-            control.drive
+            control.generation
         };
-        if self.drive != drive {
-            self.drive = drive;
+        if self.generation != generation {
+            self.generation = generation;
             self.sent = Latest::default();
         }
 
@@ -303,16 +347,16 @@ impl Tap {
 
     /// `sent` only changes if this succeeds, so anything skipped is still a change the next time.
     fn send(&mut self, at: Duration, content: Content, behind: Behind) {
-        let message = Message::Record {
-            drive: self.drive,
+        let request = Request::Record {
+            generation: self.generation,
             record: Record {
                 at,
                 content: content.clone(),
             },
         };
         let sent = match behind {
-            Behind::Wait => self.recorder.keeper.send(message).is_ok(),
-            Behind::Skip => self.recorder.keeper.try_send(message).is_ok(),
+            Behind::Wait => self.recorder.keeper.send(request).is_ok(),
+            Behind::Skip => self.recorder.keeper.try_send(request).is_ok(),
         };
         if sent {
             self.sent.update(content);
@@ -330,21 +374,27 @@ fn blank(graphics: &mut [u8]) {
     }
 }
 
+/// What the file says was zeroed, in the same words as the prototype's `scrub.py`.
+fn blanked() -> String {
+    let ranges = PRIVATE.map(|Range { start, end }| format!("{start} to {}", end - 1));
+    format!("graphics bytes {}", ranges.join(", "))
+}
+
 /// Compresses the telemetry as it arrives, until every `Recorder` and `Tap` has gone.
-fn keep(messages: &Receiver<Message>, control: &Mutex<Control>) {
+fn keep(requests: &Receiver<Request>, control: &Mutex<Control>) {
     let mut kept = Kept::default();
-    for message in messages {
-        let current = control.lock().unwrap().drive;
-        if kept.drive != current {
+    for request in requests {
+        let current = control.lock().unwrap().generation;
+        if kept.generation != current {
             kept = Kept {
-                drive: current,
+                generation: current,
                 ..Kept::default()
             };
         }
-        match message {
-            Message::Record { drive, record } if drive == current => kept.add(record),
-            Message::Record { .. } | Message::Check => {}
-            Message::Save(reply) => {
+        match request {
+            Request::Record { generation, record } if generation == current => kept.add(record),
+            Request::Record { .. } | Request::Check => {}
+            Request::Save(reply) => {
                 // It fails if nobody is waiting for it any more.
                 let _ = reply.send(kept.chunks());
             }
@@ -354,7 +404,7 @@ fn keep(messages: &Receiver<Message>, control: &Mutex<Control>) {
 
 #[derive(Default)]
 struct Kept {
-    drive: u64,
+    generation: u64,
     /// The latest pages.
     now: Latest,
     chunks: VecDeque<Arc<Chunk>>,
@@ -424,7 +474,7 @@ impl Kept {
 /// Writes a recording that starts with the pages as they were at the first chunk, at time 0.
 fn write_chunks(file: File, chunks: &[Arc<Chunk>]) -> io::Result<()> {
     let mut out = GzEncoder::new(BufWriter::new(file), Compression::default());
-    write_header(&mut out, BLANKED)?;
+    write_header(&mut out, &blanked())?;
     let first = &chunks[0];
     for content in first.before.contents() {
         let at = Duration::ZERO;

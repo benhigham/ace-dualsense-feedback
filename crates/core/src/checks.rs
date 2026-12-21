@@ -157,6 +157,8 @@ impl fmt::Display for Unrecognised {
 #[derive(Debug, Default)]
 pub(crate) struct Checks {
     unrecognised: Option<Unrecognised>,
+    /// Whether the layout has been seen to be the one the app expects.
+    layout_checked: bool,
     /// ACE's version, once it's known. The static page empties while a session loads.
     game_version: Option<Version>,
     /// When the checks first saw ACE's process running. That's when they start waiting for a page,
@@ -185,6 +187,7 @@ struct Judged {
 /// What the checks made of one step.
 pub(crate) struct Verdict {
     pub unrecognised: Option<Unrecognised>,
+    pub layout_checked: bool,
     pub untested_version: Option<Version>,
     /// Whether the physics frame can be used. If not, the last one that could stands in.
     pub frame_is_plausible: bool,
@@ -198,6 +201,7 @@ impl Checks {
             *self = Self::default();
             return Verdict {
                 unrecognised: None,
+                layout_checked: false,
                 untested_version: None,
                 frame_is_plausible: true,
             };
@@ -213,11 +217,12 @@ impl Checks {
         if self.unrecognised.is_none() {
             self.unrecognised = checks.err();
         }
+        let tested = |version: &Version| TESTED_VERSIONS.contains(&version.as_bytes());
+        self.layout_checked |= self.game_version.is_some_and(|version| tested(&version));
         Verdict {
             unrecognised: self.unrecognised,
-            untested_version: self
-                .game_version
-                .filter(|version| !TESTED_VERSIONS.contains(&version.as_bytes())),
+            layout_checked: self.layout_checked && self.unrecognised.is_none(),
+            untested_version: self.game_version.filter(|version| !tested(version)),
             frame_is_plausible: self.frame.wrong.is_none(),
         }
     }
@@ -256,10 +261,12 @@ impl Checks {
             // tracker knows, so only a frame after that is checked.
             let checked = live && self.was_live;
             let values = pages.values().filter(|_| checked);
+            let judgement = values.map(|values| plausible(&values));
+            self.layout_checked |= judgement == Some(Ok(()));
             self.frame = Judged {
                 counter,
                 at: now,
-                wrong: values.and_then(|values| plausible(&values).err()),
+                wrong: judgement.and_then(Result::err),
             };
         }
         self.was_live = live;

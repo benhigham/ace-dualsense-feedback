@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use ace_dualsense_feedback::recorder::{Recorder, Tap};
-use feedback_core::Pages;
+use feedback_core::{Pages, Status};
 
 struct Counting;
 
@@ -66,6 +66,11 @@ fn a_long_drive_takes_no_more_memory_than_a_short_one() {
     let _ = std::fs::remove_dir_all(&folder);
     let recorder = Recorder::new(folder);
     recorder.set_on(true);
+    recorder.follow(&Status {
+        ace_running: true,
+        layout_checked: true,
+        ..Status::default()
+    });
     let before = IN_USE.load(Relaxed);
     // Saving waits until everything has been compressed, so the queue isn't counted.
     let kept = || {

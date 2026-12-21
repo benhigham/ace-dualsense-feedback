@@ -31,6 +31,10 @@ pub struct Status {
     /// Why ACE's telemetry wasn't recognised, if it wasn't. The state is then Idle until ACE's
     /// process restarts.
     pub unrecognised: Option<Unrecognised>,
+    /// Whether the telemetry's layout is known to be the one the app expects, because this version
+    /// of ACE has been tested or its values have made sense while live. It stays so until ACE's
+    /// process ends. Without this, nothing may be wrong, but the checks haven't had a chance yet.
+    pub layout_checked: bool,
     /// ACE's version, if the app hasn't been tested with it. Everything still runs.
     pub untested_version: Option<Version>,
 }
@@ -61,6 +65,7 @@ impl Core {
             },
             ace_running: pages.ace_running,
             unrecognised: verdict.unrecognised,
+            layout_checked: verdict.layout_checked,
             untested_version: verdict.untested_version,
         };
         (status, ControllerFrame::default())

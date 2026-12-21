@@ -10,7 +10,13 @@ use serde::{Deserialize, Serialize};
 
 const MAGIC: &[u8; 8] = b"ACETREC1";
 
-/// The recorder's notes that playback relies on.
+/// The kinds of record.
+const PHYSICS: u8 = 0;
+const GRAPHICS: u8 = 1;
+const STATIC: u8 = 2;
+const NOTE: u8 = 3;
+
+/// The prototype recorder's notes that playback relies on.
 const ACE_STARTED: &[u8] = b"game process started or found";
 const ACE_EXITED: &[u8] = b"game process exited";
 const PHYSICS_CLOSED: &[u8] = br"Local\acevo_pmf_physics closed by recorder";
@@ -37,7 +43,7 @@ pub enum Content {
     AceStarted,
     AceExited,
     PageClosed(PageKind),
-    /// A note from the recorder that playback doesn't need.
+    /// A note from the prototype recorder that playback doesn't need.
     Other,
 }
 
@@ -108,10 +114,10 @@ fn read_record(stream: &mut impl Read, ticks_per_second: f64) -> io::Result<Opti
         let at = Duration::try_from_secs_f64(ticks as f64 / ticks_per_second)
             .map_err(|_| invalid("it's damaged: a record has an impossible time"))?;
         let content = match kind[0] {
-            0 => Content::Page(PageKind::Physics, data),
-            1 => Content::Page(PageKind::Graphics, data),
-            2 => Content::Page(PageKind::Static, data),
-            3 => note(&data),
+            PHYSICS => Content::Page(PageKind::Physics, data),
+            GRAPHICS => Content::Page(PageKind::Graphics, data),
+            STATIC => Content::Page(PageKind::Static, data),
+            NOTE => note(&data),
             _ => return Err(invalid("it's damaged: a record is of an unknown kind")),
         };
         return Ok(Some(Record { at, content }));
@@ -143,19 +149,19 @@ pub(crate) fn write_header(out: &mut impl Write, blanked: &str) -> io::Result<()
 
 pub(crate) fn write_record(out: &mut impl Write, record: &Record) -> io::Result<()> {
     let (kind, data): (u8, &[u8]) = match &record.content {
-        Content::Page(PageKind::Physics, page) => (0, page),
-        Content::Page(PageKind::Graphics, page) => (1, page),
-        Content::Page(PageKind::Static, page) => (2, page),
-        Content::AceStarted => (3, ACE_STARTED),
-        Content::AceExited => (3, ACE_EXITED),
-        Content::PageClosed(PageKind::Physics) => (3, PHYSICS_CLOSED),
-        Content::PageClosed(PageKind::Graphics) => (3, GRAPHICS_CLOSED),
-        Content::PageClosed(PageKind::Static) => (3, STATIC_CLOSED),
+        Content::Page(PageKind::Physics, page) => (PHYSICS, page),
+        Content::Page(PageKind::Graphics, page) => (GRAPHICS, page),
+        Content::Page(PageKind::Static, page) => (STATIC, page),
+        Content::AceStarted => (NOTE, ACE_STARTED),
+        Content::AceExited => (NOTE, ACE_EXITED),
+        Content::PageClosed(PageKind::Physics) => (NOTE, PHYSICS_CLOSED),
+        Content::PageClosed(PageKind::Graphics) => (NOTE, GRAPHICS_CLOSED),
+        Content::PageClosed(PageKind::Static) => (NOTE, STATIC_CLOSED),
         Content::Other => return Ok(()),
     };
     // The prototype counts the static page's first bytes as a counter too.
     let counter = match kind {
-        3 => [0; 4],
+        NOTE => [0; 4],
         _ => data.first_chunk().copied().unwrap_or_default(),
     };
     out.write_all(&[kind])?;
@@ -166,7 +172,7 @@ pub(crate) fn write_record(out: &mut impl Write, record: &Record) -> io::Result<
     out.write_all(data)
 }
 
-/// Works out what one of the recorder's text notes says.
+/// Works out what one of the prototype recorder's text notes says.
 fn note(text: &[u8]) -> Content {
     match text {
         ACE_STARTED => Content::AceStarted,

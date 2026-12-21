@@ -1,7 +1,8 @@
 //! The small window that shows the status, and records a drive for a bug report.
 //!
-//! It only receives statuses, over a channel, so however slow it is, the telemetry never waits for
-//! it. The tray gets them from the same place, through a `Remote`, without waiting for the window.
+//! It receives statuses over a channel, and the recorder does its work on other threads, so however
+//! slow the window is, the telemetry never waits for it. The tray gets the statuses from the same
+//! place, through a `Remote`, without waiting for the window.
 
 use std::mem;
 use std::sync::mpsc::Receiver;
@@ -102,8 +103,8 @@ impl Note {
     fn text(&self) -> &str {
         match self {
             Self::Explanation => {
-                "Keeps the last 2 minutes of driving data, so you can save it for a bug report. \
-                 Your name and car IDs are left out."
+                "While it's on, this keeps the last 2 minutes of driving data, so you can save it \
+                 for a bug report. Your name and car IDs are left out."
             }
             Self::Saving => "Saving…",
             Self::Saved(text) | Self::Problem(text) => text,
