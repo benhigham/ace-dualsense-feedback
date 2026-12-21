@@ -12,5 +12,5 @@ The app splits into three parts: telemetry sources, a core with no I/O, and conn
 
 - **DSX fits behind the same seam** as a connection without the force mode or haptics. It doesn't hold back direct USB, because the fallbacks it needs (vibration in place of pulses, rumble in place of haptics) exist anyway.
 - **Device rules live in the connection:** write the held curve only on change, rewrite the force on every report, refresh rumble before it times out, carry the full grip state in every report, and check the timestamp echo for other writers. Releasing the controller is a standalone function, so a watchdog process can call it without the core.
-- **Report encoding and the haptics synthesiser are platform-free,** so they're tested on Linux next to the core. Only shared memory, the process watch, HID and WASAPI are Windows-only. The window builds on Linux too, so it can be worked on with playback.
+- **Report encoding and the haptics synthesiser are platform-free,** so they're tested on Linux next to the core. Only shared memory, the process watch, HID, WASAPI and the tray icon are Windows-only. The window builds on Linux too, so it can be worked on with playback.
 - **The core sees only the latest pages at each step,** live or in playback, so no effect may depend on a single physics frame.

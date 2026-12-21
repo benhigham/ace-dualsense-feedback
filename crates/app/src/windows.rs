@@ -1,16 +1,21 @@
-//! The calls to Windows that live telemetry needs, wrapped so that they're safe to use.
+//! The calls to Windows that live telemetry and the tray need, wrapped so that they're safe to use.
 
+use std::cell::RefCell;
 use std::ffi::OsString;
+use std::io;
+use std::ops::ControlFlow;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::ptr;
 use std::slice;
 use std::sync::atomic::{
     AtomicU64,
     Ordering::{Acquire, Relaxed},
     fence,
 };
+use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{HWND, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -23,6 +28,10 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
     PROCESS_POWER_THROTTLING_STATE, PROCESS_SYNCHRONIZE, ProcessPowerThrottling,
     SetProcessInformation, SetThreadPriority, THREAD_PRIORITY_HIGHEST, WaitForSingleObject,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, EndMenu, GetMessageW, KillTimer, MSG, PostQuitMessage, SetTimer,
+    TranslateMessage,
 };
 
 /// Asks Windows not to slow this program down while it's behind a full-screen game. The app still
@@ -55,6 +64,56 @@ pub fn stay_at_full_speed() {
 pub fn raise_thread_priority() {
     // SAFETY: the handle always means this thread. If it fails, the priority stays as it was.
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+}
+
+type OnTick = Box<dyn FnMut() -> ControlFlow<()>>;
+
+thread_local! {
+    /// What `handle_messages` calls on this thread, because a timer can't carry it.
+    static ON_TICK: RefCell<Option<OnTick>> = const { RefCell::new(None) };
+}
+
+/// Handles the messages for this thread's windows until `on_tick` says to stop. It's called about
+/// this often, even while a menu is open, which has a message loop of its own.
+pub fn handle_messages(
+    every: Duration,
+    on_tick: impl FnMut() -> ControlFlow<()> + 'static,
+) -> io::Result<()> {
+    ON_TICK.set(Some(Box::new(on_tick)));
+    // SAFETY: with no window, the timer belongs to this thread, and `tick` matches what it calls.
+    let timer = unsafe { SetTimer(ptr::null_mut(), 0, every.as_millis() as u32, Some(tick)) };
+    if timer == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut message = MSG::default();
+    let result = loop {
+        // SAFETY: the message is writable.
+        match unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) } {
+            0 => break Ok(()),
+            -1 => break Err(io::Error::last_os_error()),
+            _ => {}
+        }
+        // SAFETY: the message was filled in just above.
+        unsafe {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    };
+    // SAFETY: the timer was started on this thread, and only stops here.
+    unsafe { KillTimer(ptr::null_mut(), timer) };
+    ON_TICK.set(None);
+    result
+}
+
+unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
+    let stop = ON_TICK.with_borrow_mut(|on_tick| on_tick.as_mut().is_some_and(|f| f().is_break()));
+    if stop {
+        // SAFETY: neither takes any pointers. A menu that's open would keep its own loop going.
+        unsafe {
+            EndMenu();
+            PostQuitMessage(0);
+        }
+    }
 }
 
 /// Another program that was running when it was found.

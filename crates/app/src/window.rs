@@ -1,9 +1,9 @@
 //! The small window that shows the status.
 //!
 //! It only receives statuses, over a channel, so however slow it is, the telemetry never waits for
-//! it.
+//! it. The tray gets them from the same place, through a `Remote`, without waiting for the window.
 
-use std::borrow::Cow;
+use std::mem;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -12,9 +12,11 @@ use eframe::egui::{
     CentralPanel, Color32, Context, FontId, Frame, RichText, ScrollArea, Sense, TextStyle, Theme,
     Ui, ViewportBuilder, ViewportCommand, accesskit::Live, vec2,
 };
-use feedback_core::{State, Status, Version};
+use feedback_core::Status;
 
-const TITLE: &str = "ACE DualSense Feedback";
+use crate::message::{BACKGROUND, BLUE, Message, TITLE};
+#[cfg(windows)]
+use crate::tray::Tray;
 
 /// The size of the window's contents, before the display's scale. It's also the smallest size,
 /// because the longest message only just fits.
@@ -22,13 +24,7 @@ pub const SIZE: [f32; 2] = [440.0, 140.0];
 
 const REPORT_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new");
 
-const BACKGROUND: Color32 = Color32::from_rgb(20, 22, 27);
 const QUIET_TEXT: Color32 = Color32::from_rgb(150, 157, 170);
-const GREY: Color32 = Color32::from_rgb(130, 138, 152);
-const BLUE: Color32 = Color32::from_rgb(110, 168, 254);
-const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
-const AMBER: Color32 = Color32::from_rgb(240, 180, 60);
-const RED: Color32 = Color32::from_rgb(240, 90, 80);
 
 /// Why the window closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,8 +34,9 @@ pub enum Closed {
     StatusesEnded,
 }
 
-/// Shows the window until the player closes it or the statuses end. It has to run on the main
-/// thread, which some systems need for windows.
+/// Shows the window until the player quits or the statuses end. On Windows there's a tray icon too,
+/// and closing the window only hides it. It has to run on the main thread, which some systems need
+/// for windows.
 pub fn run(statuses: Receiver<Status>) -> eframe::Result<Closed> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -49,73 +46,136 @@ pub fn run(statuses: Receiver<Status>) -> eframe::Result<Closed> {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    let latest = Arc::new(Mutex::new(Slot::default()));
+    let shared = Arc::new(Mutex::new(Shared::default()));
     eframe::run_native(
         TITLE,
         options,
         Box::new({
-            let latest = latest.clone();
+            let shared = shared.clone();
             |cc| {
-                Ok(Box::new(StatusWindow::with_slot(
-                    &cc.egui_ctx,
-                    statuses,
-                    latest,
-                )))
+                let window = StatusWindow::with_shared(&cc.egui_ctx, statuses, shared);
+                #[cfg(windows)]
+                let window = window.with_tray();
+                Ok(Box::new(window))
             }
         }),
     )?;
-    let ended = latest.lock().unwrap().ended;
+    let ended = shared.lock().unwrap().ended;
     Ok(match ended {
         true => Closed::StatusesEnded,
         false => Closed::ByPlayer,
     })
 }
 
-/// Where the window finds the latest status.
+/// Where the window finds the latest status, and what else it needs to know.
 #[derive(Default)]
-struct Slot {
+struct Shared {
     status: Status,
     ended: bool,
+    /// Whether there's a tray icon to bring the window back with.
+    has_tray_icon: bool,
+    /// Whether the player has asked the tray to open the window, until it has opened.
+    open: bool,
+    quit: bool,
+}
+
+/// How the tray follows the status and tells the window what to do, from any thread. The status is
+/// the latest one however long it is since the window drew.
+#[derive(Clone)]
+pub struct Remote {
+    ctx: Context,
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl Remote {
+    pub fn status(&self) -> Status {
+        self.shared.lock().unwrap().status
+    }
+
+    /// Brings the window back, in front of any others.
+    pub fn open(&self) {
+        self.shared.lock().unwrap().open = true;
+        self.ctx.request_repaint();
+    }
+
+    /// Ends the app, whether or not the window is hidden.
+    pub fn quit(&self) {
+        self.shared.lock().unwrap().quit = true;
+        self.ctx.request_repaint();
+    }
+
+    /// Says whether there's a tray icon. Closing the window only hides it while there is.
+    pub fn set_has_tray_icon(&self, there: bool) {
+        self.shared.lock().unwrap().has_tray_icon = there;
+    }
 }
 
 pub struct StatusWindow {
-    latest: Arc<Mutex<Slot>>,
+    remote: Remote,
+    /// Kept only so that the icon goes when the window does.
+    #[cfg(windows)]
+    tray: Option<Tray>,
 }
 
 impl StatusWindow {
     /// A window that shows the latest of these statuses, and closes when they end.
     pub fn new(ctx: &Context, statuses: Receiver<Status>) -> Self {
-        Self::with_slot(ctx, statuses, Arc::default())
+        Self::with_shared(ctx, statuses, Arc::default())
     }
 
-    fn with_slot(ctx: &Context, statuses: Receiver<Status>, latest: Arc<Mutex<Slot>>) -> Self {
+    fn with_shared(ctx: &Context, statuses: Receiver<Status>, shared: Arc<Mutex<Shared>>) -> Self {
         set_style(ctx);
         // Waking the window can mean waiting for it, so a thread of its own does that.
         thread::spawn({
-            let (ctx, latest) = (ctx.clone(), latest.clone());
+            let (ctx, shared) = (ctx.clone(), shared.clone());
             move || {
                 for status in statuses {
-                    latest.lock().unwrap().status = status;
+                    shared.lock().unwrap().status = status;
                     ctx.request_repaint();
                 }
-                latest.lock().unwrap().ended = true;
+                shared.lock().unwrap().ended = true;
                 ctx.request_repaint();
             }
         });
-        Self { latest }
+        Self {
+            remote: Remote {
+                ctx: ctx.clone(),
+                shared,
+            },
+            #[cfg(windows)]
+            tray: None,
+        }
+    }
+
+    #[cfg(windows)]
+    fn with_tray(mut self) -> Self {
+        self.tray = Some(Tray::start(self.remote()));
+        self
+    }
+
+    pub fn remote(&self) -> Remote {
+        self.remote.clone()
     }
 }
 
 impl eframe::App for StatusWindow {
     /// Unlike `ui`, this also runs while the window is hidden.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        if self.latest.lock().unwrap().ended {
+        let mut shared = self.remote.shared.lock().unwrap();
+        if shared.ended || shared.quit {
             ctx.send_viewport_cmd(ViewportCommand::Close);
+        } else if shared.has_tray_icon && ctx.input(|input| input.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        } else if mem::take(&mut shared.open) {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        let message = Message::from(self.latest.lock().unwrap().status);
+        let message = Message::from(self.remote.status());
         CentralPanel::default()
             .frame(Frame::new().fill(BACKGROUND).inner_margin(14))
             .show(ui, |ui| {
@@ -128,76 +188,7 @@ impl eframe::App for StatusWindow {
     }
 }
 
-/// What the window says about a status.
-enum Message {
-    Waiting,
-    Ready,
-    ReadyUntested(Version),
-    Driving,
-    DrivingUntested(Version),
-    Unrecognised,
-}
-
-impl From<Status> for Message {
-    fn from(status: Status) -> Self {
-        match (status.state, status.untested_version) {
-            _ if status.unrecognised.is_some() => Self::Unrecognised,
-            _ if !status.ace_running => Self::Waiting,
-            (State::Idle, None) => Self::Ready,
-            (State::Idle, Some(version)) => Self::ReadyUntested(version),
-            (State::Driving | State::Resuming, None) => Self::Driving,
-            (State::Driving | State::Resuming, Some(version)) => Self::DrivingUntested(version),
-        }
-    }
-}
-
 impl Message {
-    fn headline(&self) -> &'static str {
-        match self {
-            Self::Waiting => "Waiting for ACE",
-            Self::Ready | Self::ReadyUntested(_) => "Ready",
-            Self::Driving => "Driving",
-            Self::DrivingUntested(_) => "Driving (new ACE version)",
-            Self::Unrecognised => "This version of ACE isn't supported yet",
-        }
-    }
-
-    fn detail(&self) -> Cow<'static, str> {
-        match self {
-            Self::Waiting => "Start Assetto Corsa EVO and this app will connect by itself.".into(),
-            Self::Ready => "ACE is running. Its driving data starts once you're on track.".into(),
-            Self::Driving => "Reading the car's driving data from ACE.".into(),
-            Self::ReadyUntested(version) | Self::DrivingUntested(version) => format!(
-                "This app hasn't been tested with ACE {version}. Everything still runs. \
-                 If something seems wrong, tell us."
-            )
-            .into(),
-            Self::Unrecognised => "ACE's driving data isn't what this app expects, probably because \
-                 of an ACE update. The app does nothing until ACE restarts. Check for a new version \
-                 of this app."
-                .into(),
-        }
-    }
-
-    /// It only adds to the headline, for players who can see it.
-    fn colour(&self) -> Color32 {
-        match self {
-            Self::Waiting => GREY,
-            Self::Ready => BLUE,
-            Self::Driving => GREEN,
-            Self::ReadyUntested(_) | Self::DrivingUntested(_) => AMBER,
-            Self::Unrecognised => RED,
-        }
-    }
-
-    /// Whether something may be wrong, so the player might want to report it.
-    fn needs_attention(&self) -> bool {
-        match self {
-            Self::Waiting | Self::Ready | Self::Driving => false,
-            Self::ReadyUntested(_) | Self::DrivingUntested(_) | Self::Unrecognised => true,
-        }
-    }
-
     fn show(&self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let (dot, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
