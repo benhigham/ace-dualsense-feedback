@@ -12,8 +12,7 @@ use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::live;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recording::Recording;
-#[cfg(windows)]
-use feedback_core::State;
+use feedback_core::{State, Status, Version};
 
 const USAGE: &str = "\
 Usage: ace-dualsense-feedback [--play <file> [--to capture] [--speed 1|max]]
@@ -91,8 +90,9 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
 fn play_recording(path: &Path, speed: Speed) -> io::Result<()> {
     let recording = Recording::open(path)?;
     let mut capture = Capture::default();
+    let mut report = Report::default();
     let ending = play(recording, speed, &mut capture, |at, status| {
-        println!("{}  {:?}", seconds(at), status.state);
+        report.status(at, status);
     })?;
     let end = capture.frames.last().map_or(Duration::ZERO, |(at, _)| *at);
     println!(
@@ -109,29 +109,61 @@ fn play_recording(path: &Path, speed: Speed) -> io::Result<()> {
     Ok(())
 }
 
-/// Prints each change of state, and how well the loop kept time after each drive. Runs until the
+/// Prints each change of state, and each problem with the telemetry when it's first seen.
+#[derive(Default)]
+struct Report {
+    /// The state last printed.
+    state: Option<State>,
+    /// Whether the telemetry was unrecognised at the last step.
+    unrecognised: bool,
+    /// Each untested version is only mentioned once, even if ACE restarts.
+    warned: Vec<Version>,
+}
+
+impl Report {
+    fn status(&mut self, at: Duration, status: Status) {
+        let at = seconds(at);
+        if self.state.replace(status.state) != Some(status.state) {
+            println!("{at}  {:?}", status.state);
+        }
+        if let Some(reason) = status.unrecognised
+            && !self.unrecognised
+        {
+            println!("{at}  Unrecognised telemetry: {reason}. Idle until ACE restarts");
+        }
+        self.unrecognised = status.unrecognised.is_some();
+        if let Some(version) = status.untested_version
+            && !self.warned.contains(&version)
+        {
+            println!(
+                "{at}  Untested ACE version {version}: \
+                 if the feedback feels wrong, please report it"
+            );
+            self.warned.push(version);
+        }
+    }
+}
+
+/// Prints each change of status, and how well the loop kept time after each drive. Runs until the
 /// window is closed or Ctrl+C is pressed.
 #[cfg(windows)]
 fn follow_ace() {
     println!("Reading live telemetry from ACE. Press Ctrl+C to stop.");
-    let mut shown = None;
+    let mut report = Report::default();
     live::run(|step| {
-        let state = step.status.state;
-        if shown != Some(state) {
-            println!("{}  {state:?}", seconds(step.at));
-            if state == State::Idle && shown.is_some() {
-                let drive = step.drive;
-                println!(
-                    "Drive lasted {:.1} s: {} steps, longest gap {:.1} ms, {} late, \
-                     {} physics frames read",
-                    drive.lasted.as_secs_f64(),
-                    drive.steps,
-                    drive.longest_gap.as_secs_f64() * 1000.0,
-                    drive.late,
-                    drive.physics_frames
-                );
-            }
-            shown = Some(state);
+        let was = report.state;
+        report.status(step.at, step.status);
+        if step.status.state == State::Idle && was.is_some_and(|was| was != State::Idle) {
+            let drive = step.drive;
+            println!(
+                "Drive lasted {:.1} s: {} steps, longest gap {:.1} ms, {} late, \
+                 {} physics frames read",
+                drive.lasted.as_secs_f64(),
+                drive.steps,
+                drive.longest_gap.as_secs_f64() * 1000.0,
+                drive.late,
+                drive.physics_frames
+            );
         }
         ControlFlow::Continue(())
     });

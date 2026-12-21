@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::pages::{LIVE, Pages};
+use crate::pages::Pages;
 
 /// Whether effects should run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -11,12 +11,12 @@ pub enum State {
     /// ACE says it's live, but its telemetry isn't fresh: usually because the values are still
     /// fading back in after a pause.
     Resuming,
-    /// ACE is live and its telemetry is fresh.
+    /// ACE is live and its telemetry is fresh and plausible.
     Driving,
 }
 
 /// How long the counter can stop for before the telemetry no longer counts as fresh.
-const FRESH: Duration = Duration::from_millis(100);
+pub(crate) const FRESH: Duration = Duration::from_millis(100);
 
 /// How long the counter can stop for before ACE counts as hung. A resume takes 2 seconds.
 const HUNG: Duration = Duration::from_secs(3);
@@ -34,9 +34,13 @@ pub(crate) struct StateTracker {
 }
 
 impl StateTracker {
-    pub(crate) fn update(&mut self, now: Duration, pages: &Pages) -> State {
-        let counter = pages.counter().filter(|_| pages.ace_running);
-        let live = counter.is_some() && pages.status() == Some(LIVE);
+    /// A physics frame that isn't plausible is skipped, as if the counter hadn't moved.
+    pub(crate) fn update(&mut self, now: Duration, pages: &Pages, plausible: bool) -> State {
+        let live = pages.live();
+        let counter = match plausible {
+            true => pages.counter().filter(|_| pages.ace_running),
+            false => self.counter,
+        };
         let moved = counter != self.counter;
         if moved || (live && !self.live) {
             self.still_since = now;

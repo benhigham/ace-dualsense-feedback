@@ -9,6 +9,7 @@ use flate2::write::GzEncoder;
 
 const PHYSICS: u8 = 0;
 const GRAPHICS: u8 = 1;
+const STATIC: u8 = 2;
 const EVENT: u8 = 3;
 
 pub struct MadeUp(Vec<u8>);
@@ -48,6 +49,14 @@ impl MadeUp {
         self.record(GRAPHICS, ms, (7, 7), &graphics(status))
     }
 
+    /// A static page with `sm_version` and `ac_evo_version`.
+    pub fn versions(self, ms: i64, format: &str, game: &str) -> Self {
+        let mut page = vec![0; 4096];
+        page[..format.len()].copy_from_slice(format.as_bytes());
+        page[15..15 + game.len()].copy_from_slice(game.as_bytes());
+        self.record(STATIC, ms, (0, 0), &page)
+    }
+
     pub fn half_written_status(self, ms: i64, status: i32) -> Self {
         self.record(GRAPHICS, ms, (7, 8), &graphics(status))
     }
@@ -71,9 +80,13 @@ impl MadeUp {
     }
 }
 
+/// A graphics page with a status, and the car's name so that it passes the checks. Every other
+/// value is 0, as for a car standing still in reverse.
 fn graphics(status: i32) -> Vec<u8> {
     let mut page = vec![0; 8192];
     page[4..8].copy_from_slice(&status.to_le_bytes());
+    let name = b"Made-up GT3";
+    page[3086..3086 + name.len()].copy_from_slice(name);
     page
 }
 

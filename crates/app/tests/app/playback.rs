@@ -6,10 +6,10 @@ use ace_dualsense_feedback::playback::Ending;
 use feedback_core::State::{self, Driving, Idle, Resuming};
 
 use crate::made_up::{self, MadeUp};
-use crate::play_all;
+use crate::{play_all, states};
 
 fn changes(recording: MadeUp, name: &str) -> Vec<(u128, State)> {
-    play_all(&recording.save(name)).0
+    states(&play_all(&recording.save(name)).0)
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn a_recording_cut_off_anywhere_plays_up_to_the_cut() {
         let (changes, _, ending) = play_all(&path);
         assert_eq!(ending, Ending::CutOff, "{lost} bytes lost");
         assert_eq!(
-            changes[..2],
+            states(&changes)[..2],
             [(0, Idle), (4, Resuming)],
             "{lost} bytes lost"
         );
@@ -106,6 +106,34 @@ fn a_recording_cut_off_inside_a_record_plays_up_to_the_cut() {
         let path = made_up::save("cut-record", &made_up::gzip(&whole[..whole.len() - lost]));
         let (changes, _, ending) = play_all(&path);
         assert_eq!(ending, Ending::CutOff, "{lost} bytes lost");
-        assert_eq!(changes, [(0, Idle), (4, Resuming)], "{lost} bytes lost");
+        assert_eq!(
+            states(&changes),
+            [(0, Idle), (4, Resuming)],
+            "{lost} bytes lost"
+        );
     }
+}
+
+#[test]
+fn unrecognised_telemetry_stays_idle_until_ace_restarts() {
+    let recording = MadeUp::new()
+        .versions(0, "2.0", "0.10.1")
+        .status(1, 2)
+        .counter_runs(6, 500)
+        .versions(500, "1.0", "0.10.1")
+        .counter_runs(500, 1000)
+        .event(1000, "game process exited")
+        .event(1100, "game process started or found")
+        .counter_runs(1100, 1500);
+    let (changes, ..) = play_all(&recording.save("unrecognised"));
+    let mut unrecognised: Vec<_> = changes
+        .iter()
+        .map(|(at, status)| (*at, status.unrecognised.is_some()))
+        .collect();
+    unrecognised.dedup_by_key(|(_, unrecognised)| *unrecognised);
+    assert_eq!(unrecognised, [(0, true), (1000, false)]);
+    assert_eq!(
+        states(&changes),
+        [(0, Idle), (1100, Resuming), (1104, Driving)]
+    );
 }

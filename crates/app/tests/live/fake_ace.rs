@@ -167,6 +167,16 @@ fn create_page(name: &str, size: u32) -> &'static [AtomicI32] {
     unsafe { std::slice::from_raw_parts(view.cast(), size as usize / 4) }
 }
 
+/// Writes zero-terminated text into a page that's only written a whole word at a time.
+fn write_text(page: &[AtomicI32], offset: usize, text: &[u8]) {
+    for (at, &byte) in (offset..).zip(text.iter().chain(&[0])) {
+        let word = &page[at / 4];
+        let mut bytes = word.load(SeqCst).to_le_bytes();
+        bytes[at % 4] = byte;
+        word.store(i32::from_le_bytes(bytes), SeqCst);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Doing {
     /// The counter is still.
@@ -215,9 +225,12 @@ fn fake_ace() {
         let before = counter;
         match &*command {
             "menu" => {
-                graphics = Some(create_page(GRAPHICS, 4900));
+                let page = create_page(GRAPHICS, 4900);
+                write_text(page, 3086, b"Fake GT3");
+                graphics = Some(page);
                 let static_page = create_page(STATIC, 208);
-                static_page[0].store(i32::from_le_bytes(*b"1.0\0"), SeqCst);
+                write_text(static_page, 0, b"1.0");
+                write_text(static_page, 15, b"0.10.1");
             }
             "load" => physics = Some(create_page(PHYSICS, 4096)),
             "drive" | "rush" => {
