@@ -1,4 +1,4 @@
-//! The small window that shows the status.
+//! The small window that shows the status, and records a drive for a bug report.
 //!
 //! It only receives statuses, over a channel, so however slow it is, the telemetry never waits for
 //! it. The tray gets them from the same place, through a `Remote`, without waiting for the window.
@@ -9,18 +9,20 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui::{
-    CentralPanel, Color32, Context, FontId, Frame, RichText, ScrollArea, Sense, TextStyle, Theme,
-    Ui, ViewportBuilder, ViewportCommand, accesskit::Live, vec2,
+    CentralPanel, Color32, Context, FontId, Frame, Response, RichText, ScrollArea, Sense,
+    TextStyle, Theme, Ui, ViewportBuilder, ViewportCommand, accesskit::Live, vec2,
 };
 use feedback_core::Status;
 
-use crate::message::{BACKGROUND, BLUE, Message, TITLE};
+use crate::app_settings::AppSettings;
+use crate::message::{AMBER, BACKGROUND, BLUE, Message, TITLE};
+use crate::recorder::Recorder;
 #[cfg(windows)]
 use crate::tray::Tray;
 
 /// The size of the window's contents, before the display's scale. It's also the smallest size,
 /// because the longest message only just fits.
-pub const SIZE: [f32; 2] = [440.0, 140.0];
+pub const SIZE: [f32; 2] = [440.0, 250.0];
 
 const REPORT_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new");
 
@@ -37,7 +39,11 @@ pub enum Closed {
 /// Shows the window until the player quits or the statuses end. On Windows there's a tray icon too,
 /// and closing the window only hides it. It has to run on the main thread, which some systems need
 /// for windows.
-pub fn run(statuses: Receiver<Status>) -> eframe::Result<Closed> {
+pub fn run(
+    statuses: Receiver<Status>,
+    recorder: Recorder,
+    settings: AppSettings,
+) -> eframe::Result<Closed> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_app_id("ace-dualsense-feedback")
@@ -53,7 +59,8 @@ pub fn run(statuses: Receiver<Status>) -> eframe::Result<Closed> {
         Box::new({
             let shared = shared.clone();
             |cc| {
-                let window = StatusWindow::with_shared(&cc.egui_ctx, statuses, shared);
+                let window =
+                    StatusWindow::with_shared(&cc.egui_ctx, statuses, recorder, settings, shared);
                 #[cfg(windows)]
                 let window = window.with_tray();
                 Ok(Box::new(window))
@@ -77,6 +84,38 @@ struct Shared {
     /// Whether the player has asked the tray to open the window, until it has opened.
     open: bool,
     quit: bool,
+    note: Note,
+}
+
+/// What the window says about recording, under its controls.
+#[derive(Default)]
+enum Note {
+    /// What it's for.
+    #[default]
+    Explanation,
+    Saving,
+    Saved(String),
+    Problem(String),
+}
+
+impl Note {
+    fn text(&self) -> &str {
+        match self {
+            Self::Explanation => {
+                "Keeps the last 2 minutes of driving data, so you can save it for a bug report. \
+                 Your name and car IDs are left out."
+            }
+            Self::Saving => "Saving…",
+            Self::Saved(text) | Self::Problem(text) => text,
+        }
+    }
+
+    fn colour(&self) -> Color32 {
+        match self {
+            Self::Problem(_) => AMBER,
+            _ => QUIET_TEXT,
+        }
+    }
 }
 
 /// How the tray follows the status and tells the window what to do, from any thread. The status is
@@ -112,19 +151,34 @@ impl Remote {
 
 pub struct StatusWindow {
     remote: Remote,
+    recorder: Recorder,
+    settings: AppSettings,
     /// Kept only so that the icon goes when the window does.
     #[cfg(windows)]
     tray: Option<Tray>,
 }
 
 impl StatusWindow {
-    /// A window that shows the latest of these statuses, and closes when they end.
-    pub fn new(ctx: &Context, statuses: Receiver<Status>) -> Self {
-        Self::with_shared(ctx, statuses, Arc::default())
+    /// A window that shows the latest of these statuses, and closes when they end. The recorder
+    /// starts as the settings say.
+    pub fn new(
+        ctx: &Context,
+        statuses: Receiver<Status>,
+        recorder: Recorder,
+        settings: AppSettings,
+    ) -> Self {
+        Self::with_shared(ctx, statuses, recorder, settings, Arc::default())
     }
 
-    fn with_shared(ctx: &Context, statuses: Receiver<Status>, shared: Arc<Mutex<Shared>>) -> Self {
+    fn with_shared(
+        ctx: &Context,
+        statuses: Receiver<Status>,
+        recorder: Recorder,
+        settings: AppSettings,
+        shared: Arc<Mutex<Shared>>,
+    ) -> Self {
         set_style(ctx);
+        recorder.set_on(settings.record_a_drive());
         // Waking the window can mean waiting for it, so a thread of its own does that.
         thread::spawn({
             let (ctx, shared) = (ctx.clone(), shared.clone());
@@ -142,6 +196,8 @@ impl StatusWindow {
                 ctx: ctx.clone(),
                 shared,
             },
+            recorder,
+            settings,
             #[cfg(windows)]
             tray: None,
         }
@@ -155,6 +211,64 @@ impl StatusWindow {
 
     pub fn remote(&self) -> Remote {
         self.remote.clone()
+    }
+
+    fn show_recording(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let mut on = self.recorder.is_on();
+            let switch = ui.checkbox(&mut on, "Record a drive");
+            if switch.changed() {
+                self.set_recording(on);
+            }
+            keep_in_view(&switch);
+            let save = ui.button("Save recording");
+            if save.clicked() {
+                self.save_recording();
+            }
+            keep_in_view(&save);
+        });
+        let shared = self.remote.shared.lock().unwrap();
+        let note = &shared.note;
+        let text = RichText::new(note.text()).color(note.colour()).size(12.5);
+        let label = ui.label(text);
+        ui.ctx()
+            .accesskit_node_builder(label.id, |node| node.set_live(Live::Polite));
+    }
+
+    fn set_recording(&mut self, on: bool) {
+        self.recorder.set_on(on);
+        let remembered = self.settings.set_record_a_drive(on);
+        let mut shared = self.remote.shared.lock().unwrap();
+        if let Err(error) = remembered {
+            shared.note = Note::Problem(format!(
+                "This choice won't be remembered when the app closes: {error}"
+            ));
+        } else if !matches!(shared.note, Note::Saving) {
+            shared.note = Note::default();
+        }
+    }
+
+    fn save_recording(&self) {
+        let mut shared = self.remote.shared.lock().unwrap();
+        if matches!(shared.note, Note::Saving) {
+            return;
+        }
+        shared.note = Note::Saving;
+        let Remote { ctx, shared } = self.remote();
+        self.recorder.save(move |result| {
+            shared.lock().unwrap().note = match result {
+                Ok(path) => Note::Saved(format!("Saved to {}", path.display())),
+                Err(reason) => Note::Problem(reason.to_string()),
+            };
+            ctx.request_repaint();
+        });
+    }
+}
+
+/// Scrolls to a control when the keyboard reaches it.
+fn keep_in_view(control: &Response) {
+    if control.gained_focus() {
+        control.scroll_to_me(None);
     }
 }
 
@@ -183,7 +297,11 @@ impl eframe::App for StatusWindow {
                 ScrollArea::vertical()
                     .auto_shrink(false)
                     .min_scrolled_height(0.0)
-                    .show(ui, |ui| message.show(ui));
+                    .show(ui, |ui| {
+                        message.show(ui);
+                        ui.separator();
+                        self.show_recording(ui);
+                    });
             });
     }
 }
@@ -209,10 +327,7 @@ impl Message {
         };
         ui.label(RichText::new(self.detail()).color(colour).size(12.5));
         if needs_attention {
-            let link = ui.hyperlink_to("Report a problem", REPORT_URL);
-            if link.gained_focus() {
-                link.scroll_to_me(None);
-            }
+            keep_in_view(&ui.hyperlink_to("Report a problem", REPORT_URL));
         }
     }
 }

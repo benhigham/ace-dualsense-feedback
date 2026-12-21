@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use feedback_core::{Core, Pages, Settings, State, Status};
 
+use crate::recorder::{Recorder, Tap};
 use crate::telemetry::{Latest, STEP};
 use crate::windows::{self, Process, SharedPage};
 
@@ -50,12 +51,13 @@ pub struct DriveTiming {
     pub physics_frames: u64,
 }
 
-/// Follows ACE, calling `on_step` after each step of the core until it says to stop.
-pub fn run(mut on_step: impl FnMut(&Step) -> ControlFlow<()>) {
+/// Follows ACE, calling `on_step` after each step of the core until it says to stop. The recorder
+/// gets everything that's read, because steps are too far apart to see every physics frame.
+pub fn run(recorder: &Recorder, mut on_step: impl FnMut(&Step) -> ControlFlow<()>) {
     windows::stay_at_full_speed();
     windows::raise_thread_priority();
     let started = Instant::now();
-    let reader = Reader::start();
+    let reader = Reader::start(recorder.tap());
     let settings = Settings::default();
     let mut core = Core::default();
     let mut timer = DriveTimer::default();
@@ -66,6 +68,7 @@ pub fn run(mut on_step: impl FnMut(&Step) -> ControlFlow<()>) {
         let pages = latest.pages();
         // Nothing uses the frame until there's a controller to send it to.
         let (status, _frame) = core.step(at, &pages, &settings);
+        recorder.follow(&status);
         let step = Step {
             at,
             pages,
@@ -124,11 +127,11 @@ struct Shared {
 }
 
 impl Reader {
-    fn start() -> Self {
+    fn start(tap: Tap) -> Self {
         let shared = Arc::new(Shared::default());
         let thread = thread::spawn({
             let shared = shared.clone();
-            move || shared.read()
+            move || shared.read(tap)
         });
         Self {
             shared,
@@ -154,12 +157,14 @@ impl Drop for Reader {
 }
 
 impl Shared {
-    fn read(&self) {
+    fn read(&self, mut tap: Tap) {
         windows::raise_thread_priority();
+        let started = Instant::now();
         while !self.stopping.load(Relaxed) {
             if let Some(ace) = Process::find(ACE) {
-                self.read_until_exit(&ace);
+                self.read_until_exit(&ace, started, &mut tap);
                 *self.latest.lock().unwrap() = Latest::default();
+                tap.offer(started.elapsed(), &Pages::default());
             }
             thread::sleep(FIND_EVERY);
         }
@@ -167,7 +172,7 @@ impl Shared {
 
     /// Closes the pages before it returns, because Windows would keep them for as long as they're
     /// open here.
-    fn read_until_exit(&self, ace: &Process) {
+    fn read_until_exit(&self, ace: &Process, started: Instant, tap: &mut Tap) {
         let mut pages = OpenPages::default();
         let mut next = Latest::default();
         let mut pace = Pace::new(READ_EVERY);
@@ -183,6 +188,7 @@ impl Shared {
                 if counter.is_some() && counter != last {
                     self.physics_frames.fetch_add(1, Relaxed);
                 }
+                tap.offer(started.elapsed(), &next.pages());
                 mem::swap(&mut *self.latest.lock().unwrap(), &mut next);
             }
             if pages.any_open() {

@@ -1,0 +1,68 @@
+//! The app settings, which are remembered between runs, and the folder for all the player's files.
+
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::message::TITLE;
+
+/// Where the player's recordings and settings go: `%AppData%\ACE DualSense Feedback` on Windows.
+/// It may not exist yet.
+pub fn folder() -> PathBuf {
+    let variable = |name| env::var_os(name).filter(|value| !value.is_empty());
+    let base = if cfg!(windows) {
+        variable("APPDATA").map(PathBuf::from)
+    } else {
+        (variable("XDG_DATA_HOME").map(PathBuf::from))
+            .or_else(|| Some(Path::new(&variable("HOME")?).join(".local/share")))
+    };
+    // Without any of those, it's in the current folder.
+    base.unwrap_or_default().join(TITLE)
+}
+
+/// What the player has chosen, as it was last saved.
+pub struct AppSettings {
+    file: PathBuf,
+    values: Values,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Values {
+    record_a_drive: bool,
+}
+
+impl AppSettings {
+    /// Reads the settings from this folder. If they're missing or damaged, they're the ones a new
+    /// player gets.
+    pub fn load(folder: &Path) -> Self {
+        let file = folder.join("settings.json");
+        let values = (fs::read(&file).ok())
+            .and_then(|json| serde_json::from_slice(&json).ok())
+            .unwrap_or_default();
+        Self { file, values }
+    }
+
+    pub fn record_a_drive(&self) -> bool {
+        self.values.record_a_drive
+    }
+
+    /// If this fails, the choice only lasts until the app closes.
+    pub fn set_record_a_drive(&mut self, on: bool) -> io::Result<()> {
+        self.values.record_a_drive = on;
+        self.save()
+    }
+
+    fn save(&self) -> io::Result<()> {
+        if let Some(folder) = self.file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        // Replaced in one go, so that a crash can't leave half a file.
+        let new = self.file.with_extension("json.new");
+        fs::write(&new, serde_json::to_vec_pretty(&self.values)?)?;
+        fs::rename(&new, &self.file)
+    }
+}

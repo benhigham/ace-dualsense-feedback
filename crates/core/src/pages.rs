@@ -18,7 +18,7 @@ pub struct Pages<'a> {
 
 impl Pages<'_> {
     /// Whether any of the three pages is open.
-    pub(crate) fn any_open(&self) -> bool {
+    pub fn any_open(&self) -> bool {
         self.physics.is_some() || self.graphics.is_some() || self.static_page.is_some()
     }
 

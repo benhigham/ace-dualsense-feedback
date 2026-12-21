@@ -11,7 +11,7 @@ pub const BACKGROUND: Color32 = Color32::from_rgb(20, 22, 27);
 const GREY: Color32 = Color32::from_rgb(130, 138, 152);
 pub const BLUE: Color32 = Color32::from_rgb(110, 168, 254);
 const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
-const AMBER: Color32 = Color32::from_rgb(240, 180, 60);
+pub const AMBER: Color32 = Color32::from_rgb(240, 180, 60);
 const RED: Color32 = Color32::from_rgb(240, 90, 80);
 
 /// One of the things the app can say about a status.

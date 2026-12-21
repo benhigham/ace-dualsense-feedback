@@ -1,11 +1,15 @@
 //! The window, driven by egui's test tool. Its statuses come from playing made-up recordings.
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::app_settings::AppSettings;
+use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::window::{self, Remote, StatusWindow};
-use eframe::egui::accesskit::{Action, Live, Role};
+use eframe::egui::accesskit::{Action, Live, Role, Toggled};
 use eframe::egui::{Key, OutputCommand, Rect, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
@@ -13,23 +17,33 @@ use feedback_core::Status;
 
 use crate::made_up::MadeUp;
 use crate::play_all;
+use crate::recorder::{empty_folder, frames, record};
 
 struct Window {
     harness: Harness<'static, StatusWindow>,
     statuses: Option<Sender<Status>>,
     /// What the tray has, to tell the window what to do.
     remote: Remote,
+    recorder: Recorder,
 }
 
 impl Window {
+    /// Nothing is written to this folder, because only tests that use `open_in` record.
     fn open(scale: f32) -> Self {
+        Self::open_in(Path::new("not used"), scale)
+    }
+
+    /// Opens the window as the app would with its files in this folder.
+    fn open_in(folder: &Path, scale: f32) -> Self {
+        let recorder = Recorder::new(folder.to_owned());
+        let settings = AppSettings::load(folder);
         let (statuses, receiver) = mpsc::channel();
         let mut remote = None;
         let harness = Harness::builder()
             .with_size(window::SIZE)
             .with_pixels_per_point(scale)
             .build_eframe(|cc| {
-                let window = StatusWindow::new(&cc.egui_ctx, receiver);
+                let window = StatusWindow::new(&cc.egui_ctx, receiver, recorder.clone(), settings);
                 remote = Some(window.remote());
                 window
             });
@@ -37,6 +51,7 @@ impl Window {
             harness,
             statuses: Some(statuses),
             remote: remote.unwrap(),
+            recorder,
         }
     }
 
@@ -98,6 +113,17 @@ impl Window {
         })
     }
 
+    fn wait_for_note(&mut self, note: &str) {
+        self.wait_for(note, |harness| {
+            harness.query_by_label_contains(note).is_some()
+        });
+    }
+
+    fn click(&mut self, control: &str) {
+        self.harness.get_by_label(control).click();
+        self.harness.run();
+    }
+
     fn wait_for(&mut self, what: &str, wanted: impl Fn(&Harness<StatusWindow>) -> bool) {
         let started = Instant::now();
         while !wanted(&self.harness) {
@@ -136,8 +162,14 @@ const DRIVING: &str = "Driving";
 const NEW_VERSION: &str = "Driving (new ACE version)";
 const NOT_SUPPORTED: &str = "This version of ACE isn't supported yet";
 
+const RECORD: &str = "Record a drive";
+const SAVE: &str = "Save recording";
 const REPORT: &str = "Report a problem";
 const REPORT_URL: &str = "https://github.com/benhigham/ace-dualsense-feedback/issues/new";
+
+fn names(names: &[&str]) -> Vec<Option<String>> {
+    names.iter().map(|name| Some((*name).to_owned())).collect()
+}
 
 /// The status at the end of a made-up recording.
 pub fn status(recording: MadeUp, name: &str) -> Status {
@@ -204,7 +236,7 @@ fn a_new_version_can_still_be_reported_while_paused() {
         status(drive("0.11").status(100, 3), "window-new-paused"),
         READY,
     );
-    assert_eq!(window.controls(), [Some(REPORT.to_owned())]);
+    assert_eq!(window.controls(), names(&[REPORT, RECORD, SAVE]));
     let note = window
         .harness
         .query_by_label_contains("hasn't been tested with ACE 0.11");
@@ -212,29 +244,34 @@ fn a_new_version_can_still_be_reported_while_paused() {
 
     let exited = drive("0.11").event(100, "game process exited");
     window.show(status(exited, "window-new-exited"), WAITING);
-    assert_eq!(window.controls(), []);
+    assert_eq!(window.controls(), names(&[RECORD, SAVE]));
 }
 
 #[test]
 fn every_control_has_a_name_and_works_from_the_keyboard() {
-    let mut window = Window::open(1.0);
+    let folder = empty_folder("window-keyboard");
+    let mut window = Window::open_in(&folder, 1.0);
     for (status, headline) in every_status("keyboard") {
         window.show(status, headline);
-        let controls = window.controls();
         let expected = match headline {
-            NEW_VERSION | NOT_SUPPORTED => vec![Some(REPORT.to_owned())],
-            _ => vec![],
+            NEW_VERSION | NOT_SUPPORTED => &[REPORT, RECORD, SAVE][..],
+            _ => &[RECORD, SAVE],
         };
-        assert_eq!(controls, expected, "with {headline:?}");
+        assert_eq!(window.controls(), names(expected), "with {headline:?}");
 
-        for control in controls {
+        for control in expected {
             window.harness.key_press(Key::Tab);
             window.harness.run();
             let focused = window.nodes().into_iter().find(Node::is_focused);
-            assert_eq!(text(&focused.unwrap()), control);
+            assert_eq!(text(&focused.unwrap()).as_deref(), Some(*control));
+            let was_on = window.recorder.is_on();
             window.harness.key_down(Key::Enter);
             window.harness.step();
-            assert_eq!(window.opened(), Some(REPORT_URL), "with {headline:?}");
+            match *control {
+                REPORT => assert_eq!(window.opened(), Some(REPORT_URL), "with {headline:?}"),
+                RECORD => assert_ne!(window.recorder.is_on(), was_on, "with {headline:?}"),
+                _ => window.wait_for_note("Nothing to save yet"),
+            }
             window.harness.key_up(Key::Enter);
             window.harness.run();
         }
@@ -268,17 +305,29 @@ fn screen_readers_can_read_the_status_and_announce_changes() {
         let texts = (window.nodes().into_iter())
             .filter(|node| node.accesskit_node().role() == Role::Label)
             .count();
-        assert_eq!(texts, 2, "the headline and what it means");
+        assert_eq!(
+            texts, 3,
+            "the headline, what it means and what recording does"
+        );
     }
 }
 
 #[test]
 fn nothing_is_cut_off_at_any_scale() {
     for scale in [1.0, 1.5, 2.0] {
-        let mut window = Window::open(scale);
+        // The longest note says that it couldn't save to a folder with a long name.
+        let in_the_way = empty_folder(&format!("window-cut-off-{scale}")).join("file");
+        fs::write(&in_the_way, "").unwrap();
+        let folder = in_the_way.join("a long name ".repeat(10).trim_end());
+        let mut window = Window::open_in(&folder, scale);
+        window.recorder.set_on(true);
+        let recorded = drive("0.10.1").save(&format!("window-cut-off-drive-{scale}"));
+        record(&recorded, &window.recorder);
         let whole = Rect::from_min_size(Default::default(), window::SIZE.into());
         let longest_version = status(drive("0.10.99-preview"), &format!("window-long-{scale}"));
         let statuses = every_status(&format!("scale-{scale}"));
+        window.click(SAVE);
+        window.wait_for_note("Couldn't save to");
         for (status, headline) in statuses.into_iter().chain([(longest_version, NEW_VERSION)]) {
             window.show(status, headline);
             let nodes = window.nodes();
@@ -401,4 +450,91 @@ fn the_app_ends_with_the_statuses_even_while_the_window_is_hidden() {
     window.statuses = None;
     window.wait_for("it closing", Window::is_closing);
     assert!(!window.close().contains(&ViewportCommand::CancelClose));
+}
+
+fn saved_files(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).unwrap();
+    let mut files: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    files.retain(|path| {
+        path.extension()
+            .is_some_and(|extension| extension == "acetrec")
+    });
+    files
+}
+
+#[test]
+fn records_a_drive_and_shows_where_it_was_saved() {
+    let folder = empty_folder("window-records");
+    let mut window = Window::open_in(&folder, 1.0);
+    window.click(RECORD);
+    record(
+        &drive("0.10.1").save("window-recorded-drive"),
+        &window.recorder,
+    );
+    assert_eq!(saved_files(&folder), [] as [PathBuf; 0]);
+
+    window.click(SAVE);
+    window.wait_for_note("Saved to");
+    let [file] = &saved_files(&folder)[..] else {
+        panic!("there should be one file");
+    };
+    let note = window.harness.get_by_label_contains(file.to_str().unwrap());
+    assert_eq!(note.accesskit_node().live(), Live::Polite);
+    assert!(frames(file).len() > 30);
+}
+
+#[test]
+fn says_why_a_recording_was_not_saved_and_carries_on() {
+    let folder = empty_folder("window-not-saved");
+    let mut window = Window::open_in(&folder, 1.0);
+    window.click(RECORD);
+    let unrecognised = MadeUp::new().versions(0, "2.0", "0.12");
+    record(
+        &unrecognised.save("window-not-saved-drive"),
+        &window.recorder,
+    );
+    window.click(SAVE);
+    window.wait_for_note("Not saved, because ACE's telemetry format is 2.0, not 1.0");
+    assert_eq!(saved_files(&folder), [] as [PathBuf; 0]);
+    window.show(status(drive("0.10.1"), "window-not-saved-after"), DRIVING);
+}
+
+#[test]
+fn recording_is_off_at_first_and_then_stays_as_the_player_left_it() {
+    let folder = empty_folder("window-remembers").join("ACE DualSense Feedback");
+    let is_on = |window: &Window| {
+        let switch = window.harness.get_by_label(RECORD);
+        let on = switch.accesskit_node().toggled() == Some(Toggled::True);
+        assert_eq!(on, window.recorder.is_on());
+        on
+    };
+    let mut window = Window::open_in(&folder, 1.0);
+    assert!(!is_on(&window));
+    window.click(RECORD);
+    assert!(is_on(&window));
+
+    let mut window = Window::open_in(&folder, 1.0);
+    assert!(is_on(&window), "it was on when the app closed");
+    window.click(RECORD);
+    assert!(!is_on(&Window::open_in(&folder, 1.0)));
+}
+
+#[test]
+fn a_damaged_settings_file_counts_as_a_new_one() {
+    let folder = empty_folder("window-damaged");
+    fs::write(folder.join("settings.json"), "{\"recordADr").unwrap();
+    let mut window = Window::open_in(&folder, 1.0);
+    assert!(!window.recorder.is_on());
+    window.click(RECORD);
+    assert!(Window::open_in(&folder, 1.0).recorder.is_on());
+}
+
+#[test]
+fn says_so_when_the_switch_cannot_be_remembered_and_still_records() {
+    let folder = empty_folder("window-forgets").join("in the way");
+    fs::write(&folder, "a file where the folder should be").unwrap();
+    let mut window = Window::open_in(&folder, 1.0);
+    window.click(RECORD);
+    window.wait_for_note("won't be remembered");
+    assert!(window.recorder.is_on());
 }
