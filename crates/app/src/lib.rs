@@ -3,9 +3,11 @@
 pub mod capture;
 #[cfg(windows)]
 pub mod live;
+mod message;
 pub mod playback;
 pub mod recording;
 mod telemetry;
+pub mod tray;
 pub mod window;
 #[cfg(windows)]
 mod windows;

@@ -75,7 +75,7 @@ fn cannot_play(path: &Path, error: &io::Error) -> ExitCode {
 }
 
 /// Runs the telemetry on its own thread, so that the window can never delay it, and shows the
-/// statuses it sends. Closing the window ends the app.
+/// statuses it sends. The app ends when the player quits or `follow` returns.
 fn with_window(follow: impl FnOnce(Sender<Status>) -> ExitCode + Send + 'static) -> ExitCode {
     let (sender, statuses) = mpsc::channel();
     let follower = thread::spawn(move || follow(sender));
@@ -188,10 +188,10 @@ impl Report {
 }
 
 /// Prints each change of status, and how well the loop kept time after each drive. Runs until the
-/// window is closed or Ctrl+C is pressed.
+/// app ends.
 #[cfg(windows)]
 fn follow_ace(statuses: &Sender<Status>) {
-    println!("Reading live telemetry from ACE. Close the window or press Ctrl+C to stop.");
+    println!("Reading live telemetry from ACE. Quit from the tray icon or press Ctrl+C to stop.");
     let mut report = Report::default();
     let mut sent = None;
     live::run(|step| {

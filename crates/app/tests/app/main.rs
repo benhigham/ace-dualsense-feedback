@@ -2,6 +2,7 @@ mod cli;
 mod made_up;
 mod playback;
 mod recordings;
+mod tray;
 mod window;
 
 use std::path::Path;

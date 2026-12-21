@@ -1,0 +1,164 @@
+//! The real tray icon, on a thread of its own. Windows sends its messages to the thread that made
+//! it, so that way it never waits for the window, hidden or not.
+
+use std::ops::ControlFlow;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+use super::{ICON_SIZE, Look};
+use crate::window::Remote;
+use crate::windows::handle_messages;
+
+/// How often to look for a new status.
+const UPDATE_EVERY: Duration = Duration::from_millis(100);
+
+/// How often to check that the icon is still there. It goes when the taskbar crashes, for example.
+const CHECK_EVERY: Duration = Duration::from_secs(2);
+
+const OPEN: &str = "open";
+const QUIT: &str = "quit";
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// The tray icon and its menu. The icon goes when this is dropped.
+pub struct Tray {
+    stopping: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Tray {
+    /// Starts showing the remote's status. The window can close to the tray once the icon is there.
+    pub fn start(remote: Remote) -> Self {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let thread = thread::spawn({
+            let stopping = stopping.clone();
+            move || {
+                if let Err(error) = run(&remote, stopping) {
+                    eprintln!("Carrying on without a tray icon: {error}");
+                }
+                remote.set_has_tray_icon(false);
+            }
+        });
+        Self {
+            stopping,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        self.stopping.store(true, Relaxed);
+        if let Some(thread) = self.thread.take() {
+            // A panic has already been printed.
+            let _ = thread.join();
+        }
+    }
+}
+
+fn run(remote: &Remote, stopping: Arc<AtomicBool>) -> Result<()> {
+    let mut shown = Shown::new(remote.clone())?;
+    // Now, not at the first tick, so that closing the window hides it as soon as the icon is there.
+    shown.update();
+    handle_messages(UPDATE_EVERY, move || {
+        if stopping.load(Relaxed) {
+            return ControlFlow::Break(());
+        }
+        shown.update();
+        ControlFlow::Continue(())
+    })?;
+    Ok(())
+}
+
+/// The icon as it is in the tray.
+struct Shown {
+    remote: Remote,
+    menu: Menu,
+    /// The first line of the menu.
+    status: MenuItem,
+    icon: TrayIcon,
+    look: Look,
+    /// When the app last checked that the icon is really there, if it has.
+    checked: Option<Instant>,
+}
+
+impl Shown {
+    fn new(remote: Remote) -> Result<Self> {
+        MenuEvent::set_event_handler(Some(Arc::new({
+            let remote = remote.clone();
+            move |event: MenuEvent| match event.id().as_ref() {
+                OPEN => remote.open(),
+                QUIT => remote.quit(),
+                _ => {}
+            }
+        })));
+        let look = Look::from(remote.status());
+        let status = MenuItem::new(look.words(), false, None);
+        // The letter after each & chooses it from the keyboard.
+        let menu = Menu::with_items(&[
+            &status,
+            &PredefinedMenuItem::separator(),
+            &MenuItem::with_id(OPEN, "&Open", true, None),
+            &MenuItem::with_id(QUIT, "&Quit", true, None),
+        ])?;
+        let icon = add(&menu, &look)?;
+        Ok(Self {
+            remote,
+            menu,
+            status,
+            icon,
+            look,
+            checked: None,
+        })
+    }
+
+    /// Shows the latest status, and adds the icon again if it's gone.
+    ///
+    /// Adding an icon seems to work even if Windows turned it down, for example because the taskbar
+    /// isn't there. Changing it does fail then, so that's how the app knows.
+    fn update(&mut self) {
+        let look = Look::from(self.remote.status());
+        let changed = look != self.look;
+        let checked_lately = (self.checked).is_some_and(|at| at.elapsed() < CHECK_EVERY);
+        if !changed && checked_lately {
+            return;
+        }
+        if changed {
+            self.look = look;
+            self.status.set_text(look.words());
+        }
+        let there = self.show(changed).is_ok() || self.add_again().is_ok();
+        self.remote.set_has_tray_icon(there);
+        self.checked = Some(Instant::now());
+    }
+
+    fn show(&self, changed: bool) -> Result<()> {
+        if changed {
+            self.icon.set_icon(Some(picture(&self.look)?))?;
+        }
+        self.icon.set_tooltip(Some(self.look.tooltip()))?;
+        Ok(())
+    }
+
+    fn add_again(&mut self) -> Result<()> {
+        self.icon = add(&self.menu, &self.look)?;
+        self.show(false)
+    }
+}
+
+fn add(menu: &Menu, look: &Look) -> Result<TrayIcon> {
+    Ok(TrayIconBuilder::new()
+        .with_menu(Box::new(menu.clone()))
+        .with_icon(picture(look)?)
+        .with_tooltip(look.tooltip())
+        .build()?)
+}
+
+fn picture(look: &Look) -> Result<Icon> {
+    Ok(Icon::from_rgba(look.icon(), ICON_SIZE, ICON_SIZE)?)
+}

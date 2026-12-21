@@ -4,9 +4,9 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ace_dualsense_feedback::window::{self, StatusWindow};
+use ace_dualsense_feedback::window::{self, Remote, StatusWindow};
 use eframe::egui::accesskit::{Action, Live, Role};
-use eframe::egui::{Key, OutputCommand, Rect, ViewportCommand, ViewportId};
+use eframe::egui::{Key, OutputCommand, Rect, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 use feedback_core::Status;
@@ -17,18 +17,26 @@ use crate::play_all;
 struct Window {
     harness: Harness<'static, StatusWindow>,
     statuses: Option<Sender<Status>>,
+    /// What the tray has, to tell the window what to do.
+    remote: Remote,
 }
 
 impl Window {
     fn open(scale: f32) -> Self {
         let (statuses, receiver) = mpsc::channel();
+        let mut remote = None;
         let harness = Harness::builder()
             .with_size(window::SIZE)
             .with_pixels_per_point(scale)
-            .build_eframe(|cc| StatusWindow::new(&cc.egui_ctx, receiver));
+            .build_eframe(|cc| {
+                let window = StatusWindow::new(&cc.egui_ctx, receiver);
+                remote = Some(window.remote());
+                window
+            });
         Self {
             harness,
             statuses: Some(statuses),
+            remote: remote.unwrap(),
         }
     }
 
@@ -41,9 +49,28 @@ impl Window {
         self.harness.run();
     }
 
+    /// What the window asked the system to do with it in the last step.
+    fn commands(harness: &Harness<StatusWindow>) -> Vec<ViewportCommand> {
+        harness.output().viewport_output[&ViewportId::ROOT]
+            .commands
+            .clone()
+    }
+
     fn is_closing(harness: &Harness<StatusWindow>) -> bool {
-        let commands = &harness.output().viewport_output[&ViewportId::ROOT].commands;
-        commands.contains(&ViewportCommand::Close)
+        Self::commands(harness).contains(&ViewportCommand::Close)
+    }
+
+    /// Clicks the window's close button, or presses Alt+F4. Returns what the window asked for. The
+    /// app ends unless that includes `CancelClose`.
+    fn close(&mut self) -> Vec<ViewportCommand> {
+        let events = |window: &mut Self, events| {
+            let viewports = &mut window.harness.input_mut().viewports;
+            viewports.entry(ViewportId::ROOT).or_default().events = events;
+        };
+        events(self, vec![ViewportEvent::Close]);
+        self.harness.step();
+        events(self, vec![]);
+        Self::commands(&self.harness)
     }
 
     fn nodes(&self) -> Vec<Node<'_>> {
@@ -113,12 +140,12 @@ const REPORT: &str = "Report a problem";
 const REPORT_URL: &str = "https://github.com/benhigham/ace-dualsense-feedback/issues/new";
 
 /// The status at the end of a made-up recording.
-fn status(recording: MadeUp, name: &str) -> Status {
+pub fn status(recording: MadeUp, name: &str) -> Status {
     let (changes, ..) = play_all(&recording.save(name));
     changes.last().unwrap().1
 }
 
-fn drive(version: &str) -> MadeUp {
+pub fn drive(version: &str) -> MadeUp {
     MadeUp::new()
         .versions(0, "1.0", version)
         .status(1, 2)
@@ -127,7 +154,7 @@ fn drive(version: &str) -> MadeUp {
 
 /// Every status the window can show, with its headline. `test` keeps the files of tests that run at
 /// the same time apart.
-fn every_status(test: &str) -> [(Status, &'static str); 5] {
+pub fn every_status(test: &str) -> [(Status, &'static str); 5] {
     let status = |recording, name| status(recording, &format!("window-{test}-{name}"));
     [
         (
@@ -292,4 +319,86 @@ fn a_control_scrolls_into_view_when_the_keyboard_reaches_it() {
     window.harness.key_press(Key::Tab);
     window.harness.run();
     assert!(bottom(&window) <= 70.0, "it's at {}", bottom(&window));
+}
+
+const HIDE: [ViewportCommand; 2] = [
+    ViewportCommand::CancelClose,
+    ViewportCommand::Visible(false),
+];
+
+#[test]
+fn closing_hides_the_window_while_there_is_a_tray_icon() {
+    let mut window = Window::open(1.0);
+    window.remote.set_has_tray_icon(true);
+    assert_eq!(window.close(), HIDE);
+}
+
+#[test]
+fn closing_quits_while_there_is_no_tray_icon() {
+    let mut window = Window::open(1.0);
+    assert_eq!(window.close(), [], "before there was an icon");
+    window.remote.set_has_tray_icon(true);
+    window.remote.set_has_tray_icon(false);
+    assert_eq!(window.close(), [], "after the icon went");
+}
+
+#[test]
+fn the_tray_opens_the_window_in_front_with_the_current_status() {
+    let mut window = Window::open(1.0);
+    window.show(status(drive("0.10.1"), "window-before-hiding"), DRIVING);
+    window.remote.set_has_tray_icon(true);
+    assert_eq!(window.close(), HIDE);
+
+    // The window doesn't draw while it's hidden, so no steps here.
+    let paused = status(drive("0.10.1").status(100, 3), "window-while-hidden");
+    window.statuses.as_ref().unwrap().send(paused).unwrap();
+    wait_for_status(&window.remote, paused);
+
+    window.remote.open();
+    window.harness.step();
+    let open = [
+        ViewportCommand::Visible(true),
+        ViewportCommand::Minimized(false),
+        ViewportCommand::Focus,
+    ];
+    assert_eq!(Window::commands(&window.harness), open);
+    assert!(window.harness.query_by_label(READY).is_some());
+
+    window.harness.step();
+    assert_eq!(Window::commands(&window.harness), [], "it opened twice");
+}
+
+/// Waits until the tray can see a status, without the window's help.
+fn wait_for_status(remote: &Remote, status: Status) {
+    let started = Instant::now();
+    while remote.status() != status {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "only {:?}",
+            remote.status()
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn quitting_from_the_tray_ends_the_app_even_though_there_is_an_icon() {
+    let mut window = Window::open(1.0);
+    window.remote.set_has_tray_icon(true);
+    window.close();
+    window.remote.quit();
+    window.harness.step();
+    assert!(Window::is_closing(&window.harness));
+    // The system passes that on as if the player had closed the window, and it mustn't hide again.
+    assert!(!window.close().contains(&ViewportCommand::CancelClose));
+}
+
+#[test]
+fn the_app_ends_with_the_statuses_even_while_the_window_is_hidden() {
+    let mut window = Window::open(1.0);
+    window.remote.set_has_tray_icon(true);
+    window.close();
+    window.statuses = None;
+    window.wait_for("it closing", Window::is_closing);
+    assert!(!window.close().contains(&ViewportCommand::CancelClose));
 }
