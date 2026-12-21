@@ -419,3 +419,16 @@ fn a_counter_that_stops_between_implausible_frames_starts_a_new_run() {
     ace.counter += 1;
     assert!(ace.step().unrecognised.is_some());
 }
+
+#[test]
+fn pages_left_behind_when_ace_closes_are_not_checked() {
+    // Playback keeps the last pages when ACE closes, as a reader might before it lets go of them.
+    let mut ace = Ace::driving();
+    ace.set_versions(b"2.0", b"0.11");
+    assert!(ace.step().unrecognised.is_some());
+
+    ace.running = false;
+    let closed = ace.step();
+    assert_eq!(closed.unrecognised, None);
+    assert_eq!(closed.untested_version, None);
+}

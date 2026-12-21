@@ -174,7 +174,13 @@ impl Checks {
     /// Runs every check on the pages as they are at `now`.
     pub(crate) fn check(&mut self, now: Duration, pages: &Pages) -> Verdict {
         if !pages.ace_running {
+            // Any pages left behind are from the ACE that closed, so they aren't checked.
             *self = Self::default();
+            return Verdict {
+                unrecognised: None,
+                untested_version: None,
+                frame_is_plausible: true,
+            };
         }
         if let Some(version) = pages.game_version().filter(|version| !version.is_empty()) {
             self.game_version = Some(version);
@@ -267,6 +273,8 @@ fn plausible(values: &Values) -> Result<(), Implausible> {
     };
     let is_flag = |value| value == 0.0 || value == 1.0;
     let is_pedal = |value| (0.0..=1.0).contains(&value);
+    // Bytes above ASCII are allowed, because nothing says whether ACE writes UTF-8 or a Windows
+    // code page, and a car's name with an accent mustn't stop the app.
     let is_text = |bytes: &[u8]| {
         let end = bytes.iter().position(|&byte| byte == 0);
         end.is_some_and(|end| end > 0 && !bytes[..end].iter().any(u8::is_ascii_control))
