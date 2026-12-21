@@ -25,7 +25,8 @@ use memchr::memmem::Finder;
 use crate::recording::{Content, PageKind, Record, read_own_record, write_header, write_record};
 use crate::telemetry::Latest;
 
-/// How much of the drive is kept.
+/// How much of the drive is kept, counting back from the last change and not from now. That way, the
+/// player can quit ACE and still save the drive much later.
 const KEEP: Duration = Duration::from_secs(2 * 60);
 
 /// The drive is compressed in pieces this long, and forgotten one piece at a time.

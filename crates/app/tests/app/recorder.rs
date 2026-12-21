@@ -154,6 +154,17 @@ fn only_the_last_2_minutes_are_kept() {
 }
 
 #[test]
+fn a_drive_can_still_be_saved_long_after_ace_closes() {
+    let recorder = recorder(&empty_folder("recorder-much-later"));
+    let mut tap = recorder.tap();
+    drive(&mut tap, 0, 5_000);
+    for seconds in 5..600 {
+        tap.record(Duration::from_secs(seconds), &Pages::default());
+    }
+    assert_eq!(frames(&save(&recorder).unwrap()).len(), 500);
+}
+
+#[test]
 fn a_recording_that_starts_mid_drive_is_driving_from_the_start() {
     let recorder = recorder(&empty_folder("recorder-mid-drive"));
     drive(&mut recorder.tap(), 0, 130_000);
