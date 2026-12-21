@@ -217,6 +217,64 @@ fn names_and_ids_are_never_saved() {
     assert!(last == expected);
 }
 
+/// Blanking only covers the places where ACE is known to put the ID.
+#[test]
+fn nothing_is_saved_if_the_players_car_id_is_anywhere_else() {
+    let folder = empty_folder("recorder-leftover");
+    let mut with_id = made_up::graphics(2);
+    with_id[24..40].copy_from_slice(b"MY-CAR-IDENTIFIE");
+    let without_id = made_up::graphics(2);
+    let physics = |text: &[u8]| {
+        let mut page = made_up::physics(1);
+        page[2001..2001 + text.len()].copy_from_slice(text);
+        page
+    };
+    let result = |steps: &[(&[u8], &[u8])]| {
+        let recorder = recorder(&folder);
+        let mut tap = recorder.tap();
+        for (second, (physics, graphics)) in (0..).zip(steps) {
+            tap.record(Duration::from_secs(second), &running(physics, graphics));
+        }
+        save(&recorder)
+    };
+    let clean = physics(b"");
+    for leftover in [&b"MY-CAR-IDENTIFIE"[..], b"MY-CAR-I", b"DENTIFIE"] {
+        let page = physics(leftover);
+        for steps in [
+            [(&page[..], &with_id[..]), (&clean, &with_id)],
+            // The page came before the ID was known.
+            [(&page, &without_id), (&clean, &with_id)],
+        ] {
+            let result = result(&steps);
+            assert!(
+                matches!(result, Err(NotSaved::IdLeft)),
+                "{}: {result:?}",
+                String::from_utf8_lossy(leftover)
+            );
+        }
+    }
+    // The page never changes, so in a long drive it's only one of the pages the recording starts with.
+    let page = physics(b"MY-CAR-I");
+    let laps: Vec<_> = (0..130)
+        .map(|lap| {
+            let mut graphics = with_id.clone();
+            graphics[100] = lap;
+            graphics
+        })
+        .collect();
+    let steps: Vec<_> = laps
+        .iter()
+        .map(|graphics| (&page[..], &graphics[..]))
+        .collect();
+    let long = result(&steps);
+    assert!(matches!(long, Err(NotSaved::IdLeft)), "{long:?}");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+
+    // Where it belongs, it's only blanked. Without a car, the ID is all zeros.
+    result(&[(&clean, &with_id)]).unwrap();
+    result(&[(&clean, &without_id)]).unwrap();
+}
+
 #[test]
 fn the_header_says_nothing_about_the_player_or_their_pc() {
     let folder = empty_folder("recorder-header");

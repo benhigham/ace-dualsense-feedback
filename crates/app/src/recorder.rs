@@ -20,6 +20,7 @@ use feedback_core::{Pages, Status, Unrecognised};
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::{DeflateEncoder, GzEncoder};
+use memchr::memmem::Finder;
 
 use crate::recording::{Content, PageKind, Record, read_own_record, write_header, write_record};
 use crate::telemetry::Latest;
@@ -35,6 +36,12 @@ const CHUNK: Duration = Duration::from_secs(1);
 /// anything is kept.
 const PRIVATE: [Range<usize>; 3] = [8..40, 3020..3086, 3940..4900];
 
+/// Where the player's own car ID is in the graphics page, among `PRIVATE`.
+const PLAYER_ID: Range<usize> = 24..40;
+
+/// Half of a car ID. Either half could say who the player is, so each is looked for by itself.
+type HalfId = [u8; 8];
+
 /// How many changes can wait to be compressed. ACE makes about 450 a second, so this is several
 /// seconds' worth, and at most about 25 MB.
 const QUEUE: usize = 4096;
@@ -46,6 +53,8 @@ pub enum NotSaved {
     Unrecognised(Unrecognised),
     /// The same, because the checks haven't had a chance to pass yet.
     Unchecked,
+    /// The player's car ID is somewhere that isn't blanked.
+    IdLeft,
     Nothing,
     Failed {
         folder: PathBuf,
@@ -64,6 +73,11 @@ impl fmt::Display for NotSaved {
                 f,
                 "Not saved, because the app hasn't checked this version of ACE yet, and couldn't \
                  be sure of leaving out your name. Drive for a few seconds, then try again."
+            ),
+            Self::IdLeft => write!(
+                f,
+                "Not saved, because your car's ID was somewhere the app doesn't blank yet. Please \
+                 report this, so that it can be fixed."
             ),
             Self::Nothing => write!(
                 f,
@@ -115,8 +129,13 @@ enum Request {
         generation: u64,
         record: Record,
     },
+    /// An ID that the recording must not have in it. It's only ever in memory.
+    Id {
+        generation: u64,
+        id: HalfId,
+    },
     /// Asks for everything kept so far.
-    Save(Sender<Vec<Arc<Chunk>>>),
+    Save(Sender<Snapshot>),
     /// What's kept may have to be forgotten, which every request checks.
     Check,
 }
@@ -191,6 +210,7 @@ impl Recorder {
             recorder: self.clone(),
             generation: 0,
             sent: Latest::default(),
+            ids: Vec::new(),
             blanked: Vec::new(),
         }
     }
@@ -219,10 +239,10 @@ impl Recorder {
             }
             control.distrusted
         };
-        let (sender, chunks) = mpsc::channel();
+        let (sender, snapshot) = mpsc::channel();
         // If the other thread has panicked, nothing is kept any more.
         let _ = self.keeper.send(Request::Save(sender));
-        let chunks = chunks.recv().unwrap_or_default();
+        let Snapshot { chunks, ids } = snapshot.recv().unwrap_or_default();
         if !chunks.iter().any(|chunk| chunk.has_pages) {
             return Err(NotSaved::Nothing);
         }
@@ -231,6 +251,10 @@ impl Recorder {
             folder: self.folder.to_path_buf(),
             error,
         };
+        // Before there's a file, so that an ID never reaches the disk.
+        if has_id(&chunks, &ids).map_err(failed)? {
+            return Err(NotSaved::IdLeft);
+        }
         let (path, file) = new_file(&self.folder).map_err(failed)?;
         write_chunks(file, &chunks)
             .map_err(failed)
@@ -275,6 +299,8 @@ pub struct Tap {
     generation: u64,
     /// What the recorder has been told so far.
     sent: Latest,
+    /// The IDs it has been told to look for.
+    ids: Vec<HalfId>,
     /// Kept only so that its memory is reused.
     blanked: Vec<u8>,
 }
@@ -310,11 +336,16 @@ impl Tap {
         if self.generation != generation {
             self.generation = generation;
             self.sent = Latest::default();
+            self.ids.clear();
         }
 
         // Any pages left behind are from the ACE that closed, and nothing has checked them since.
         let closed = Pages::default();
         let pages = if pages.ace_running { pages } else { &closed };
+        // The ID goes first, so that no page is ever kept without the ID to look for in it.
+        if !self.send_ids(pages, behind) {
+            return;
+        }
         if pages.ace_running != self.sent.ace_running {
             let content = match pages.ace_running {
                 true => Content::AceStarted,
@@ -345,6 +376,24 @@ impl Tap {
         }
     }
 
+    /// Passes on the player's car ID if it's new. Returns false if there was no room for it.
+    fn send_ids(&mut self, pages: &Pages, behind: Behind) -> bool {
+        let id = pages.graphics.and_then(|page| page.get(PLAYER_ID));
+        let (halves, _) = id.unwrap_or_default().as_chunks();
+        for &id in halves {
+            // It's all zeros without a car.
+            if id == HalfId::default() || self.ids.contains(&id) {
+                continue;
+            }
+            let generation = self.generation;
+            if !self.request(Request::Id { generation, id }, behind) {
+                return false;
+            }
+            self.ids.push(id);
+        }
+        true
+    }
+
     /// `sent` only changes if this succeeds, so anything skipped is still a change the next time.
     fn send(&mut self, at: Duration, content: Content, behind: Behind) {
         let request = Request::Record {
@@ -354,12 +403,15 @@ impl Tap {
                 content: content.clone(),
             },
         };
-        let sent = match behind {
+        if self.request(request, behind) {
+            self.sent.update(content);
+        }
+    }
+
+    fn request(&self, request: Request, behind: Behind) -> bool {
+        match behind {
             Behind::Wait => self.recorder.keeper.send(request).is_ok(),
             Behind::Skip => self.recorder.keeper.try_send(request).is_ok(),
-        };
-        if sent {
-            self.sent.update(content);
         }
     }
 }
@@ -393,10 +445,11 @@ fn keep(requests: &Receiver<Request>, control: &Mutex<Control>) {
         }
         match request {
             Request::Record { generation, record } if generation == current => kept.add(record),
-            Request::Record { .. } | Request::Check => {}
+            Request::Id { generation, id } if generation == current => kept.ids.push(id),
+            Request::Record { .. } | Request::Id { .. } | Request::Check => {}
             Request::Save(reply) => {
                 // It fails if nobody is waiting for it any more.
-                let _ = reply.send(kept.chunks());
+                let _ = reply.send(kept.snapshot());
             }
         }
     }
@@ -409,6 +462,15 @@ struct Kept {
     now: Latest,
     chunks: VecDeque<Arc<Chunk>>,
     open: Option<OpenChunk>,
+    ids: Vec<HalfId>,
+}
+
+/// What's needed to save a recording.
+#[derive(Default)]
+struct Snapshot {
+    chunks: Vec<Arc<Chunk>>,
+    /// What must not be in them.
+    ids: Vec<HalfId>,
 }
 
 /// A second or so of the drive.
@@ -465,10 +527,35 @@ impl Kept {
         }
     }
 
-    fn chunks(&mut self) -> Vec<Arc<Chunk>> {
+    fn snapshot(&mut self) -> Snapshot {
         self.close_chunk();
-        self.chunks.iter().cloned().collect()
+        Snapshot {
+            chunks: self.chunks.iter().cloned().collect(),
+            ids: self.ids.clone(),
+        }
     }
+}
+
+/// Whether any of these IDs is in any page that would be saved, as `scrub.py` checks. One could be if
+/// ACE has started to write it somewhere new.
+fn has_id(chunks: &[Arc<Chunk>], ids: &[HalfId]) -> io::Result<bool> {
+    let ids: Vec<_> = ids.iter().map(Finder::new).collect();
+    let is_in = |content: &Content| match content {
+        Content::Page(_, page) => ids.iter().any(|id| id.find(page).is_some()),
+        _ => false,
+    };
+    if chunks[0].before.contents().any(|content| is_in(&content)) {
+        return Ok(true);
+    }
+    for chunk in chunks {
+        let mut records = DeflateDecoder::new(&*chunk.records);
+        while let Some(record) = read_own_record(&mut records)? {
+            if is_in(&record.content) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Writes a recording that starts with the pages as they were at the first chunk, at time 0.
