@@ -63,6 +63,8 @@ impl Drop for Tray {
 
 fn run(remote: &Remote, stopping: Arc<AtomicBool>) -> Result<()> {
     let mut shown = Shown::new(remote.clone())?;
+    // Now, not at the first tick, so that closing the window hides it as soon as the icon is there.
+    shown.update();
     handle_messages(UPDATE_EVERY, move || {
         if stopping.load(Relaxed) {
             return ControlFlow::Break(());
