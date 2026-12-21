@@ -13,6 +13,10 @@ publish = false
 undocumented_unsafe_blocks = "warn"
 
 # Unpacking the recordings is most of the work of playing them, so the tests are much slower without
-# this.
-[profile.dev.package."*"]
-opt-level = 3
+# this. Only `flate2` and what it unpacks with are optimised, because optimising every dependency
+# makes clean builds take about three times as long. `miniz_oxide` has a version because `png` uses
+# an older one: keep it the same as `flate2`'s.
+[profile.dev.package]
+crc32fast.opt-level = 3
+flate2.opt-level = 3
+"miniz_oxide@0.9".opt-level = 3
