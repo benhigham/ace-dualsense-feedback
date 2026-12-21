@@ -114,6 +114,7 @@ fn play_recording(path: &Path, speed: Speed) -> io::Result<()> {
 struct Report {
     /// The state last printed.
     state: Option<State>,
+    /// Whether the telemetry was unrecognised at the last step.
     unrecognised: bool,
     /// Each untested version is only mentioned once, even if ACE restarts.
     warned: Vec<Version>,
@@ -135,7 +136,8 @@ impl Report {
             && !self.warned.contains(&version)
         {
             println!(
-                "{at}  Untested ACE version {version}: if the feedback feels wrong, please report it"
+                "{at}  Untested ACE version {version}: \
+                 if the feedback feels wrong, please report it"
             );
             self.warned.push(version);
         }

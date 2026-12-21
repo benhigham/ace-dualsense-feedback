@@ -52,7 +52,7 @@ impl Pages<'_> {
             tc: float(physics, 204)?,
             abs: float(physics, 252)?,
             local_velocity: vector(568)?,
-            graphics_rpm: u16::from_le_bytes(*graphics.get(40..)?.first_chunk()?),
+            graphics_rpm: bytes(graphics, 40).map(u16::from_le_bytes)?,
             car_model: graphics.get(3086..3086 + 33)?,
         })
     }
@@ -85,6 +85,7 @@ impl Version {
         Self { bytes, len }
     }
 
+    /// The version without its terminating zero.
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes[..self.len]
     }
@@ -128,12 +129,14 @@ pub(crate) struct Values<'a> {
     pub car_model: &'a [u8],
 }
 
+fn bytes<const N: usize>(page: &[u8], offset: usize) -> Option<[u8; N]> {
+    page.get(offset..)?.first_chunk().copied()
+}
+
 fn int(page: &[u8], offset: usize) -> Option<i32> {
-    let bytes = page.get(offset..)?.first_chunk()?;
-    Some(i32::from_le_bytes(*bytes))
+    bytes(page, offset).map(i32::from_le_bytes)
 }
 
 fn float(page: &[u8], offset: usize) -> Option<f32> {
-    let bytes = page.get(offset..)?.first_chunk()?;
-    Some(f32::from_le_bytes(*bytes))
+    bytes(page, offset).map(f32::from_le_bytes)
 }

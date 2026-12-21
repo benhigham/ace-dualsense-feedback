@@ -16,7 +16,7 @@ pub enum State {
 }
 
 /// How long the counter can stop for before the telemetry no longer counts as fresh.
-const FRESH: Duration = Duration::from_millis(100);
+pub(crate) const FRESH: Duration = Duration::from_millis(100);
 
 /// How long the counter can stop for before ACE counts as hung. A resume takes 2 seconds.
 const HUNG: Duration = Duration::from_secs(3);

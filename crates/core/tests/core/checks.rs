@@ -404,3 +404,18 @@ fn a_counter_that_stops_on_an_implausible_frame_is_not_a_run_of_them() {
     assert_eq!(ace.run(400), [Driving]);
     assert_eq!(ace.step().unrecognised, None);
 }
+
+#[test]
+fn a_counter_that_stops_between_implausible_frames_starts_a_new_run() {
+    let mut ace = Ace::driving();
+    ace.set_physics(ABS, 0.5_f32);
+    ace.run(4);
+    ace.stall(2000);
+    // The counter wasn't Driving while it was still, so this is the start of another run.
+    for _ in 0..1000 / 4 {
+        ace.counter += 1;
+        assert_eq!(ace.step().unrecognised, None, "at {:?}", ace.now);
+    }
+    ace.counter += 1;
+    assert!(ace.step().unrecognised.is_some());
+}

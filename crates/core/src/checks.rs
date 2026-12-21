@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use crate::pages::{LIVE, Pages, Values, Version};
+use crate::state::FRESH;
 
 /// The only `sm_version` ACE has ever published, from 0.6.2 to 0.10.1 at least.
 const FORMAT_VERSION: &[u8] = b"1.0";
@@ -21,6 +22,9 @@ const LIVE_WITHOUT_PHYSICS: Duration = Duration::from_secs(5);
 /// How long values can make no sense for before the telemetry is unrecognised. Until then, the
 /// frames are skipped.
 const IMPLAUSIBLE_FOR: Duration = Duration::from_secs(1);
+
+/// Off, replay, live and paused.
+const STATUSES: RangeInclusive<i32> = 0..=3;
 
 /// How far apart the three speeds can be, in m/s. They're further apart for up to 20 ms in a crash,
 /// and those frames are skipped.
@@ -46,6 +50,14 @@ pub enum PageKind {
 }
 
 impl PageKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Physics => "physics",
+            Self::Graphics => "graphics",
+            Self::Static => "static",
+        }
+    }
+
     /// The size of the struct the app reads from the page. ACE's mappings are bigger, because
     /// they're rounded up to whole memory pages.
     fn struct_size(self) -> usize {
@@ -60,8 +72,8 @@ impl PageKind {
 /// Why ACE's telemetry wasn't recognised.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unrecognised {
-    /// ACE has been live for a while without its physics page, which is what happened when 0.6
-    /// renamed the pages.
+    /// ACE has been live for a while without its physics page. If an update renamed every page, as
+    /// 0.6 did, the status would be missing too, and this couldn't tell.
     NoPhysicsPage,
     PageTooSmall(PageKind),
     /// `sm_version` isn't 1.0.
@@ -111,29 +123,41 @@ impl fmt::Display for Unrecognised {
             Self::PageTooSmall(kind) => write!(
                 f,
                 "the {} page is smaller than {} bytes",
-                format!("{kind:?}").to_lowercase(),
+                kind.name(),
                 kind.struct_size()
             ),
             Self::FormatVersion(version) => {
-                write!(f, "ACE's telemetry format is {version}, not 1.0")
+                let expected = String::from_utf8_lossy(FORMAT_VERSION);
+                write!(f, "ACE's telemetry format is {version}, not {expected}")
             }
-            Self::Implausible(what) => write!(f, "{what}, for 1 s"),
+            Self::Implausible(what) => write!(f, "{what}, for {} s", IMPLAUSIBLE_FOR.as_secs()),
         }
     }
 }
 
 /// Runs every check, step by step. Once one fails, the telemetry stays unrecognised until ACE
-/// stops running, so that a broken layout doesn't flicker on and off.
+/// stops running, so that a changed layout doesn't flicker on and off.
 #[derive(Debug, Default)]
 pub(crate) struct Checks {
     unrecognised: Option<Unrecognised>,
     /// ACE's version, once it's known. The static page empties while a session loads.
     game_version: Option<Version>,
+    /// When ACE became live without a physics page, if it still hasn't one.
     live_without_physics_since: Option<Duration>,
-    /// The physics frame last checked, by its counter, and what was wrong with it.
-    frame: (Option<i32>, Option<Implausible>),
+    frame: Judged,
+    /// Whether ACE was live at the last step.
     was_live: bool,
+    /// When the current run of implausible frames started, if there is one.
     implausible_since: Option<Duration>,
+}
+
+/// The physics frame last seen, and what was wrong with it, if it was checked.
+#[derive(Debug, Default)]
+struct Judged {
+    counter: Option<i32>,
+    /// When it arrived.
+    at: Duration,
+    wrong: Option<Implausible>,
 }
 
 /// What the checks made of one step.
@@ -145,6 +169,7 @@ pub(crate) struct Verdict {
 }
 
 impl Checks {
+    /// Runs every check on the pages as they are at `now`.
     pub(crate) fn check(&mut self, now: Duration, pages: &Pages) -> Verdict {
         if !pages.ace_running {
             *self = Self::default();
@@ -164,7 +189,7 @@ impl Checks {
             untested_version: self
                 .game_version
                 .filter(|version| !TESTED_VERSIONS.contains(&version.as_bytes())),
-            frame_is_plausible: self.frame.1.is_none(),
+            frame_is_plausible: self.frame.wrong.is_none(),
         }
     }
 
@@ -178,37 +203,45 @@ impl Checks {
         }
     }
 
-    /// Checks each new physics frame while Driving would use it. Skipping the frames that fail
-    /// stops the state from being Driving for long, so the checks run while it would have been.
+    /// Checks each new physics frame that Driving would use. Skipping the frames that fail stops
+    /// the state from being Driving for long, so the checks run whenever it would have been.
     ///
-    /// Only a frame that fails extends a run of them, so a counter that stops on one doesn't make a
-    /// run on its own.
+    /// A run of failures counts only while frames keep coming. A counter that's still for longer
+    /// than Driving allows starts a new run, so two failures either side of a stall aren't one.
     fn plausibility(&mut self, now: Duration, pages: &Pages) -> Result<(), Unrecognised> {
         let live = pages.live();
         let counter = pages.counter();
-        let new_frame = counter != self.frame.0;
+        let new_frame = counter != self.frame.counter;
+        let gap = now - self.frame.at;
         if new_frame {
             // A move in the same step as ACE going live may have come before it, as the state
-            // tracker knows, so that frame isn't a Driving one.
-            let driving = live && self.was_live;
-            let values = pages.values().filter(|_| driving);
-            self.frame = (counter, values.and_then(|values| plausible(&values).err()));
+            // tracker knows, so only a frame after that is checked.
+            let checked = live && self.was_live;
+            let values = pages.values().filter(|_| checked);
+            self.frame = Judged {
+                counter,
+                at: now,
+                wrong: values.and_then(|values| plausible(&values).err()),
+            };
         }
         self.was_live = live;
 
         // The status is checked at every step, because a status out of range would keep the app
         // Idle without saying why.
         let wrong = match pages.status() {
-            Some(status) if !(0..=3).contains(&status) => Some(Implausible::Status),
+            Some(status) if !STATUSES.contains(&status) => Some(Implausible::Status),
             _ if !live => None,
             // A still counter brings nothing new, so it neither breaks a run nor extends it.
             _ if !new_frame => return Ok(()),
-            _ => self.frame.1,
+            _ => self.frame.wrong,
         };
         let Some(wrong) = wrong else {
             self.implausible_since = None;
             return Ok(());
         };
+        if new_frame && gap > FRESH {
+            self.implausible_since = None;
+        }
         let since = *self.implausible_since.get_or_insert(now);
         match now - since >= IMPLAUSIBLE_FOR {
             true => Err(Unrecognised::Implausible(wrong)),
