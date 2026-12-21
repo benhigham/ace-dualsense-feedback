@@ -8,7 +8,7 @@ use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
 use feedback_core::State::{self, Driving, Idle, Resuming};
 use feedback_core::{Colour, ControllerFrame, Rumble, Trigger};
 
-use crate::play_all;
+use crate::{play_all, states};
 
 const OFF: ControllerFrame = ControllerFrame {
     brake_trigger: Trigger::Off,
@@ -40,12 +40,17 @@ fn recording(name: &str) -> PathBuf {
     path
 }
 
-/// Plays a recording, and checks that every output stays off and that the state changes at the
-/// expected times, in seconds.
+/// Plays a recording, and checks that every output stays off, that the telemetry passes every check
+/// and that the state changes at the expected times, in seconds.
 fn check_timeline(name: &str, expected: &[(f64, State)]) {
     let (changes, capture, ending) = play_all(&recording(name));
 
     assert_eq!(ending, Ending::Complete);
+    for (at, status) in &changes {
+        assert_eq!(status.unrecognised, None, "at {at} ms");
+        assert_eq!(status.untested_version, None, "at {at} ms");
+    }
+    let changes = states(&changes);
     for (at, frame) in &capture.frames {
         assert_eq!(*frame, OFF, "at {at:?}");
     }
@@ -165,7 +170,7 @@ const FADED: [(&str, usize); 3] = [("gear", 16), ("rpms", 20), ("currentMaxRpm",
 /// Checks that gear, rpm and `currentMaxRpm` are back each time a resume turns into Driving.
 fn check_resumes(name: &str, expected: usize) {
     let path = recording(name);
-    let (changes, ..) = play_all(&path);
+    let changes = states(&play_all(&path).0);
     let resumed: Vec<_> = changes
         .windows(3)
         .filter(

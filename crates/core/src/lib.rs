@@ -3,16 +3,19 @@
 //! This crate does no I/O: it never reads the clock or touches a file or device. The caller passes
 //! in the time and the latest pages, and gets back the status and one controller frame.
 
+mod checks;
 mod frame;
 mod pages;
 mod state;
 
 use std::time::Duration;
 
+use checks::Checks;
 use state::StateTracker;
 
+pub use checks::{Implausible, PageKind, Unrecognised};
 pub use frame::{Colour, ControllerFrame, Rumble, Trigger};
-pub use pages::Pages;
+pub use pages::{Pages, Version};
 pub use state::State;
 
 /// What the player has chosen. There's nothing to choose yet.
@@ -23,11 +26,17 @@ pub struct Settings {}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Status {
     pub state: State,
+    /// Why ACE's telemetry wasn't recognised, if it wasn't. The state is then Idle until ACE's
+    /// process restarts.
+    pub unrecognised: Option<Unrecognised>,
+    /// ACE's version, if the app hasn't been tested with it. Everything still runs.
+    pub untested_version: Option<Version>,
 }
 
 /// The whole app between its telemetry source and its connection.
 #[derive(Debug, Default)]
 pub struct Core {
+    checks: Checks,
     state: StateTracker,
 }
 
@@ -41,7 +50,16 @@ impl Core {
         pages: &Pages,
         _settings: &Settings,
     ) -> (Status, ControllerFrame) {
-        let state = self.state.update(now, pages);
-        (Status { state }, ControllerFrame::default())
+        let verdict = self.checks.check(now, pages);
+        let state = self.state.update(now, pages, verdict.frame_is_plausible);
+        let status = Status {
+            state: match verdict.unrecognised {
+                Some(_) => State::Idle,
+                None => state,
+            },
+            unrecognised: verdict.unrecognised,
+            untested_version: verdict.untested_version,
+        };
+        (status, ControllerFrame::default())
     }
 }

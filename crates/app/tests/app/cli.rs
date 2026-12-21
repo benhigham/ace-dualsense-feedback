@@ -137,3 +137,55 @@ fn says_when_a_recording_is_cut_off_before_the_drive_starts() {
         );
     }
 }
+
+#[test]
+fn warns_once_about_each_untested_ace_version_and_keeps_running() {
+    let path = MadeUp::new()
+        .versions(0, "1.0", "0.11")
+        .status(1, 2)
+        .counter_runs(6, 500)
+        .event(500, "game process exited")
+        .event(600, "game process started or found")
+        .versions(600, "1.0", "0.11")
+        .status(601, 2)
+        .counter_runs(606, 1000)
+        .versions(1000, "1.0", "0.12")
+        .counter_runs(1000, 1500)
+        .save("cli-untested");
+    let output = play(&path, "max");
+    assert!(output.status.success());
+    let warnings: Vec<_> = text(&output.stdout)
+        .lines()
+        .filter(|line| line.contains("Untested"))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            "   0.000 s  Untested ACE version 0.11: if the feedback feels wrong, please report it",
+            "   1.000 s  Untested ACE version 0.12: if the feedback feels wrong, please report it",
+        ]
+    );
+    assert!(text(&output.stdout).contains("Driving"));
+}
+
+#[test]
+fn says_why_the_telemetry_was_not_recognised() {
+    let path = MadeUp::new()
+        .versions(0, "2.0", "0.12")
+        .status(1, 2)
+        .counter_runs(6, 500)
+        .save("cli-unrecognised");
+    let output = play(&path, "max");
+    assert!(output.status.success());
+    let lines: Vec<_> = text(&output.stdout).lines().collect();
+    assert_eq!(
+        lines[..3],
+        [
+            "   0.000 s  Idle",
+            "   0.000 s  Unrecognised telemetry: ACE's telemetry format is 2.0, not 1.0. \
+             Idle until ACE restarts",
+            "   0.000 s  Untested ACE version 0.12: if the feedback feels wrong, please report it",
+        ]
+    );
+    assert!(!text(&output.stdout).contains("Driving"));
+}

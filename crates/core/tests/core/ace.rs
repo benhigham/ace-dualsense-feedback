@@ -1,0 +1,197 @@
+//! A made-up ACE, watched by the core every 4 ms.
+//!
+//! Its pages hold plausible values for a car driving along at 30 m/s in fourth gear, at the offsets
+//! from the telemetry research. Tests change single values to make them fail a check.
+
+use std::time::Duration;
+
+use feedback_core::State::{self, Driving, Resuming};
+use feedback_core::{Colour, ControllerFrame, Core, Pages, Rumble, Settings, Status, Trigger};
+
+const OFF: ControllerFrame = ControllerFrame {
+    brake_trigger: Trigger::Off,
+    throttle_trigger: Trigger::Off,
+    lightbar: Colour {
+        red: 0,
+        green: 0,
+        blue: 0,
+    },
+    rumble: Rumble { heavy: 0, light: 0 },
+};
+
+pub const REPLAY: i32 = 1;
+pub const LIVE: i32 = 2;
+pub const PAUSED: i32 = 3;
+
+/// The sizes of ACE's mappings, which are its structs rounded up to whole memory pages.
+const PHYSICS_SIZE: usize = 4096;
+const GRAPHICS_SIZE: usize = 8192;
+const STATIC_SIZE: usize = 4096;
+
+pub struct Ace {
+    core: Core,
+    pub now: Duration,
+    pub running: bool,
+    /// Written to the graphics page at each step.
+    pub status: i32,
+    /// Written to the physics page at each step.
+    pub counter: i32,
+    pub physics: Option<Vec<u8>>,
+    pub graphics: Option<Vec<u8>>,
+    pub static_page: Option<Vec<u8>>,
+}
+
+impl Ace {
+    /// ACE as the app finds it, with its counter at some value the app hasn't seen before.
+    pub fn found(status: i32) -> Self {
+        let mut ace = Self {
+            core: Core::default(),
+            now: Duration::ZERO,
+            running: true,
+            status,
+            counter: 1000,
+            physics: Some(vec![0; PHYSICS_SIZE]),
+            graphics: Some(vec![0; GRAPHICS_SIZE]),
+            static_page: Some(vec![0; STATIC_SIZE]),
+        };
+        ace.set_speeds(30.0, 30.0, 30.0);
+        ace.set_physics(4, 0.6_f32); // gas
+        ace.set_physics(16, 5); // gear: fourth, after reverse and neutral
+        ace.set_rpm(5000);
+        ace.set_text_in_graphics(3086, b"Made-up GT3");
+        ace.set_versions(b"1.0", b"0.10.1");
+        ace
+    }
+
+    /// ACE after 400 ms of driving, when the counter has only just moved.
+    pub fn driving() -> Self {
+        let mut ace = Self::found(LIVE);
+        assert_eq!(ace.run(400), [Resuming, Driving]);
+        ace
+    }
+
+    pub fn set_physics(&mut self, offset: usize, value: impl Bytes) {
+        set(self.physics.as_mut().unwrap(), offset, &value.bytes());
+    }
+
+    pub fn set_graphics(&mut self, offset: usize, value: impl Bytes) {
+        set(self.graphics.as_mut().unwrap(), offset, &value.bytes());
+    }
+
+    /// The speed from `velocity`, `localVelocity` and `speedKmh`, in m/s.
+    pub fn set_speeds(&mut self, velocity: f32, local_velocity: f32, speed_kmh: f32) {
+        // Spread over the axes, so that only the length of each vector counts.
+        let along = |speed: f32| [0.6 * speed, 0.0, -0.8 * speed];
+        for (axis, value) in along(velocity).into_iter().enumerate() {
+            self.set_physics(32 + 4 * axis, value);
+        }
+        for (axis, value) in along(local_velocity).into_iter().enumerate() {
+            self.set_physics(568 + 4 * axis, value);
+        }
+        self.set_physics(28, speed_kmh * 3.6);
+    }
+
+    /// Both rpm readings, physics then graphics.
+    pub fn set_rpms(&mut self, physics: i32, graphics: u16) {
+        self.set_physics(20, physics);
+        self.set_graphics(40, graphics);
+    }
+
+    pub fn set_rpm(&mut self, rpm: u16) {
+        self.set_rpms(rpm.into(), rpm);
+    }
+
+    /// Writes zero-terminated text, as ACE does.
+    pub fn set_text_in_graphics(&mut self, offset: usize, text: &[u8]) {
+        set(
+            self.graphics.as_mut().unwrap(),
+            offset,
+            &[text, &[0]].concat(),
+        );
+    }
+
+    /// `sm_version` and `ac_evo_version`, which are each 15 bytes.
+    pub fn set_versions(&mut self, format: &[u8], game: &[u8]) {
+        let page = self.static_page.as_mut().unwrap();
+        for (offset, text) in [(0, format), (15, game)] {
+            page[offset..offset + 15].fill(0);
+            set(page, offset, text);
+        }
+    }
+
+    /// Steps the core with the pages as they are, then moves the clock on.
+    pub fn step(&mut self) -> Status {
+        if let Some(physics) = &mut self.physics {
+            set(physics, 0, &self.counter.to_le_bytes());
+        }
+        if let Some(graphics) = &mut self.graphics {
+            set(graphics, 4, &self.status.to_le_bytes());
+        }
+        let (physics, graphics) = (self.physics.take(), self.graphics.take());
+        let status = self.step_with(physics.as_deref(), graphics.as_deref());
+        (self.physics, self.graphics) = (physics, graphics);
+        status
+    }
+
+    /// Every output should be off whatever happens, so every step checks that too.
+    pub fn step_with(&mut self, physics: Option<&[u8]>, graphics: Option<&[u8]>) -> Status {
+        let pages = Pages {
+            ace_running: self.running,
+            physics,
+            graphics,
+            static_page: self.static_page.as_deref(),
+        };
+        let (status, frame) = self.core.step(self.now, &pages, &Settings::default());
+        assert_eq!(frame, OFF, "at {:?}", self.now);
+        self.now += Duration::from_millis(4);
+        status
+    }
+
+    /// Steps for `ms` with the counter moving every time. Returns each state it went through.
+    pub fn run(&mut self, ms: u32) -> Vec<State> {
+        self.steps(ms, 1)
+    }
+
+    /// Steps for `ms` with the counter still. Returns each state it went through.
+    pub fn stall(&mut self, ms: u32) -> Vec<State> {
+        self.steps(ms, 0)
+    }
+
+    fn steps(&mut self, ms: u32, counter_change: i32) -> Vec<State> {
+        let mut states: Vec<_> = (0..ms / 4)
+            .map(|_| {
+                self.counter += counter_change;
+                self.step().state
+            })
+            .collect();
+        states.dedup();
+        states
+    }
+}
+
+fn set(page: &mut [u8], offset: usize, bytes: &[u8]) {
+    page[offset..offset + bytes.len()].copy_from_slice(bytes);
+}
+
+/// A value as ACE stores it.
+pub trait Bytes {
+    fn bytes(&self) -> Vec<u8>;
+}
+
+impl Bytes for i32 {
+    fn bytes(&self) -> Vec<u8> {
+        self.to_le_bytes().to_vec()
+    }
+}
+
+impl Bytes for u16 {
+    fn bytes(&self) -> Vec<u8> {
+        self.to_le_bytes().to_vec()
+    }
+}
+
+impl Bytes for f32 {
+    fn bytes(&self) -> Vec<u8> {
+        self.to_le_bytes().to_vec()
+    }
+}

@@ -8,16 +8,26 @@ use std::path::Path;
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recording::Recording;
-use feedback_core::State;
+use feedback_core::{State, Status};
 
-/// Plays a recording at full speed. Returns the state changes, in milliseconds, and the frames.
-fn play_all(path: &Path) -> (Vec<(u128, State)>, Capture, Ending) {
+/// Plays a recording at full speed. Returns each change of status, in milliseconds, and the frames.
+fn play_all(path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
     let mut changes = Vec::new();
     let mut capture = Capture::default();
     let recording = Recording::open(path).unwrap();
     let ending = play(recording, Speed::Max, &mut capture, |at, status| {
-        changes.push((at.as_millis(), status.state));
+        changes.push((at.as_millis(), status));
     })
     .unwrap();
     (changes, capture, ending)
+}
+
+/// The changes of state among changes of status.
+fn states(changes: &[(u128, Status)]) -> Vec<(u128, State)> {
+    let mut states: Vec<_> = changes
+        .iter()
+        .map(|(at, status)| (*at, status.state))
+        .collect();
+    states.dedup_by_key(|(_, state)| *state);
+    states
 }
