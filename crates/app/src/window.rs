@@ -26,7 +26,7 @@ use crate::tray::Tray;
 
 /// The size of the window's contents, before the display's scale. It's also the smallest size,
 /// because the longest message only just fits.
-pub const SIZE: [f32; 2] = [440.0, 350.0];
+pub const SIZE: [f32; 2] = [440.0, 370.0];
 
 const REPORT_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new");
 
