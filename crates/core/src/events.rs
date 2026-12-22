@@ -32,7 +32,11 @@ impl Events {
         let on_throttle = one_if(values.gas > ON_THROTTLE);
         // Slip has the opposite sign in reverse: a locked wheel reads 1 instead of -1.
         let forwards = if values.gear == REVERSE { -1.0 } else { 1.0 };
-        let slips = values.slip_ratio.map(|slip| slip * forwards);
+        // The checks don't cover slip, so a wheel whose slip isn't a real number is left out.
+        let slips = values.slip_ratio.map(|slip| match slip.is_finite() {
+            true => slip * forwards,
+            false => 0.0,
+        });
         let lowest_slip = slips.into_iter().fold(0.0, f32::min);
         let highest_slip = slips.into_iter().fold(0.0, f32::max);
         let speed_kmh = values.speed_kmh.abs();

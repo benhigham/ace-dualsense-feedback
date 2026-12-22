@@ -113,3 +113,28 @@ fn the_two_triggers_never_affect_each_other() {
         assert_eq!(throttle[step][0], FULL.brake_trigger, "step {step}");
     }
 }
+
+#[test]
+fn a_wheel_whose_slip_is_not_a_number_is_ignored() {
+    for (bad, real, gear) in [
+        (f32::INFINITY, 0.6, 5),
+        (f32::NEG_INFINITY, -0.8, 5),
+        (f32::NAN, 0.6, 5),
+        (f32::NAN, -0.8, 5),
+        (f32::INFINITY, 0.8, 0),
+        (f32::NEG_INFINITY, -0.6, 0),
+    ] {
+        // Pressing both pedals lets either event play.
+        let mut ace = fully_pressed();
+        ace.set_physics(16, gear);
+        ace.set_braking(1.0, false);
+        ace.set_throttle(1.0, false);
+        ace.set_slips([bad, 0.0, 0.0, 0.0]);
+        assert_eq!(letting_go(&mut ace), [None, None], "only {bad}");
+        // Another wheel's slip still counts.
+        ace.set_slips([bad, 0.0, real, 0.0]);
+        let felt = letting_go(&mut ace).map(|force| force.is_some());
+        let locked = (real < 0.0) == (gear != 0);
+        assert_eq!(felt, [locked, !locked], "{bad} and {real} in gear {gear}");
+    }
+}
