@@ -413,6 +413,8 @@ struct Physics {
     tc: bool,
     braking: bool,
     on_throttle: bool,
+    /// ACE's own throttle value, which stands in for the trigger's position in playback.
+    throttle: f32,
     /// In m/s.
     speed: f32,
     lowest_slip: f32,
@@ -433,6 +435,7 @@ impl Physics {
             tc: float(204) > 0.0,
             braking: float(8) > 0.02,
             on_throttle: float(4) > 0.02,
+            throttle: float(4),
             speed: float(28) / 3.6,
             lowest_slip: slips.into_iter().fold(0.0, f32::min),
             highest_slip: slips.into_iter().fold(0.0, f32::max),
@@ -440,7 +443,7 @@ impl Physics {
         }
     }
 
-    /// Whether the engine is cutting, as issue #70 sets it out for a petrol car.
+    /// Whether the engine of a petrol car is cutting, on the throttle or not.
     fn engine_cut(&self) -> bool {
         self.below_redline.is_some_and(|below| below <= 30)
     }
@@ -454,8 +457,7 @@ struct Step {
     electric: bool,
     brake_pulses: bool,
     throttle_pulses: bool,
-    /// The throttle trigger's force, less its resistance at the same position, out of 255. In
-    /// playback, ACE's own throttle value stands in for the position.
+    /// The throttle trigger's force, less its resistance at the same position, out of 255.
     throttle_change: f32,
 }
 
@@ -482,16 +484,14 @@ fn steps_of(name: &str, capture: &Capture) -> Vec<Step> {
     for (at, frame) in &capture.frames {
         while let Some(record) = next.take_if(|record| record.at <= *at) {
             match record.content {
-                Content::Page(PageKind::Physics, page) => {
-                    let position = f32::from_le_bytes(page[4..8].try_into().unwrap());
-                    physics = Some((Physics::read(&page), position));
-                }
+                Content::Page(PageKind::Physics, page) => physics = Some(Physics::read(&page)),
                 Content::Page(PageKind::Graphics, page) => electric = page[2416] == 1,
                 _ => {}
             }
             next = records.next_record().unwrap();
         }
-        if let Some((physics, position)) = physics {
+        if let Some(physics) = physics {
+            let position = physics.throttle;
             let resistance = FULL.throttle_trigger.force_at(position);
             steps.push(Step {
                 at: at.as_secs_f64(),
@@ -678,7 +678,10 @@ impl Lasts {
             (physics.tc && physics.on_throttle, &mut self.tc),
             (wheels_spin(physics), &mut self.wheelspin),
             (physics.on_throttle, &mut self.on_throttle),
-            (physics.engine_cut() && !step.electric, &mut self.engine_cut),
+            (
+                physics.engine_cut() && physics.on_throttle && !step.electric,
+                &mut self.engine_cut,
+            ),
         ] {
             if happening {
                 *last = step.at;
@@ -694,7 +697,8 @@ impl Lasts {
 }
 
 /// Checks that whenever the throttle trigger pulses, either TC or wheelspin explains it, or the
-/// engine cut in the last 150 ms while on the throttle, apart from the 100 ms that it fades out for.
+/// engine cut on the throttle in the last 150 ms, apart from the 100 ms that it fades out for. Off
+/// the throttle, the limiter never pushes back.
 fn check_throttle_pulses(steps: &[Step]) {
     let mut lasts = Lasts::NEVER;
     for step in steps {
@@ -703,6 +707,11 @@ fn check_throttle_pulses(steps: &[Step]) {
         assert!(
             !step.throttle_pulses || lasts.traction(step.at) || limiter,
             "at {} s",
+            step.at
+        );
+        assert!(
+            !step.throttle_pushes() || lasts.traction(step.at) || step.physics.on_throttle,
+            "off the throttle at {} s",
             step.at
         );
     }
@@ -761,7 +770,7 @@ fn each_engine_cut_pushes_back_once_in_the_amg() {
 fn the_rs3_keeps_its_resistance_while_it_holds_just_below_the_redline() {
     let steps = steps("rs3-20261214-190948");
     let holding: Vec<_> = (steps.iter())
-        .filter(|step| (503.5..508.5).contains(&step.at))
+        .filter(|step| (503.1..508.9).contains(&step.at))
         .collect();
     assert!(holding.len() > 1000, "{}", holding.len());
     for step in holding {

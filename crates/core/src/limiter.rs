@@ -28,7 +28,7 @@ impl Limiter {
             self.active_until = Some(now + ACTIVE_AFTER_CUT);
         }
         let strength = match self.active_until {
-            Some(_) => events.limiter,
+            Some(_) => events.near_redline,
             None => 0.0,
         };
         self.event.update(now, pulse, strength);

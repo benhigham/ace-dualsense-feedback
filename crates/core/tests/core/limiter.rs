@@ -127,13 +127,31 @@ fn it_needs_the_throttle_past_2_percent() {
 }
 
 #[test]
-fn it_ends_when_the_driver_lifts_off() {
+fn after_lifting_off_it_only_lets_go_as_it_fades_out() {
+    // The rpm stays past the redline.
     let mut ace = cutting();
     ace.set_throttle(0.0, false);
-    ace.run(100);
-    assert!(ace.throttle_force().is_some());
+    for ms in (4..=100).step_by(4) {
+        ace.run(4);
+        let force = ace.throttle_force().unwrap();
+        assert!(force <= 93, "{force} after {ms} ms");
+    }
     ace.run(4);
     assert_eq!(ace.frame, FULL);
+}
+
+#[test]
+fn an_over_rev_off_the_throttle_does_not_start_it_when_the_throttle_returns() {
+    let mut ace = on_throttle();
+    ace.set_throttle(0.0, false);
+    ace.set_rpm(12_000);
+    ace.run(400);
+    ace.set_throttle(1.0, false);
+    for _ in 0..100 {
+        run_below(&mut ace, 35, 4);
+        assert_eq!(ace.frame, FULL);
+    }
+    assert!(felt(ace));
 }
 
 #[test]

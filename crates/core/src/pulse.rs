@@ -115,12 +115,12 @@ pub(crate) struct PulseNow {
 }
 
 impl PulseNow {
-    /// What a trigger at `position` does with whichever of its events is felt the most, given what it
-    /// would do without any. In a tie the last one wins, so put the event that matters more after the other.
-    pub(crate) fn strongest(events: &[Self], without: Trigger, position: f32) -> Trigger {
-        (events.iter())
+    /// What a trigger at `position` does with whichever of its pulses is felt the most, given what
+    /// it would do without any. In a tie the last one wins, so put the one that matters most last.
+    pub(crate) fn strongest(pulses: &[Self], without: Trigger, position: f32) -> Trigger {
+        (pulses.iter())
             .max_by(|a, b| a.level.total_cmp(&b.level))
-            .map_or(without, |event| event.trigger(without, position))
+            .map_or(without, |pulse| pulse.trigger(without, position))
     }
 
     /// What a trigger at `position` does, given what it would do without the event.

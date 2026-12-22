@@ -22,17 +22,18 @@ const LIMITER_BELOW: [f32; 2] = [180.0, 35.0];
 /// rpm early.
 const CUT_BELOW: f32 = 30.0;
 
-/// How strongly each event is happening to the car, from 0 to 1.
+/// What is happening to the car. The numbers are how strongly, from 0 to 1.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Events {
     pub abs: f32,
     pub wheel_lock: f32,
     pub tc: f32,
     pub wheelspin: f32,
-    /// How close the engine is to the redline while on the throttle. The limiter is only felt around
-    /// engine cuts, which `Limiter` sees to.
-    pub limiter: f32,
-    /// Whether the engine is cutting right now, on the throttle or not.
+    /// How close the engine is to the redline while on the throttle. It takes an engine cut as well
+    /// for the limiter to be felt, which `Limiter` sees to.
+    pub near_redline: f32,
+    /// Whether the engine is cutting right now while on the throttle. A downshift that over-revs
+    /// off the throttle doesn't count.
     pub engine_cut: bool,
 }
 
@@ -64,8 +65,9 @@ impl Events {
             wheelspin: ramp(highest_slip, WHEELSPIN_SLIP)
                 * one_if(wheel_faster_by >= WHEELSPIN_FASTER_BY)
                 * on_throttle,
-            limiter: below_redline.map_or(0.0, |below| ramp(below, LIMITER_BELOW)) * on_throttle,
-            engine_cut: below_redline.is_some_and(|below| below <= CUT_BELOW),
+            near_redline: below_redline.map_or(0.0, |below| ramp(below, LIMITER_BELOW))
+                * on_throttle,
+            engine_cut: on_throttle > 0.0 && below_redline.is_some_and(|below| below <= CUT_BELOW),
         }
     }
 }

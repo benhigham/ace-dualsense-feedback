@@ -77,7 +77,7 @@ fn the_stronger_of_the_limiter_and_the_others_has_the_throttle_trigger() {
         // Ties.
         (35, true, 0.0, LIMITER),
         (35, false, 0.6, LIMITER),
-        // The limiter is never at full strength.
+        // This far below, the limiter fades between cuts and never gets to full strength.
         (175, true, 0.0, TC),
         (175, false, 0.6, WHEELSPIN),
     ] {
