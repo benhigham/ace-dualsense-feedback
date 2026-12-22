@@ -15,6 +15,35 @@ pub enum Trigger {
     /// Loose, with no resistance.
     #[default]
     Off,
+    /// Pushes back by an amount that depends only on how far it's pressed.
+    Resistance(Resistance),
+}
+
+/// A trigger's resistance along its travel: two straight lines that meet at the wall. Everything is
+/// a percentage, of the trigger's full force or of its travel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resistance {
+    /// The force as soon as the trigger is touched.
+    pub initial: u8,
+    /// The force at the wall.
+    pub at_wall: u8,
+    /// The force when the trigger is fully pressed.
+    pub end: u8,
+    /// Where the wall is in the travel. It can't be at either end.
+    pub wall: u8,
+}
+
+impl Resistance {
+    /// The force at a point in the travel, both from 0 to 1.
+    pub fn force_at(&self, travel: f32) -> f32 {
+        let [initial, at_wall, end, wall] = [self.initial, self.at_wall, self.end, self.wall]
+            .map(|percent| f32::from(percent) / 100.0);
+        if travel <= wall {
+            initial + (at_wall - initial) * travel / wall
+        } else {
+            at_wall + (end - at_wall) * (travel - wall) / (1.0 - wall)
+        }
+    }
 }
 
 /// The lightbar's colour. Black is off.

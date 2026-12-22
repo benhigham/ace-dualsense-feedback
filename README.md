@@ -2,7 +2,7 @@
 
 DualSense adaptive triggers and telemetry-driven haptic feedback for Assetto Corsa Evo.
 
-It's at an early stage: it reads live telemetry from ACE, or plays recordings of real drives, and shows the status in a small window and a tray icon. It doesn't drive a controller yet.
+It's at an early stage: it reads live telemetry from ACE, or plays recordings of real drives, and shows the status in a small window and a tray icon. Only recordings can drive a controller so far, and only the brake trigger's resistance.
 
 ## Development
 
@@ -64,5 +64,13 @@ cargo run -- --play recordings/amg-collision-light-20261214-183145.acetrec --to 
 ```
 
 This prints each change of state with its time. `--to capture` keeps the controller frames in memory instead of sending them to a controller. `--speed 1` plays in real time and shows the status in the window (and in the tray, on Windows), and the app ends when the recording does. You can record during playback too. On Linux there's no tray icon, so closing the window quits. `--speed max` has no window. The [recordings' release](https://github.com/benhigham/ace-dualsense-feedback/releases/tag/recordings-ace-0.10.1) says what each one covers.
+
+**Feel a recording (Windows):** connect a DualSense or DualSense Edge via USB, then:
+
+```sh
+cargo run -- --play recordings/amg-collision-light-20261214-183145.acetrec --to usb
+```
+
+The brake trigger has resistance for as long as the recording is Driving or Resuming. If there are several controllers, it uses the first one it finds. The app releases the trigger when the recording ends, when you close the app, and on Ctrl+C. If a crash ever leaves a trigger stiff, unplug the controller and plug it back in.
 
 Each [CI run](https://github.com/benhigham/ace-dualsense-feedback/actions/workflows/ci.yml) keeps a Windows build of the app as a download.

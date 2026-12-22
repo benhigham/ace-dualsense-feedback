@@ -9,6 +9,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::ptr;
 use std::slice;
+use std::sync::OnceLock;
 use std::sync::atomic::{
     AtomicU64,
     Ordering::{Acquire, Relaxed},
@@ -20,7 +21,7 @@ use windows_sys::Win32::Foundation::{HWND, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
 use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
 use windows_sys::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
-    SetStdHandle,
+    SetConsoleCtrlHandler, SetStdHandle,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -39,6 +40,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EndMenu, GetMessageW, KillTimer, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MSG,
     MessageBoxW, PostQuitMessage, SetTimer, TranslateMessage,
 };
+use windows_sys::core::BOOL;
 
 use crate::message::TITLE;
 
@@ -70,6 +72,30 @@ pub fn print_in_terminal() {
         // SAFETY: the handle is open, and nothing closes it.
         unsafe { SetStdHandle(output, handle) };
     }
+}
+
+/// What `terminal_ends_app` calls, because Windows can't carry it.
+static BEFORE_END: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Calls `act` on another thread before Ctrl+C or closing the terminal ends the app. It has to be
+/// quick, because Windows only waits about 5 seconds. Only the first call of this has any effect.
+pub fn before_terminal_ends_app(act: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
+    if BEFORE_END.set(Box::new(act)).is_err() {
+        return Ok(());
+    }
+    // SAFETY: the function matches what Windows calls, and lasts as long as the app.
+    match unsafe { SetConsoleCtrlHandler(Some(terminal_ends_app), 1) } {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+unsafe extern "system" fn terminal_ends_app(_: u32) -> BOOL {
+    if let Some(act) = BEFORE_END.get() {
+        act();
+    }
+    // Not handled, so Windows goes on to end the app.
+    0
 }
 
 /// Shows an error in a message box, and waits until the player closes it.

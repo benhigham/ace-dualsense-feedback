@@ -3,25 +3,19 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ace_dualsense_feedback::capture::Capture;
+use ace_dualsense_feedback::connection::Connection;
 use ace_dualsense_feedback::playback::Ending;
 use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
+use ace_dualsense_feedback::usb::Usb;
 use feedback_core::State::{self, Driving, Idle, Resuming};
-use feedback_core::{Colour, ControllerFrame, Rumble, Trigger};
+use feedback_core::usb::RELEASE;
+use feedback_core::{ControllerFrame, Resistance, Trigger};
 
 use crate::recorder::{empty_folder, record, recorder, save};
+use crate::usb::FakeDevice;
 use crate::window::headline;
 use crate::{play_all, states};
-
-const OFF: ControllerFrame = ControllerFrame {
-    brake_trigger: Trigger::Off,
-    throttle_trigger: Trigger::Off,
-    lightbar: Colour {
-        red: 0,
-        green: 0,
-        blue: 0,
-    },
-    rumble: Rumble { heavy: 0, light: 0 },
-};
 
 /// Idle and Resuming lasting no longer than this are ignored. They show for a few steps when ACE is
 /// first seen or goes live, before the counter has had time to move.
@@ -42,8 +36,56 @@ fn recording(name: &str) -> PathBuf {
     path
 }
 
-/// Plays a recording, and checks that every output stays off, that the telemetry passes every check
-/// and that the state changes at the expected times, in seconds.
+/// Checks that the brake trigger has its resistance in every frame while Driving or Resuming, and
+/// that everything else is off.
+fn check_frames(capture: &Capture, states: &[(u128, State)]) {
+    let mut states = states.iter().peekable();
+    let mut state = Idle;
+    for (at, frame) in &capture.frames {
+        if let Some((_, next)) = states.next_if(|(changed, _)| *changed <= at.as_millis()) {
+            state = *next;
+        }
+        let expected = ControllerFrame {
+            brake_trigger: match state {
+                Driving | Resuming => Trigger::Resistance(Resistance {
+                    initial: 35,
+                    at_wall: 75,
+                    end: 100,
+                    wall: 85,
+                }),
+                Idle => Trigger::Off,
+            },
+            ..ControllerFrame::default()
+        };
+        assert_eq!(*frame, expected, "{state:?} at {at:?}");
+    }
+}
+
+/// Checks that a controller would get one report for each change and then a release, and no trigger
+/// modes other than off and resistance.
+fn check_reports(capture: &Capture) {
+    let device = FakeDevice::default();
+    let mut usb = Usb::new(device.clone());
+    for (at, frame) in &capture.frames {
+        usb.send(*at, *frame).unwrap();
+    }
+    usb.release().unwrap();
+
+    let changes = capture
+        .frames
+        .windows(2)
+        .filter(|pair| pair[0].1 != pair[1].1);
+    let reports = device.reports();
+    assert_eq!(reports.len(), 1 + changes.count() + 1);
+    assert_eq!(reports.last(), Some(&RELEASE));
+    for report in reports {
+        assert_eq!(report[11], 0x05);
+        assert!([0x05, 0x21].contains(&report[22]), "{report:02X?}");
+    }
+}
+
+/// Plays a recording, and checks what the controller would do, that the telemetry passes every
+/// check and that the state changes at the expected times, in seconds.
 fn check_timeline(name: &str, expected: &[(f64, State)]) {
     let (changes, capture, ending) = play_all(&recording(name));
 
@@ -53,9 +95,8 @@ fn check_timeline(name: &str, expected: &[(f64, State)]) {
         assert_eq!(status.untested_version, None, "at {at} ms");
     }
     let changes = states(&changes);
-    for (at, frame) in &capture.frames {
-        assert_eq!(*frame, OFF, "at {at:?}");
-    }
+    check_frames(&capture, &changes);
+    check_reports(&capture);
 
     let end = capture.frames.last().unwrap().0.as_millis();
     let changes: Vec<_> = changes

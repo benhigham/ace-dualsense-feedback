@@ -5,19 +5,32 @@
 
 use std::time::Duration;
 
-use feedback_core::State::{self, Driving, Resuming};
-use feedback_core::{Colour, ControllerFrame, Core, Pages, Rumble, Settings, Status, Trigger};
-
-const OFF: ControllerFrame = ControllerFrame {
-    brake_trigger: Trigger::Off,
-    throttle_trigger: Trigger::Off,
-    lightbar: Colour {
-        red: 0,
-        green: 0,
-        blue: 0,
-    },
-    rumble: Rumble { heavy: 0, light: 0 },
+use feedback_core::State::{self, Driving, Idle, Resuming};
+use feedback_core::{
+    Colour, ControllerFrame, Core, Pages, Resistance, Rumble, Settings, Status, Trigger,
 };
+
+/// What the controller should do in each state.
+fn expected_frame(state: State) -> ControllerFrame {
+    ControllerFrame {
+        brake_trigger: match state {
+            Driving | Resuming => Trigger::Resistance(Resistance {
+                initial: 35,
+                at_wall: 75,
+                end: 100,
+                wall: 85,
+            }),
+            Idle => Trigger::Off,
+        },
+        throttle_trigger: Trigger::Off,
+        lightbar: Colour {
+            red: 0,
+            green: 0,
+            blue: 0,
+        },
+        rumble: Rumble { heavy: 0, light: 0 },
+    }
+}
 
 pub const REPLAY: i32 = 1;
 pub const LIVE: i32 = 2;
@@ -133,7 +146,7 @@ impl Ace {
         status
     }
 
-    /// Every output should be off whatever happens, so every step checks that too.
+    /// The frame should depend only on the state, so every step checks that too.
     pub fn step_with(&mut self, physics: Option<&[u8]>, graphics: Option<&[u8]>) -> Status {
         let pages = Pages {
             ace_running: self.running,
@@ -142,7 +155,7 @@ impl Ace {
             static_page: self.static_page.as_deref(),
         };
         let (status, frame) = self.core.step(self.now, &pages, &Settings::default());
-        assert_eq!(frame, OFF, "at {:?}", self.now);
+        assert_eq!(frame, expected_frame(status.state), "at {:?}", self.now);
         self.now += Duration::from_millis(4);
         status
     }
