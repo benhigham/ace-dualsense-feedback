@@ -479,6 +479,28 @@ fn the_app_ends_with_the_statuses_even_while_the_window_is_hidden() {
     assert!(!window.close().contains(&ViewportCommand::CancelClose));
 }
 
+/// So that a second copy of the app knows to run instead.
+#[test]
+fn a_window_that_is_closing_for_good_says_it_cannot_open() {
+    let window = Window::open(1.0);
+    assert!(window.remote.open());
+    window.remote.quit();
+    assert!(!window.remote.open(), "after quitting from the tray");
+
+    let mut window = Window::open(1.0);
+    window.remote.set_has_tray_icon(true);
+    window.close();
+    assert!(window.remote.open(), "while hidden");
+    window.remote.set_has_tray_icon(false);
+    window.close();
+    assert!(!window.remote.open(), "after closing without an icon");
+
+    let mut window = Window::open(1.0);
+    window.statuses = None;
+    window.wait_for("it closing", Window::is_closing);
+    assert!(!window.remote.open(), "after the statuses ended");
+}
+
 fn saved_files(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).unwrap();
     let mut files: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();

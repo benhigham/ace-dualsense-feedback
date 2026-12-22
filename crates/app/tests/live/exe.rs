@@ -8,9 +8,12 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::OnlyCopy;
 use feedback_core::usb::{RELEASE, Report};
 use windows_sys::Win32::Foundation::{FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
@@ -29,6 +32,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::fake_ace::FakeAce;
 use crate::lines::Lines;
+use crate::made_up::MadeUp;
 use crate::one_at_a_time;
 
 struct Exe {
@@ -640,6 +644,162 @@ fn sleeping_and_signing_out_release_the_controller_until_they_are_over() {
     assert_eq!(reports(&controller), written, "written by the watchdog");
     let log = read_log(&app_data);
     assert!(!log.contains("Controller not found"), "{log}");
+}
+
+/// Opens the app again, as the player would. It has to end by itself.
+fn open_again(app_data: &Path) -> Output {
+    let process = app(app_data, "none")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_end(process)
+}
+
+#[test]
+fn opening_the_app_again_opens_the_first_ones_window_and_leaves_its_log_alone() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-again");
+    let mut exe = Exe::start(&app_data);
+    exe.lines.wait_for("Controller not found");
+    // It's written just after it's printed.
+    thread::sleep(Duration::from_millis(500));
+    let log = read_log(&app_data);
+    for _ in 0..2 {
+        let output = open_again(&app_data);
+        assert!(output.status.success(), "{output:?}");
+        exe.lines.wait_for("Opening the window");
+    }
+    assert!(exe.process.try_wait().unwrap().is_none(), "it ended");
+    assert_eq!(read_log(&app_data), log);
+}
+
+#[test]
+fn after_a_crash_the_app_opens_again_straight_away() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-again-crash");
+    for _ in 0..3 {
+        let exe = Exe::start(&app_data);
+        exe.lines.wait_for("Idle");
+        // Dropping it kills it.
+    }
+}
+
+#[test]
+fn opening_two_copies_at_once_leaves_one_running() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-at-once");
+    for _ in 0..5 {
+        let mut copies = [(); 2].map(|()| Exe::start(&app_data));
+        let started = Instant::now();
+        let ended = loop {
+            let ended = copies.each_mut().map(|copy| {
+                let ended = copy.process.try_wait().unwrap();
+                ended.map(|status| status.success())
+            });
+            if ended != [None, None] {
+                break ended;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "both run");
+            thread::sleep(Duration::from_millis(5));
+        };
+        let kept = match ended {
+            [Some(true), None] => 1,
+            [None, Some(true)] => 0,
+            _ => panic!("{ended:?}"),
+        };
+        copies[kept].lines.wait_for("Idle");
+        thread::sleep(Duration::from_millis(300));
+        assert!(copies[kept].process.try_wait().unwrap().is_none());
+    }
+}
+
+#[test]
+fn only_playback_that_uses_the_controller_counts_as_another_copy() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-again-playback");
+    let controller = connect(&app_data);
+    let recording = (MadeUp::new().status(1, 2).counter_runs(6, 600)).save("exe-again-playback");
+    let play = |to| {
+        let process = app(&app_data, "none")
+            .arg("--play")
+            .arg(&recording)
+            .args(["--to", to, "--speed", "max"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = wait_for_end(process);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let exe = Exe::start(&app_data);
+    exe.lines.wait_for("Idle");
+
+    let printed = play("capture");
+    assert!(printed.contains("frames captured"), "{printed}");
+    let printed = play("usb");
+    assert!(printed.contains("already running"), "{printed}");
+    exe.lines.wait_for("Opening the window");
+    assert!(reports(&controller).is_empty(), "it used the controller");
+
+    drop(exe);
+    let printed = play("usb");
+    assert!(printed.contains("Driving"), "{printed}");
+}
+
+/// Otherwise, the player would open the app and see nothing.
+#[test]
+fn a_copy_opened_while_another_is_quitting_runs_once_it_has_let_go() {
+    let claim = || OnlyCopy::claim(" in test quitting").unwrap();
+    let quitting = claim().unwrap();
+    // Its window has closed, so it can't open it.
+    quitting.when_opened_again(|| false);
+    let (sender, claimed) = mpsc::channel();
+    let next = thread::spawn(move || sender.send(claim()).unwrap());
+    let waited = claimed.recv_timeout(Duration::from_millis(300));
+    assert!(waited.is_err(), "it didn't wait");
+    quitting.release();
+    let next_copy = claimed.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(next_copy.is_some(), "it ended");
+    next.join().unwrap();
+}
+
+/// A copy that waited and then took over finds its own request, and answers it with nobody waiting.
+#[test]
+fn an_answer_that_nobody_waited_for_does_not_end_a_later_copy() {
+    let claim = || OnlyCopy::claim(" in test old answer").unwrap();
+    let claim_on_a_thread = || {
+        let (sender, claimed) = mpsc::channel();
+        thread::spawn(move || sender.send(claim()));
+        claimed
+    };
+    // Like playback with `--speed max`, it has no window, so it never takes the request.
+    let first = claim().unwrap();
+    let second = claim_on_a_thread();
+    let waited = second.recv_timeout(Duration::from_millis(300));
+    assert!(waited.is_err(), "it didn't wait");
+    first.release();
+    let second = second.recv_timeout(Duration::from_secs(5)).unwrap();
+    let second = second.expect("it ended");
+
+    // Its window can open for that first request, but by the next one it's quitting.
+    let (sender, asked) = mpsc::channel();
+    let quitting = AtomicBool::new(false);
+    second.when_opened_again(move || {
+        let _ = sender.send(());
+        !quitting.swap(true, Relaxed)
+    });
+    asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    // It answers just after that.
+    thread::sleep(Duration::from_millis(100));
+
+    let third = claim_on_a_thread();
+    let waited = third.recv_timeout(Duration::from_millis(300));
+    assert!(waited.is_err(), "it didn't wait");
+    second.release();
+    let third = third.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(third.is_some(), "it ended");
 }
 
 /// Windows opens a terminal for any program that isn't.

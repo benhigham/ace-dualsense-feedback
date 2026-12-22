@@ -3,6 +3,8 @@
 
 use std::env;
 use std::ffi::OsString;
+#[cfg(windows)]
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 #[cfg(windows)]
 use std::io::Write;
@@ -12,14 +14,14 @@ use std::ops::ControlFlow;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+#[cfg(windows)]
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 #[cfg(windows)]
 use std::time::SystemTime;
 
-#[cfg(windows)]
-use ace_dualsense_feedback::PcChange;
 use ace_dualsense_feedback::app_settings::{self, AppSettings};
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::connection::Connection;
@@ -39,7 +41,9 @@ use ace_dualsense_feedback::status::AppStatus;
 use ace_dualsense_feedback::test_controller::TestPort;
 use ace_dualsense_feedback::usb::{Device, Usb};
 use ace_dualsense_feedback::watchdog::{self, Watchdog};
-use ace_dualsense_feedback::window::{self, Closed};
+use ace_dualsense_feedback::window::{self, Closed, Remote};
+#[cfg(windows)]
+use ace_dualsense_feedback::{OnlyCopy, PcChange};
 use feedback_core::{Capabilities, ControllerFrame, State, Status, TriggerPositions, Version};
 
 const USAGE: &str = "\
@@ -96,6 +100,14 @@ fn main() -> ExitCode {
                 Ok(recording) => recording,
                 Err(error) => return cannot_play(&path, &error),
             };
+            #[cfg(windows)]
+            let only_copy = match to {
+                To::Capture => None,
+                To::Usb => match claim_only_copy() {
+                    Ok(only_copy) => Some(only_copy),
+                    Err(ending) => return ending,
+                },
+            };
             let (connection, close_on_drop) = match connect(to) {
                 Ok(connected) => connected,
                 Err(error) => {
@@ -110,7 +122,12 @@ fn main() -> ExitCode {
                 Err(error) => cannot_play(&path, &error),
             };
             match speed {
-                Speed::Real => with_window(move |watcher| play(Some(&watcher)), close_on_drop),
+                Speed::Real => with_window(
+                    move |watcher| play(Some(&watcher)),
+                    close_on_drop,
+                    #[cfg(windows)]
+                    only_copy,
+                ),
                 Speed::Max => play(None),
             }
         }
@@ -159,12 +176,52 @@ impl Ports for AnyPorts {
     }
 }
 
-/// Where to find the controller. For the tests, `ACE_FEEDBACK_TEST_CONTROLLER` is the file that
-/// stands in for it, so that they never touch a real one.
+/// The file that stands in for the controller in the tests, so that they never touch a real one.
+fn test_controller() -> Option<PathBuf> {
+    env::var_os("ACE_FEEDBACK_TEST_CONTROLLER").map(PathBuf::from)
+}
+
+/// Where to find the controller.
 fn ports() -> AnyPorts {
-    match env::var_os("ACE_FEEDBACK_TEST_CONTROLLER") {
-        Some(path) => AnyPorts::Test(TestPort(path.into())),
+    match test_controller() {
+        Some(path) => AnyPorts::Test(TestPort(path)),
         None => AnyPorts::Usb(UsbPorts::default()),
+    }
+}
+
+/// Makes sure that no other copy of the app uses the controller. If one does, it opens its
+/// window, and this one has to end with the code that this returns.
+#[cfg(windows)]
+fn claim_only_copy() -> Result<OnlyCopy, ExitCode> {
+    // Tests with a controller each can run beside each other, and beside a player's copy.
+    let scope = test_controller().map_or_else(String::new, |path| {
+        let mut hasher = DefaultHasher::new();
+        path.hash(&mut hasher);
+        format!(" in test {:x}", hasher.finish())
+    });
+    match OnlyCopy::claim(&scope) {
+        Ok(Some(only_copy)) => Ok(only_copy),
+        Ok(None) => {
+            // Unlike `println!`, this doesn't panic if nothing can be printed.
+            let _ = writeln!(
+                io::stdout(),
+                "The app is already running, so its window has opened instead"
+            );
+            Err(ExitCode::SUCCESS)
+        }
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            tell_player(
+                "The app is already running as an administrator or another user, so this copy \
+                 can't open its window. Open it from its tray icon instead.",
+            );
+            Err(ExitCode::FAILURE)
+        }
+        Err(error) => {
+            tell_player(&format!(
+                "The app can't tell whether it's already running, so it has to close: {error}"
+            ));
+            Err(ExitCode::FAILURE)
+        }
     }
 }
 
@@ -300,6 +357,7 @@ impl<T: Send + 'static> Follower<T> {
 fn with_window(
     follow: impl FnOnce(Watcher) -> ExitCode + Send + 'static,
     close_on_drop: Option<CloseOnDrop<AnyDevice>>,
+    #[cfg(windows)] only_copy: Option<OnlyCopy>,
 ) -> ExitCode {
     let Follower {
         thread,
@@ -307,7 +365,21 @@ fn with_window(
         recorder,
         settings,
     } = Follower::start(follow);
-    let closed = window::run(statuses, recorder.clone(), settings, Log::default());
+    let on_open = |remote: Remote| {
+        #[cfg(windows)]
+        if let Some(only_copy) = &only_copy {
+            only_copy.when_opened_again(move || remote.open());
+        }
+        #[cfg(not(windows))]
+        drop(remote);
+    };
+    let closed = window::run(
+        statuses,
+        recorder.clone(),
+        settings,
+        Log::default(),
+        on_open,
+    );
     if let Err(error) = &closed {
         eprintln!("Carrying on without the window, because it can't open: {error}");
     }
@@ -316,8 +388,11 @@ fn with_window(
         // A panic has already been printed.
         Ok(Closed::StatusesEnded) | Err(_) => thread.join().unwrap_or(ExitCode::FAILURE),
     };
-    // Saving can take a while, and the trigger shouldn't stay stiff for that long.
+    // Saving can take a while. The trigger shouldn't stay stiff for that long, and the player can
+    // open the app again.
     drop(close_on_drop);
+    #[cfg(windows)]
+    drop(only_copy);
     recorder.finish_saving();
     ending
 }
@@ -333,6 +408,11 @@ enum Stopped {
 /// that ends it early is shown in a message box too.
 #[cfg(windows)]
 fn run_live() -> ExitCode {
+    // Before the log, which belongs to the copy that's running.
+    let only_copy = match claim_only_copy() {
+        Ok(only_copy) => Arc::new(only_copy),
+        Err(ending) => return ending,
+    };
     let log = Log::start(&app_settings::folder(), SystemTime::now());
     let controller = controller(&log);
     if let Err(error) = close_on_ctrl_c(&controller, &log) {
@@ -341,8 +421,11 @@ fn run_live() -> ExitCode {
     pause_with_pc(&controller, &log);
     log.log_panics({
         let close_on_drop = CloseOnDrop::new(&controller, &log);
+        let only_copy = only_copy.clone();
         move || {
             close_on_drop.close();
+            // The player can open the app again without closing the message box.
+            only_copy.release();
             // The message box has its own thread, because the one that panicked may have been
             // handling Windows' messages, and the box would make it handle more.
             let _ = thread::spawn(say_it_panicked).join();
@@ -350,8 +433,11 @@ fn run_live() -> ExitCode {
     });
     let result = panic::catch_unwind({
         let (controller, log) = (controller.clone(), log.clone());
-        AssertUnwindSafe(|| follow_with_window(controller, log))
+        AssertUnwindSafe(|| follow_with_window(controller, log, &only_copy))
     });
+    // It may not have got that far, and the player can open the app again without closing the
+    // message box.
+    only_copy.release();
     let ending = match result.unwrap_or(Err(Stopped::Panicked)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(Stopped::NoWindow(error)) => {
@@ -370,7 +456,11 @@ fn run_live() -> ExitCode {
 }
 
 #[cfg(windows)]
-fn follow_with_window(controller: Controller<AnyDevice>, log: Log) -> Result<(), Stopped> {
+fn follow_with_window(
+    controller: Controller<AnyDevice>,
+    log: Log,
+    only_copy: &OnlyCopy,
+) -> Result<(), Stopped> {
     let close_on_drop = CloseOnDrop::new(&controller, &log);
     let Follower {
         thread,
@@ -381,22 +471,33 @@ fn follow_with_window(controller: Controller<AnyDevice>, log: Log) -> Result<(),
         let log = log.clone();
         move |watcher| follow_ace(&watcher, controller, log)
     });
-    let closed = match test_window().as_deref() {
+    let test_window = test_window();
+    if test_window.is_some() {
+        only_copy.when_opened_again(|| {
+            println!("Opening the window");
+            true
+        });
+    }
+    let closed = match test_window.as_deref() {
         Some("broken") => Err(eframe::Error::AppCreation("broken for a test".into())),
         Some("quits") => {
             let _ = io::stdin().read_line(&mut String::new());
             Ok(Closed::ByPlayer)
         }
         Some(_) => Ok(Closed::StatusesEnded),
-        None => window::run(statuses, recorder.clone(), settings, log),
+        None => window::run(statuses, recorder.clone(), settings, log, |remote| {
+            only_copy.when_opened_again(move || remote.open());
+        }),
     };
     let result = match closed {
         Ok(Closed::ByPlayer) => Ok(()),
         Ok(Closed::StatusesEnded) => thread.join().map_err(|_| Stopped::Panicked),
         Err(error) => Err(Stopped::NoWindow(error)),
     };
-    // Saving can take a while, and the triggers shouldn't stay stiff for that long.
+    // Saving can take a while. The triggers shouldn't stay stiff for that long, and the player can
+    // open the app again.
     drop(close_on_drop);
+    only_copy.release();
     recorder.finish_saving();
     result
 }
