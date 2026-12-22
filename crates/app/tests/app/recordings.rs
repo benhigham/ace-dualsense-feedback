@@ -61,32 +61,52 @@ const FULL: ControllerFrame = ControllerFrame {
     rumble: Rumble { heavy: 0, light: 0 },
 };
 
-/// The force of each trigger when it's fully pressed, brake then throttle, in percent.
-fn full_press_forces(frame: &ControllerFrame) -> [u8; 2] {
+/// The force of each trigger when it's fully pressed, brake then throttle, in percent. A pulse
+/// hides it.
+fn full_press_forces(frame: &ControllerFrame) -> [Option<u8>; 2] {
     [frame.brake_trigger, frame.throttle_trigger].map(|trigger| match trigger {
-        Trigger::Off => 0,
-        Trigger::Resistance(resistance) => resistance.end,
+        Trigger::Off => Some(0),
+        Trigger::Resistance(resistance) => Some(resistance.end),
+        Trigger::Force(_) => None,
     })
 }
 
+/// How long ABS can be felt for after leaving Driving, with a step to spare.
+const ABS_RELEASE: Duration = Duration::from_millis(104);
+
 /// Checks that both triggers ease in when the state stops being Idle, are then held through
-/// Driving and Resuming, and ease off when it's Idle again, with everything else off.
+/// Driving and Resuming, and ease off when it's Idle again, with everything else off. The brake can
+/// also pulse with ABS, but only while Driving or just after.
 fn check_frames(capture: &Capture, states: &[(u128, State)]) {
     let mut states = states.iter().peekable();
     let mut idle = true;
     let mut idle_changed = Duration::ZERO;
+    let mut driving = false;
+    let mut left_driving = None;
     let mut last = ControllerFrame::default();
     for (at, frame) in &capture.frames {
-        if let Some((_, next)) = states.next_if(|(changed, _)| *changed <= at.as_millis())
-            && idle != (*next == Idle)
-        {
-            idle = !idle;
-            idle_changed = *at;
+        if let Some((_, next)) = states.next_if(|(changed, _)| *changed <= at.as_millis()) {
+            if idle != (*next == Idle) {
+                idle = !idle;
+                idle_changed = *at;
+            }
+            if driving && *next != Driving {
+                left_driving = Some(*at);
+            }
+            driving = *next == Driving;
         }
+        let pulsing = matches!(frame.brake_trigger, Trigger::Force(_));
+        assert!(
+            !pulsing || driving || left_driving.is_some_and(|left| *at - left <= ABS_RELEASE),
+            "ABS at {at:?}"
+        );
         for (before, after) in full_press_forces(&last)
             .into_iter()
             .zip(full_press_forces(frame))
         {
+            let (Some(before), Some(after)) = (before, after) else {
+                continue;
+            };
             let (from, to) = if idle {
                 (after, before)
             } else {
@@ -99,18 +119,22 @@ fn check_frames(capture: &Capture, states: &[(u128, State)]) {
             );
         }
         if *at - idle_changed >= EASE {
-            let settled = if idle {
+            let mut settled = if idle {
                 ControllerFrame::default()
             } else {
                 FULL
             };
+            if pulsing {
+                settled.brake_trigger = frame.brake_trigger;
+            }
             assert_eq!(*frame, settled, "at {at:?}");
         }
         last = *frame;
     }
 }
 
-/// Checks that a controller would get a report only when a strength changes, and then a release.
+/// Checks that a controller would get a report only when a strength changes or while ABS pulses, and
+/// then a release.
 fn check_reports(capture: &Capture) {
     let device = FakeDevice::default();
     let mut usb = Usb::new(device.clone());
@@ -120,9 +144,9 @@ fn check_reports(capture: &Capture) {
     usb.release().unwrap();
 
     assert_eq!(device.reports().last(), Some(&RELEASE));
-    let mut strengths = device.strengths();
-    strengths.pop();
-    check_smooth(&strengths);
+    let mut effects = device.effects();
+    effects.pop();
+    check_smooth(&effects);
 }
 
 /// Plays a recording, and checks what the controller would do, that the telemetry passes every
@@ -367,4 +391,27 @@ fn check_recording_again(name: &str) {
 fn a_drive_recorded_again_has_the_same_states() {
     check_recording_again("amg-slide-20261214-180506");
     check_recording_again("pilot-20261214-155421");
+}
+
+/// How many separate times ABS can be felt in a recording.
+fn abs_episodes(name: &str) -> usize {
+    let (_, capture, _) = play_all(&recording(name));
+    let pulsing = |frame: &ControllerFrame| matches!(frame.brake_trigger, Trigger::Force(_));
+    let starts =
+        (capture.frames.windows(2)).filter(|pair| !pulsing(&pair[0].1) && pulsing(&pair[1].1));
+    starts.count()
+}
+
+#[test]
+fn abs_is_felt_only_when_the_car_has_it_and_it_is_on() {
+    assert!(abs_episodes("amg-abs-on-20261214-161929") > 0);
+    assert_eq!(abs_episodes("amg-abs-off-20261214-162127"), 0);
+    assert_eq!(abs_episodes("caterham-20261214-193337"), 0);
+}
+
+#[test]
+fn fades_join_the_flickers_of_aces_abs() {
+    // ACE's `abs` comes on 578 times.
+    let episodes = abs_episodes("rs3-20261214-190948");
+    assert!((110..=130).contains(&episodes), "{episodes}");
 }

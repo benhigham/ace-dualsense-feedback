@@ -17,6 +17,28 @@ pub enum Trigger {
     Off,
     /// Pushes back by an amount that depends only on how far it's pressed.
     Resistance(Resistance),
+    /// Pushes back this hard, out of 255, wherever it is in its travel. It's for a pulse, which
+    /// works out the force again for every frame.
+    Force(u8),
+}
+
+impl Trigger {
+    /// The force at a point in the travel, both from 0 to 1.
+    pub fn force_at(&self, travel: f32) -> f32 {
+        match self {
+            Self::Off => 0.0,
+            Self::Resistance(resistance) => resistance.force_at(travel),
+            Self::Force(force) => f32::from(*force) / 255.0,
+        }
+    }
+}
+
+/// How far each trigger is pressed, from 0 to 1. The controller measures it, and ACE's own pedal
+/// values only stand in when there isn't one, because ACE applies a curve and a dead zone.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TriggerPositions {
+    pub brake: f32,
+    pub throttle: f32,
 }
 
 /// A trigger's resistance along its travel: two straight lines that meet at the wall. Everything is

@@ -37,6 +37,8 @@ pub struct Played {
 /// Plays a whole recording into `connection`, calling `on_change` with the first status and then
 /// whenever it changes. A `recorder` records it as if ACE were running.
 ///
+/// If there's no controller to say where its triggers are, they're where the recording's pedals are.
+///
 /// The controller is left as the last frame has it, so release it afterwards.
 pub fn play(
     mut recording: Recording,
@@ -72,7 +74,11 @@ pub fn play(
         if speed == Speed::Real {
             thread::sleep((started + now).saturating_duration_since(Instant::now()));
         }
-        let (status, frame) = core.step(now, &latest.pages(), &settings);
+        let pages = latest.pages();
+        let positions = (connection.trigger_positions()?)
+            .or(pages.pedals())
+            .unwrap_or_default();
+        let (status, frame) = core.step(now, &pages, positions, &settings);
         connection.send(now, frame)?;
         if let Some(recorder) = recorder {
             recorder.follow(&status);

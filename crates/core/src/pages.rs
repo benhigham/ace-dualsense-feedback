@@ -1,7 +1,13 @@
 use std::fmt;
 
+use crate::frame::TriggerPositions;
+
 /// ACE's graphics status while the player is in the car and not paused.
 pub(crate) const LIVE: i32 = 2;
+
+/// Where the pedals are in the physics page.
+const GAS: usize = 4;
+const BRAKE: usize = 8;
 
 /// ACE's shared-memory pages as they are now, exactly as ACE wrote them.
 ///
@@ -32,6 +38,15 @@ impl Pages<'_> {
         int(self.physics?, 0)
     }
 
+    /// ACE's own pedal values, for when there's no controller to say where its triggers are.
+    pub fn pedals(&self) -> Option<TriggerPositions> {
+        let physics = self.physics?;
+        Some(TriggerPositions {
+            brake: float(physics, BRAKE)?.clamp(0.0, 1.0),
+            throttle: float(physics, GAS)?.clamp(0.0, 1.0),
+        })
+    }
+
     /// Whether ACE is running and says it's live, with its physics page open.
     pub(crate) fn live(&self) -> bool {
         self.ace_running && self.counter().is_some() && self.status() == Some(LIVE)
@@ -48,8 +63,8 @@ impl Pages<'_> {
             ])
         };
         Some(Values {
-            gas: float(physics, 4)?,
-            brake: float(physics, 8)?,
+            gas: float(physics, GAS)?,
+            brake: float(physics, BRAKE)?,
             gear: int(physics, 16)?,
             rpm: int(physics, 20)?,
             speed_kmh: float(physics, 28)?,

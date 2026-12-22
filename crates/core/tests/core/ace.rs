@@ -8,6 +8,7 @@ use std::time::Duration;
 use feedback_core::State::{self, Driving, Idle, Resuming};
 use feedback_core::{
     Colour, ControllerFrame, Core, Pages, Resistance, Rumble, Settings, Status, Trigger,
+    TriggerPositions,
 };
 
 /// Balanced's resistance, on both triggers.
@@ -35,6 +36,9 @@ pub const FULL: ControllerFrame = ControllerFrame {
 /// How long resistance takes to ease in or off.
 const EASE: Duration = Duration::from_millis(300);
 
+/// How long ABS can be felt for after it stops, with a step to notice that it has and one to spare.
+pub const ABS_RELEASE: Duration = Duration::from_millis(108);
+
 pub const REPLAY: i32 = 1;
 pub const LIVE: i32 = 2;
 pub const PAUSED: i32 = 3;
@@ -47,6 +51,10 @@ const STATIC_SIZE: usize = 4096;
 pub struct Ace {
     core: Core,
     pub settings: Settings,
+    /// Where the player's fingers have the triggers.
+    pub positions: TriggerPositions,
+    /// When a page last said that ABS is working.
+    abs_seen: Option<Duration>,
     /// What came out of the last step.
     pub frame: ControllerFrame,
     idle: bool,
@@ -69,6 +77,8 @@ impl Ace {
         let mut ace = Self {
             core: Core::default(),
             settings: Settings::default(),
+            positions: TriggerPositions::default(),
+            abs_seen: None,
             frame: ControllerFrame::default(),
             idle: true,
             idle_changed: Duration::ZERO,
@@ -117,6 +127,12 @@ impl Ace {
         self.set_physics(28, speed_kmh * 3.6);
     }
 
+    /// ACE's own brake value, which isn't the trigger's position, and whether ABS is working.
+    pub fn set_braking(&mut self, brake: f32, abs: bool) {
+        self.set_physics(8, brake);
+        self.set_physics(252, f32::from(u8::from(abs)));
+    }
+
     /// Both rpm readings, physics then graphics.
     pub fn set_rpms(&mut self, physics: i32, graphics: u16) {
         self.set_physics(20, physics);
@@ -160,7 +176,7 @@ impl Ace {
     }
 
     /// Whatever else a test is about, the resistance should have settled 0.3 s after the state
-    /// becomes Idle or stops being Idle, so every step checks that too.
+    /// becomes Idle or stops being Idle, so every step checks that too. ABS can change the brake.
     pub fn step_with(&mut self, physics: Option<&[u8]>, graphics: Option<&[u8]>) -> Status {
         let pages = Pages {
             ace_running: self.running,
@@ -168,15 +184,19 @@ impl Ace {
             graphics,
             static_page: self.static_page.as_deref(),
         };
-        let (status, frame) = self.core.step(self.now, &pages, &self.settings);
+        let (status, frame) = (self.core).step(self.now, &pages, self.positions, &self.settings);
         self.frame = frame;
+        if physics.is_some_and(|page| page[252..256] == 1_f32.to_le_bytes()) {
+            self.abs_seen = Some(self.now);
+        }
         let idle = status.state == Idle;
         if idle != self.idle {
             self.idle = idle;
             self.idle_changed = self.now;
         }
         if self.now - self.idle_changed >= EASE {
-            let settled = match idle {
+            let abs = (self.abs_seen).is_some_and(|seen| self.now - seen <= ABS_RELEASE);
+            let mut settled = match idle {
                 true => ControllerFrame::default(),
                 false => ControllerFrame {
                     brake_trigger: Trigger::Resistance(self.settings.brake_resistance),
@@ -184,6 +204,9 @@ impl Ace {
                     ..ControllerFrame::default()
                 },
             };
+            if abs {
+                settled.brake_trigger = frame.brake_trigger;
+            }
             assert_eq!(frame, settled, "at {:?}", self.now);
         }
         self.now += Duration::from_millis(4);

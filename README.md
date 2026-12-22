@@ -71,6 +71,6 @@ This prints each change of state with its time. `--to capture` keeps the control
 cargo run -- --play recordings/amg-collision-light-20261214-183145.acetrec --to usb
 ```
 
-Both triggers have resistance for as long as the recording is Driving or Resuming. It eases in and off over 0.3 s. If there are several controllers, it uses the first one it finds. The app releases the triggers when the recording ends, when you quit, and on Ctrl+C. Closing the window only hides it if there's a tray icon, so quit from the icon's menu to stop early. If a crash ever leaves a trigger stiff, unplug the controller and plug it back in.
+Both triggers have resistance for as long as the recording is Driving or Resuming. It eases in and off over 0.3 s. When ABS works, the brake trigger pulses, following how far you press it rather than the recording. If there are several controllers, it uses the first one it finds. The app releases the triggers when the recording ends, when you quit, and on Ctrl+C. Closing the window only hides it if there's a tray icon, so quit from the icon's menu to stop early. If a crash ever leaves a trigger stiff, unplug the controller and plug it back in.
 
 Each [CI run](https://github.com/benhigham/ace-dualsense-feedback/actions/workflows/ci.yml) keeps a Windows build of the app as a download.
