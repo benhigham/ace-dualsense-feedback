@@ -1,5 +1,7 @@
 # What real ACE recordings show
 
+> **The app replaces this recorder.** Its "Record a drive" ([#45](https://github.com/benhigham/ace-dualsense-feedback/issues/45)) saves the last 2 minutes in the same format, with the driver's name and car IDs already blanked. It passed on a real drive on 22 December 2026 ([#46](https://github.com/benhigham/ace-dualsense-feedback/issues/46)). These findings and `acetrec.py` still apply.
+
 Findings for [issue #7](https://github.com/benhigham/ace-dualsense-feedback/issues/7), 14 December 2026. They confirm or correct the [telemetry research](https://github.com/benhigham/ace-dualsense-feedback/blob/research/ace-telemetry/docs/research/ace-telemetry.md).
 
 **Setup:** ACE 0.10.1 on Windows 11, offline practice, DualSense over USB through Steam Input.
