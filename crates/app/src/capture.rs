@@ -1,7 +1,7 @@
 use std::io;
 use std::time::Duration;
 
-use feedback_core::ControllerFrame;
+use feedback_core::{ControllerFrame, TriggerPositions};
 
 use crate::connection::Connection;
 
@@ -12,6 +12,10 @@ pub struct Capture {
 }
 
 impl Connection for Capture {
+    fn trigger_positions(&mut self) -> io::Result<Option<TriggerPositions>> {
+        Ok(None)
+    }
+
     fn send(&mut self, at: Duration, frame: ControllerFrame) -> io::Result<()> {
         self.frames.push((at, frame));
         Ok(())

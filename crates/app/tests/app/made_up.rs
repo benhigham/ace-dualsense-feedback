@@ -39,6 +39,19 @@ impl MadeUp {
             .fold(self, |made_up, (ms, counter)| made_up.counter(ms, counter))
     }
 
+    /// As `counter_runs`, with ABS working and ACE's brake at a value.
+    pub fn braking_on_abs(self, from_ms: i64, to_ms: i64, brake: f32) -> Self {
+        (from_ms..to_ms)
+            .step_by(3)
+            .zip(from_ms as i32..)
+            .fold(self, |made_up, (ms, counter)| {
+                let mut page = physics(counter);
+                page[8..12].copy_from_slice(&brake.to_le_bytes());
+                page[252..256].copy_from_slice(&1_f32.to_le_bytes());
+                made_up.record(PHYSICS, ms, (counter, counter), &page)
+            })
+    }
+
     pub fn event(self, ms: i64, text: &str) -> Self {
         self.record(EVENT, ms, (0, 0), text.as_bytes())
     }

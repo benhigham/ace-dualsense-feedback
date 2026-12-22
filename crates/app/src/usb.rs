@@ -4,15 +4,18 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use feedback_core::ControllerFrame;
-use feedback_core::usb::{self, RELEASE, Report};
+use feedback_core::usb::{self, InputReport, RELEASE, Report};
+use feedback_core::{ControllerFrame, TriggerPositions};
 
 use crate::connection::Connection;
 
-/// What takes the reports: a DualSense, or a fake one in the tests.
+/// What the reports go to and come from: a DualSense, or a fake one in the tests.
 pub trait Device {
     /// Writes a report, padded with zeros to the length the device asks for.
     fn write(&mut self, report: &Report) -> io::Result<()>;
+
+    /// The oldest input report that hasn't been read yet, if there is one. It never waits.
+    fn read(&mut self) -> io::Result<Option<InputReport>>;
 }
 
 /// Drives a DualSense over USB. Clones share the controller, so that any thread can release it.
@@ -20,7 +23,10 @@ pub struct Usb<D>(Arc<Mutex<Shared<D>>>);
 
 struct Shared<D> {
     device: D,
+    /// The last report in full, even if only its changes were written.
     last_sent: Option<Report>,
+    /// From the last input report. There's none until the first one arrives.
+    positions: Option<TriggerPositions>,
     /// Whether it has been asked to release the controller, even if that failed.
     releasing: bool,
 }
@@ -36,6 +42,7 @@ impl<D: Device> Usb<D> {
         Self(Arc::new(Mutex::new(Shared {
             device,
             last_sent: None,
+            positions: None,
             releasing: false,
         })))
     }
@@ -62,14 +69,35 @@ impl<D: Device> Usb<D> {
 }
 
 impl<D: Device> Connection for Usb<D> {
-    /// The controller holds what it was last told, so a report is only written when it changes.
+    fn trigger_positions(&mut self) -> io::Result<Option<TriggerPositions>> {
+        self.with(|shared| {
+            // Once it's released, unplugging it isn't a problem any more.
+            if !shared.releasing {
+                // Several can be waiting if the last step was late, and only the latest counts.
+                while let Some(input) = shared.device.read()? {
+                    shared.positions = usb::trigger_positions(&input).or(shared.positions);
+                }
+            }
+            Ok(shared.positions)
+        })
+    }
+
+    /// The controller holds what it was last told, so only changes are written, except that a force
+    /// is written every time.
     fn send(&mut self, _at: Duration, frame: ControllerFrame) -> io::Result<()> {
         let report = usb::report(&frame);
         self.with(|shared| {
-            if shared.releasing || shared.last_sent == Some(report) {
+            if shared.releasing {
                 return Ok(());
             }
-            shared.device.write(&report)?;
+            let changes = match &shared.last_sent {
+                Some(last) => usb::changes(&report, last),
+                None => Some(report),
+            };
+            let Some(changes) = changes else {
+                return Ok(());
+            };
+            shared.device.write(&changes)?;
             shared.last_sent = Some(report);
             Ok(())
         })

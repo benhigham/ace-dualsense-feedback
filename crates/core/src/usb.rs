@@ -1,13 +1,18 @@
-//! The bytes of the DualSense's USB output report. The USB research (issue #3) explains each one.
+//! The bytes of the DualSense's USB reports. The USB research (issue #3) explains each one.
 
 use std::array;
 
-use crate::frame::{ControllerFrame, Trigger};
+use crate::frame::{ControllerFrame, Trigger, TriggerPositions};
 
 /// The bytes in a report that mean something. The device can ask for more, which have to be 0.
 pub const REPORT_SIZE: usize = 48;
 
 pub type Report = [u8; REPORT_SIZE];
+
+pub const INPUT_REPORT_SIZE: usize = 64;
+
+/// What the controller sends about every 4 ms.
+pub type InputReport = [u8; INPUT_REPORT_SIZE];
 
 /// Turns both triggers off and changes nothing else, to leave the controller as it was found.
 pub const RELEASE: Report = {
@@ -20,21 +25,26 @@ pub const RELEASE: Report = {
 };
 
 const REPORT_ID: u8 = 0x02;
+const INPUT_REPORT_ID: u8 = 0x01;
 
 /// Flags for byte 1, which say what the report changes.
-const BOTH_TRIGGERS: u8 = 0x0C;
+const CHANGES_THROTTLE_TRIGGER: u8 = 0x04;
+const CHANGES_BRAKE_TRIGGER: u8 = 0x08;
+const BOTH_TRIGGERS: u8 = CHANGES_THROTTLE_TRIGGER | CHANGES_BRAKE_TRIGGER;
 const RUMBLE: u8 = 0x02;
 /// Flag for byte 2. Byte 37 can weaken the triggers, so it's set to 0 in case another program has.
 const STRENGTH_REDUCTION: u8 = 0x40;
 /// Flag for byte 39, which goes with `RUMBLE` on current firmware.
 const IMPROVED_RUMBLE: u8 = 0x04;
 
-/// Where each trigger's effect starts.
+/// Where each trigger's effect starts, in 11 bytes.
 const THROTTLE_TRIGGER: usize = 11;
 const BRAKE_TRIGGER: usize = 22;
 
 const MODE_OFF: u8 = 0x05;
 const MODE_ZONES: u8 = 0x21;
+/// The force mode, which Sony doesn't document.
+const MODE_FORCE: u8 = 0x01;
 
 /// The report for a frame. The lightbar and the frame's rumble aren't sent yet, and the rumble
 /// motors are kept silent.
@@ -52,6 +62,33 @@ pub fn report(frame: &ControllerFrame) -> Report {
         report[start..start + effect.len()].copy_from_slice(&effect);
     }
     report
+}
+
+/// What has to be written for a report to take effect after `last`, if anything.
+///
+/// The controller holds a trigger's resistance by itself, so that's only written when it changes. A
+/// force is written every time.
+pub fn changes(report: &Report, last: &Report) -> Option<Report> {
+    let mut changes = *report;
+    for (start, flag) in [
+        (THROTTLE_TRIGGER, CHANGES_THROTTLE_TRIGGER),
+        (BRAKE_TRIGGER, CHANGES_BRAKE_TRIGGER),
+    ] {
+        let effect = start..start + 11;
+        if report[start] != MODE_FORCE && report[effect.clone()] == last[effect] {
+            changes[1] &= !flag;
+        }
+    }
+    (changes[1] & BOTH_TRIGGERS != 0 || report != last).then_some(changes)
+}
+
+/// How far the triggers are pressed, unless it's another kind of report.
+pub fn trigger_positions(input: &InputReport) -> Option<TriggerPositions> {
+    let position = |byte: usize| f32::from(input[byte]) / 255.0;
+    (input[0] == INPUT_REPORT_ID).then(|| TriggerPositions {
+        brake: position(5),
+        throttle: position(6),
+    })
 }
 
 /// What the controller is told to do with one trigger.
@@ -85,6 +122,11 @@ impl TriggerEffect {
         Self(effect)
     }
 
+    /// The same force over the whole travel, out of 255.
+    pub fn force(force: u8) -> Self {
+        Self([MODE_FORCE, 0, force, 0, 0, 0, 0, 0, 0, 0, 0])
+    }
+
     pub fn bytes(&self) -> &[u8; 11] {
         &self.0
     }
@@ -94,6 +136,7 @@ impl From<Trigger> for TriggerEffect {
     fn from(trigger: Trigger) -> Self {
         match trigger {
             Trigger::Off => Self::OFF,
+            Trigger::Force(force) => Self::force(force),
             // The first zone is the trigger at rest and the last is fully pressed.
             Trigger::Resistance(resistance) => Self::zones(array::from_fn(|zone| {
                 (resistance.force_at(zone as f32 / 9.0) * 8.0).round() as u8

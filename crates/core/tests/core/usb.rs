@@ -1,7 +1,7 @@
 //! Report bytes, against the trigger prototype's own and the USB research's test vectors.
 
 use feedback_core::usb::{self, RELEASE, TriggerEffect};
-use feedback_core::{Resistance, Trigger};
+use feedback_core::{Resistance, Trigger, TriggerPositions};
 
 use crate::ace::FULL;
 
@@ -73,4 +73,31 @@ fn the_release_report_only_turns_both_triggers_off() {
     expected[11] = 0x05;
     expected[22] = 0x05;
     assert_eq!(RELEASE, expected);
+}
+
+#[test]
+fn a_force_uses_the_force_mode_with_all_255_steps() {
+    for (force, expected) in [
+        (18, "01 00 12 00 00 00 00 00 00 00 00"),
+        (204, "01 00 CC 00 00 00 00 00 00 00 00"),
+        (255, "01 00 FF 00 00 00 00 00 00 00 00"),
+    ] {
+        let effect = TriggerEffect::from(Trigger::Force(force));
+        assert_eq!(hex(effect.bytes()), expected);
+    }
+}
+
+#[test]
+fn an_input_report_has_both_trigger_positions() {
+    let mut input = [0x80; usb::INPUT_REPORT_SIZE];
+    input[0] = 0x01;
+    input[5] = 255;
+    input[6] = 51;
+    let expected = TriggerPositions {
+        brake: 1.0,
+        throttle: 0.2,
+    };
+    assert_eq!(usb::trigger_positions(&input), Some(expected));
+    input[0] = 0x31;
+    assert_eq!(usb::trigger_positions(&input), None, "another report");
 }

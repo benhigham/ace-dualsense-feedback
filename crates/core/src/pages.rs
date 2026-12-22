@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::frame::TriggerPositions;
+
 /// ACE's graphics status while the player is in the car and not paused.
 pub(crate) const LIVE: i32 = 2;
 
@@ -30,6 +32,15 @@ impl Pages<'_> {
     /// The physics page's packet counter, which ACE moves on with every physics frame.
     pub fn counter(&self) -> Option<i32> {
         int(self.physics?, 0)
+    }
+
+    /// ACE's own pedal values, for when there's no controller to say where its triggers are.
+    pub fn pedals(&self) -> Option<TriggerPositions> {
+        let physics = self.physics?;
+        Some(TriggerPositions {
+            brake: float(physics, 8)?.clamp(0.0, 1.0),
+            throttle: float(physics, 4)?.clamp(0.0, 1.0),
+        })
     }
 
     /// Whether ACE is running and says it's live, with its physics page open.

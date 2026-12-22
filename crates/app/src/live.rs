@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use feedback_core::{Core, Pages, Settings, State, Status};
+use feedback_core::{Core, Pages, Settings, State, Status, TriggerPositions};
 
 use crate::recorder::{Recorder, Tap};
 use crate::telemetry::{Latest, STEP};
@@ -66,8 +66,9 @@ pub fn run(recorder: &Recorder, mut on_step: impl FnMut(&Step) -> ControlFlow<()
         let (latest, physics_frames) = reader.latest();
         let at = started.elapsed();
         let pages = latest.pages();
-        // Nothing uses the frame until there's a controller to send it to.
-        let (status, _frame) = core.step(at, &pages, &settings);
+        // Nothing uses the frame until there's a controller to send it to and get positions from.
+        let positions = TriggerPositions::default();
+        let (status, _frame) = core.step(at, &pages, positions, &settings);
         recorder.follow(&status);
         let step = Step {
             at,

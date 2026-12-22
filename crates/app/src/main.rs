@@ -30,7 +30,7 @@ use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::recording::Recording;
 use ace_dualsense_feedback::usb::Usb;
 use ace_dualsense_feedback::window::{self, Closed};
-use feedback_core::{ControllerFrame, State, Status, Version};
+use feedback_core::{ControllerFrame, State, Status, TriggerPositions, Version};
 
 const USAGE: &str = "\
 Usage: ace-dualsense-feedback [--play <file> [--to capture|usb] [--speed 1|max]]
@@ -111,6 +111,13 @@ enum PlaybackConnection {
 }
 
 impl Connection for PlaybackConnection {
+    fn trigger_positions(&mut self) -> io::Result<Option<TriggerPositions>> {
+        match self {
+            Self::Capture(capture) => capture.trigger_positions(),
+            Self::Usb(usb) => usb.trigger_positions(),
+        }
+    }
+
     fn send(&mut self, at: Duration, frame: ControllerFrame) -> io::Result<()> {
         match self {
             Self::Capture(capture) => capture.send(at, frame),
