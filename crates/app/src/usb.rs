@@ -1,7 +1,8 @@
 //! The direct USB connection. Only the device itself is Windows-only.
 
 use std::io;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use feedback_core::usb::{self, InputReport, RELEASE, Report};
@@ -14,21 +15,42 @@ pub trait Device {
     /// Writes a report, padded with zeros to the length the device asks for.
     fn write(&mut self, report: &Report) -> io::Result<()>;
 
-    /// The oldest input report that hasn't been read yet, if there is one. It never waits.
-    fn read(&mut self) -> io::Result<Option<InputReport>>;
+    /// The oldest input report that hasn't been read yet. If there isn't one, it waits up to this
+    /// long for the next.
+    fn read(&mut self, wait: Duration) -> io::Result<Option<InputReport>>;
+}
+
+impl<D: Device + ?Sized> Device for Box<D> {
+    fn write(&mut self, report: &Report) -> io::Result<()> {
+        (**self).write(report)
+    }
+
+    fn read(&mut self, wait: Duration) -> io::Result<Option<InputReport>> {
+        (**self).read(wait)
+    }
+}
+
+/// Turns the triggers off. The controller would otherwise keep its resistance after the app has
+/// gone. It needs nothing but the device, so a program that isn't driving it can call this too.
+pub fn release(device: &mut impl Device) -> io::Result<()> {
+    device.write(&RELEASE)
 }
 
 /// Drives a DualSense over USB. Clones share the controller, so that any thread can release it.
-pub struct Usb<D>(Arc<Mutex<Shared<D>>>);
+pub struct Usb<D>(Arc<Shared<D>>);
 
 struct Shared<D> {
+    /// Whether it has been asked to release the controller, even if that failed.
+    releasing: AtomicBool,
+    driven: Mutex<Driven<D>>,
+}
+
+struct Driven<D> {
     device: D,
     /// The last report in full, even if only its changes were written.
     last_sent: Option<Report>,
     /// From the last input report. Until the first one arrives, neither trigger is pressed.
     positions: TriggerPositions,
-    /// Whether it has been asked to release the controller, even if that failed.
-    releasing: bool,
 }
 
 impl<D> Clone for Usb<D> {
@@ -39,32 +61,61 @@ impl<D> Clone for Usb<D> {
 
 impl<D: Device> Usb<D> {
     pub fn new(device: D) -> Self {
-        Self(Arc::new(Mutex::new(Shared {
-            device,
-            last_sent: None,
-            positions: TriggerPositions::default(),
-            releasing: false,
-        })))
+        Self(Arc::new(Shared {
+            releasing: AtomicBool::new(false),
+            driven: Mutex::new(Driven {
+                device,
+                last_sent: None,
+                positions: TriggerPositions::default(),
+            }),
+        }))
     }
 
     /// Lets go of the controller for good: this is the last report it gets, whatever is sent
-    /// afterwards. The controller would otherwise keep its resistance after the app has gone. If it
-    /// fails, it can be called again.
+    /// afterwards. If it fails, it can be called again.
     pub fn release(&self) -> io::Result<()> {
-        self.with(|shared| {
-            if shared.last_sent == Some(RELEASE) {
-                return Ok(());
-            }
-            shared.releasing = true;
-            shared.device.write(&RELEASE)?;
-            shared.last_sent = Some(RELEASE);
-            Ok(())
-        })
+        // First, so that a thread that keeps using the controller makes way.
+        self.0.releasing.store(true, SeqCst);
+        let mut driven = self.driven();
+        if driven.last_sent != Some(RELEASE) {
+            release(&mut driven.device)?;
+            driven.last_sent = Some(RELEASE);
+        }
+        Ok(())
+    }
+
+    /// Waits up to this long for the controller's next input report, and returns whether there was
+    /// one. Once it's being released, there never is, and this doesn't wait.
+    pub fn wait_for_report(&mut self, wait: Duration) -> io::Result<bool> {
+        let read = self.unless_releasing(|driven| driven.read(wait));
+        Ok(read.transpose()?.unwrap_or(false))
+    }
+
+    /// Does nothing once it's being released.
+    fn unless_releasing<T>(&self, act: impl FnOnce(&mut Driven<D>) -> T) -> Option<T> {
+        let releasing = || self.0.releasing.load(SeqCst);
+        if releasing() {
+            return None;
+        }
+        let mut driven = self.driven();
+        // It may have been released while this waited for its turn.
+        (!releasing()).then(|| act(&mut driven))
     }
 
     /// A panic on another thread mustn't stop the controller from being released.
-    fn with<T>(&self, act: impl FnOnce(&mut Shared<D>) -> T) -> T {
-        act(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    fn driven(&self) -> MutexGuard<'_, Driven<D>> {
+        (self.0.driven.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<D: Device> Driven<D> {
+    /// Returns whether there was a report.
+    fn read(&mut self, wait: Duration) -> io::Result<bool> {
+        let input = self.device.read(wait)?;
+        if let Some(input) = &input {
+            self.positions = usb::trigger_positions(input).unwrap_or(self.positions);
+        }
+        Ok(input.is_some())
     }
 }
 
@@ -75,36 +126,27 @@ impl<D: Device> Connection for Usb<D> {
     }
 
     fn trigger_positions(&mut self) -> io::Result<Option<TriggerPositions>> {
-        self.with(|shared| {
-            // Once it's released, unplugging it isn't a problem any more.
-            if !shared.releasing {
-                // Several can be waiting if the last step was late, and only the latest counts.
-                while let Some(input) = shared.device.read()? {
-                    shared.positions = usb::trigger_positions(&input).unwrap_or(shared.positions);
-                }
-            }
-            Ok(Some(shared.positions))
-        })
+        // Several can be waiting if the last step was late, and only the latest counts.
+        while self.wait_for_report(Duration::ZERO)? {}
+        Ok(Some(self.driven().positions))
     }
 
     /// The controller holds what it was last told, so only changes are written, except that a force
     /// is written every time.
     fn send(&mut self, _at: Duration, frame: ControllerFrame) -> io::Result<()> {
         let report = usb::report(&frame);
-        self.with(|shared| {
-            if shared.releasing {
-                return Ok(());
-            }
-            let changes = match &shared.last_sent {
+        let sent = self.unless_releasing(|driven| {
+            let changes = match &driven.last_sent {
                 Some(last) => usb::changes(&report, last),
                 None => Some(report),
             };
             let Some(changes) = changes else {
                 return Ok(());
             };
-            shared.device.write(&changes)?;
-            shared.last_sent = Some(report);
+            driven.device.write(&changes)?;
+            driven.last_sent = Some(report);
             Ok(())
-        })
+        });
+        sent.unwrap_or(Ok(()))
     }
 }

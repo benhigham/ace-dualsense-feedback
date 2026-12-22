@@ -3,6 +3,7 @@
 pub mod app_settings;
 pub mod capture;
 pub mod connection;
+pub mod controller;
 pub mod dualsense;
 #[cfg(windows)]
 pub mod live;
@@ -12,6 +13,7 @@ pub mod playback;
 pub mod recorder;
 pub mod recording;
 mod telemetry;
+pub mod test_controller;
 pub mod tray;
 pub mod usb;
 pub mod window;

@@ -2,7 +2,7 @@
 
 DualSense adaptive triggers and telemetry-driven haptic feedback for Assetto Corsa Evo.
 
-It's at an early stage: it reads live telemetry from ACE, or plays recordings of real drives, and shows the status in a small window and a tray icon. Only recordings can drive a controller so far, and only its triggers: their resistance, ABS, wheel lock, TC, wheelspin and the limiter.
+It's at an early stage: it drives a DualSense connected via USB while ACE runs, or plays recordings of real drives, and shows the status in a small window and a tray icon. Only the triggers work so far: their resistance, ABS, wheel lock, TC, wheelspin and the limiter.
 
 ## Development
 
@@ -21,15 +21,17 @@ scripts/fetch-recordings.sh
 cargo test
 ```
 
-The live telemetry tests run only on Windows, against a fake ACE. Close the real one first. CI runs them too.
+The live tests run only on Windows, against a fake ACE and a fake controller. Close the real ACE first. CI runs them too.
 
-**Follow ACE live (Windows):**
+**Drive with ACE (Windows):** connect a DualSense or DualSense Edge via USB, then:
 
 ```sh
 cargo run
 ```
 
 This runs the same program that players open, so it has no terminal of its own, but it prints in yours. Start it before or after ACE. A small window shows the status. Closing it hides it, and the app keeps running: the tray icon shows the status, and its menu opens the window again or quits. If there's no tray icon, closing the window quits. The terminal also shows each change of state with its time. If the window can't open, a message box says why and the app ends.
+
+The app has the controller only while ACE runs. The triggers follow the car while you drive, and are off when you pause. When ACE closes, the app turns them off and then leaves the controller alone, so other games can use it. It lets go when you quit too, and on Ctrl+C. For now it only looks for a controller when ACE starts, so if you connect or unplug one after that, restart ACE or the app. Without a controller, the status still works.
 
 `cargo run` waits for the app. If you start the `.exe` from a terminal yourself, its output still goes there, but the terminal doesn't wait for a windowed program, so the prompt can come back before the output does. To make it wait, run it like this:
 
@@ -47,7 +49,7 @@ Output sent to a file or another program works as usual. Closing the terminal st
 
 **Find the log (Windows):** without `--play`, the app also keeps a log in `%AppData%\ACE DualSense Feedback\log.txt`. It has the app's version, when it started, each change of state, the timing after each drive, and any errors. You can attach it to a problem report: it has no names, car IDs or file paths in it. It holds at most 1 MB, and then becomes `log-old.txt`, replacing the last one.
 
-**Check how well the loop kept time:** after each drive, including when you pause, it also prints and logs a line like this:
+**Check how well the loop kept time:** the app takes a step each time the controller reports, or on a timer if there isn't one. After each drive, including when you pause, it also prints and logs a line like this:
 
 ```text
 Drive lasted 600.0 s: 149988 steps, longest gap 5.1 ms, 0 late, 199940 physics frames read

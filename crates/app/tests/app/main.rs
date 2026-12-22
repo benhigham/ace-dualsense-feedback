@@ -1,4 +1,6 @@
 mod cli;
+#[path = "../fake_controller/mod.rs"]
+mod fake_controller;
 mod log;
 mod made_up;
 mod playback;

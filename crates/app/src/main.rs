@@ -3,11 +3,13 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io;
+#[cfg(windows)]
+use std::io::Write;
 #[cfg(windows)]
 use std::ops::ControlFlow;
 #[cfg(windows)]
-use std::panic;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -19,6 +21,7 @@ use std::time::SystemTime;
 use ace_dualsense_feedback::app_settings::{self, AppSettings};
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::connection::Connection;
+use ace_dualsense_feedback::controller::{CloseOnDrop, Controller};
 use ace_dualsense_feedback::dualsense::DualSense;
 #[cfg(windows)]
 use ace_dualsense_feedback::live;
@@ -28,7 +31,8 @@ use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::recording::Recording;
-use ace_dualsense_feedback::usb::Usb;
+use ace_dualsense_feedback::test_controller::TestController;
+use ace_dualsense_feedback::usb::{Device, Usb};
 use ace_dualsense_feedback::window::{self, Closed};
 use feedback_core::{Capabilities, ControllerFrame, State, Status, TriggerPositions, Version};
 
@@ -78,7 +82,7 @@ fn main() -> ExitCode {
                 Ok(recording) => recording,
                 Err(error) => return cannot_play(&path, &error),
             };
-            let (connection, release_on_drop) = match connect(to) {
+            let (connection, close_on_drop) = match connect(to) {
                 Ok(connected) => connected,
                 Err(error) => {
                     eprintln!("Can't use --to usb: {error}");
@@ -92,7 +96,7 @@ fn main() -> ExitCode {
                 Err(error) => cannot_play(&path, &error),
             };
             match speed {
-                Speed::Real => with_window(move |watcher| play(Some(&watcher)), release_on_drop),
+                Speed::Real => with_window(move |watcher| play(Some(&watcher)), close_on_drop),
                 Speed::Max => play(None),
             }
         }
@@ -104,10 +108,45 @@ fn cannot_play(path: &Path, error: &io::Error) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// The controller, or what a test has in place of it.
+type AnyDevice = Box<dyn Device + Send>;
+
+/// Finds the controller when it's needed. For the tests, `ACE_FEEDBACK_TEST_CONTROLLER` is the file
+/// that stands in for it, so that they never touch a real one.
+fn controller() -> Controller<AnyDevice> {
+    Controller::new(|| {
+        let found: AnyDevice = match env::var_os("ACE_FEEDBACK_TEST_CONTROLLER") {
+            Some(path) => Box::new(TestController::find(Path::new(&path))?),
+            None => Box::new(DualSense::find()?),
+        };
+        Ok(found)
+    })
+}
+
+/// Closes the controller when the result is dropped, which most panics do too, or when Ctrl+C or
+/// closing the terminal ends the app.
+fn close_at_end(controller: &Controller<AnyDevice>, log: &Log) -> CloseOnDrop<AnyDevice> {
+    let at_end = || CloseOnDrop {
+        controller: controller.clone(),
+        log: log.clone(),
+    };
+    #[cfg(windows)]
+    {
+        let ended = at_end();
+        if let Err(error) = ace_dualsense_feedback::before_terminal_ends_app(move || ended.close())
+        {
+            let problem = format!("Ctrl+C won't release the controller: {error}");
+            log.write(&problem);
+            let _ = writeln!(io::stderr(), "{problem}");
+        }
+    }
+    at_end()
+}
+
 /// The connection that a recording is played into.
 enum PlaybackConnection {
     Capture(Capture),
-    Usb(Usb<DualSense>),
+    Usb(Usb<AnyDevice>),
 }
 
 impl Connection for PlaybackConnection {
@@ -134,47 +173,14 @@ impl Connection for PlaybackConnection {
 }
 
 /// Opens the connection. The controller, if there is one, is released when the second value is
-/// dropped, which most panics do too, or when Ctrl+C or closing the terminal ends the app.
-fn connect(to: To) -> io::Result<(PlaybackConnection, ReleaseOnDrop)> {
-    match to {
-        To::Capture => Ok((
-            PlaybackConnection::Capture(Capture::default()),
-            ReleaseOnDrop(None),
-        )),
-        To::Usb => {
-            let usb = Usb::new(DualSense::find()?);
-            #[cfg(windows)]
-            ace_dualsense_feedback::before_terminal_ends_app({
-                let usb = usb.clone();
-                move || release(&usb)
-            })?;
-            Ok((
-                PlaybackConnection::Usb(usb.clone()),
-                ReleaseOnDrop(Some(usb)),
-            ))
-        }
-    }
-}
-
-/// Releases the controller when it's dropped.
-struct ReleaseOnDrop(Option<Usb<DualSense>>);
-
-impl Drop for ReleaseOnDrop {
-    fn drop(&mut self) {
-        if let Some(usb) = &self.0 {
-            release(usb);
-        }
-    }
-}
-
-fn release(usb: &Usb<DualSense>) {
-    if let Err(error) = usb.release() {
-        // Unlike `eprintln!`, this doesn't panic if nothing can be printed.
-        let _ = writeln!(
-            io::stderr(),
-            "Couldn't release the controller, so unplug it if a trigger stays stiff: {error}"
-        );
-    }
+/// dropped.
+fn connect(to: To) -> io::Result<(PlaybackConnection, CloseOnDrop<AnyDevice>)> {
+    let controller = controller();
+    let connection = match to {
+        To::Capture => PlaybackConnection::Capture(Capture::default()),
+        To::Usb => PlaybackConnection::Usb(controller.take()?),
+    };
+    Ok((connection, close_at_end(&controller, &Log::default())))
 }
 
 /// What follows the telemetry when there's a window.
@@ -222,7 +228,7 @@ impl<T: Send + 'static> Follower<T> {
 /// returns, once the controller has been released and any recording has been saved.
 fn with_window(
     follow: impl FnOnce(Watcher) -> ExitCode + Send + 'static,
-    release_on_drop: ReleaseOnDrop,
+    close_on_drop: CloseOnDrop<AnyDevice>,
 ) -> ExitCode {
     let Follower {
         thread,
@@ -240,7 +246,7 @@ fn with_window(
         Ok(Closed::StatusesEnded) | Err(_) => thread.join().unwrap_or(ExitCode::FAILURE),
     };
     // Saving can take a while, and the trigger shouldn't stay stiff for that long.
-    drop(release_on_drop);
+    drop(close_on_drop);
     recorder.finish_saving();
     ending
 }
@@ -259,12 +265,17 @@ fn run_live() -> ExitCode {
     let log = Log::start(&app_settings::folder(), SystemTime::now());
     // The message box has its own thread, because the one that panicked may have been handling
     // Windows' messages, and the box would make it handle more.
-    log.log_panics(|| {
-        let _ = thread::spawn(say_it_panicked).join();
+    let controller = controller();
+    log.log_panics({
+        let close_on_drop = close_at_end(&controller, &log);
+        move || {
+            close_on_drop.close();
+            let _ = thread::spawn(say_it_panicked).join();
+        }
     });
     let result = panic::catch_unwind({
-        let log = log.clone();
-        || follow_with_window(log)
+        let (controller, log) = (controller.clone(), log.clone());
+        AssertUnwindSafe(|| follow_with_window(controller, log))
     });
     let ending = match result.unwrap_or(Err(Stopped::Panicked)) {
         Ok(()) => ExitCode::SUCCESS,
@@ -284,7 +295,11 @@ fn run_live() -> ExitCode {
 }
 
 #[cfg(windows)]
-fn follow_with_window(log: Log) -> Result<(), Stopped> {
+fn follow_with_window(controller: Controller<AnyDevice>, log: Log) -> Result<(), Stopped> {
+    let close_on_drop = CloseOnDrop {
+        controller: controller.clone(),
+        log: log.clone(),
+    };
     let Follower {
         thread,
         statuses,
@@ -292,10 +307,14 @@ fn follow_with_window(log: Log) -> Result<(), Stopped> {
         settings,
     } = Follower::start({
         let log = log.clone();
-        move |watcher| follow_ace(&watcher, log)
+        move |watcher| follow_ace(&watcher, controller, log)
     });
     let closed = match test_window().as_deref() {
         Some("broken") => Err(eframe::Error::AppCreation("broken for a test".into())),
+        Some("quits") => {
+            let _ = io::stdin().read_line(&mut String::new());
+            Ok(Closed::ByPlayer)
+        }
         Some(_) => Ok(Closed::StatusesEnded),
         None => window::run(statuses, recorder.clone(), settings, log),
     };
@@ -304,12 +323,15 @@ fn follow_with_window(log: Log) -> Result<(), Stopped> {
         Ok(Closed::StatusesEnded) => thread.join().map_err(|_| Stopped::Panicked),
         Err(error) => Err(Stopped::NoWindow(error)),
     };
+    // Saving can take a while, and the triggers shouldn't stay stiff for that long.
+    drop(close_on_drop);
     recorder.finish_saving();
     result
 }
 
-/// What the tests have in place of the window: `none`, or one that's `broken`. Some computers can't
-/// open the real one, and nobody is there to close a message box.
+/// What the tests have in place of the window: `none`, one that's `broken`, or one that `quits` when
+/// it gets a line of input. Some computers can't open the real one, and nobody is there to close a
+/// message box.
 #[cfg(windows)]
 fn test_window() -> Option<String> {
     env::var("ACE_FEEDBACK_TEST_WINDOW").ok()
@@ -445,18 +467,29 @@ impl Report {
 /// Prints and logs each change of status, and how well the loop kept time after each drive. Runs
 /// until the app ends.
 #[cfg(windows)]
-fn follow_ace(watcher: &Watcher, log: Log) {
+fn follow_ace(watcher: &Watcher, controller: Controller<AnyDevice>, log: Log) {
+    // A panic here releases the controller at once, however long the window takes to close.
+    let close_on_drop = CloseOnDrop {
+        controller,
+        log: log.clone(),
+    };
     println!("Reading live telemetry from ACE. Quit from the tray icon to stop.");
     let mut report = Report {
         log,
         ..Report::default()
     };
     let mut sent = None;
-    live::run(&watcher.recorder, |step| {
+    live::run(&watcher.recorder, &close_on_drop.controller, |step| {
         let was = report.state;
         report.status(step.at, step.status);
         if sent.replace(step.status) != Some(step.status) {
             watcher.show(step.status);
+        }
+        if let Some(problem) = &step.problem {
+            report.say(&format!(
+                "{}  No feedback until ACE next starts: {problem}",
+                seconds(step.at)
+            ));
         }
         if step.status.state == State::Idle && was.is_some_and(|was| was != State::Idle) {
             let drive = step.drive;
