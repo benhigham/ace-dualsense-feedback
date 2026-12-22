@@ -1,14 +1,21 @@
 //! The app itself, as a player would run it.
 
+use std::env;
 use std::fs;
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::FILETIME;
-use windows_sys::Win32::System::Threading::GetProcessTimes;
+use windows_sys::Win32::Foundation::{FILETIME, WAIT_TIMEOUT};
+use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+use windows_sys::Win32::System::Threading::{
+    CreateProcessW, DETACHED_PROCESS, GetProcessTimes, PROCESS_INFORMATION, STARTUPINFOW,
+    TerminateProcess, WaitForSingleObject,
+};
 
 use crate::fake_ace::FakeAce;
 use crate::lines::Lines;
@@ -156,7 +163,64 @@ fn ends_and_says_why_if_the_window_cannot_open() {
     }
 }
 
-/// The app panics if it can't print, which is on the telemetry's thread by then.
+/// Explorer has no terminal, and gives the programs it opens nowhere to print.
+#[test]
+fn runs_and_logs_when_opened_with_nowhere_to_print() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-opened");
+    // The app looks for its parent's terminal, so its parent can't be this process.
+    let opener = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "exe::opens_the_app_like_explorer", "--ignored"])
+        .env("APPDATA", &app_data)
+        .env("ACE_FEEDBACK_TEST_WINDOW", "none")
+        .creation_flags(DETACHED_PROCESS)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(wait_for_end(opener).status.success(), "the app ended");
+    let log = read_log(&app_data);
+    assert!(log.ends_with("  Idle\n"), "{log}");
+}
+
+/// Succeeds if the app is still running after 2 seconds, and then ends it.
+#[test]
+#[ignore = "another test runs it, without a terminal"]
+fn opens_the_app_like_explorer() {
+    let exe = env!("CARGO_BIN_EXE_ace-dualsense-feedback");
+    let exe: Vec<u16> = exe.encode_utf16().chain([0]).collect();
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut app = PROCESS_INFORMATION::default();
+    // SAFETY: the name is null-terminated, everything outlives the calls, and the other pointers
+    // are allowed to be null. The app's handle stays open until this process ends.
+    let wait = unsafe {
+        for output in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            SetStdHandle(output, ptr::null_mut());
+        }
+        let started = CreateProcessW(
+            exe.as_ptr(),
+            ptr::null_mut(),
+            ptr::null(),
+            ptr::null(),
+            0,
+            0,
+            ptr::null(),
+            ptr::null(),
+            &startup,
+            &mut app,
+        );
+        assert_ne!(started, 0);
+        let wait = WaitForSingleObject(app.hProcess, 2000);
+        TerminateProcess(app.hProcess, 0);
+        wait
+    };
+    assert_eq!(wait, WAIT_TIMEOUT);
+}
+
+/// The app panics if a program it prints to has gone, which is on the telemetry's thread by then.
 #[test]
 fn ends_and_logs_why_if_the_telemetry_panics() {
     let _guard = one_at_a_time();
