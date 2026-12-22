@@ -17,7 +17,8 @@ use std::thread;
 
 use windows_sys::Win32::Foundation::{HANDLE, WAIT_ABANDONED_0, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, INFINITE, ReleaseMutex, SetEvent, WaitForMultipleObjects,
+    CreateEventW, CreateMutexW, INFINITE, ReleaseMutex, ResetEvent, SetEvent,
+    WaitForMultipleObjects,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
@@ -110,6 +111,9 @@ impl Shared {
         // SAFETY: it takes no pointers.
         unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         loop {
+            // An answer from before this request may be from a copy that's quitting by now. If it
+            // was for another copy that's waiting, that one asks again.
+            reset(&self.answered);
             // Asked again each time, because one answer is only enough for one copy, and several
             // can be waiting.
             set(&self.open);
@@ -153,6 +157,11 @@ fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
 fn set(event: &OwnedHandle) {
     // SAFETY: the handle is open.
     unsafe { SetEvent(event.as_raw_handle()) };
+}
+
+fn reset(event: &OwnedHandle) {
+    // SAFETY: the handle is open.
+    unsafe { ResetEvent(event.as_raw_handle()) };
 }
 
 /// Waits for this many milliseconds, and returns the first of these that's ready, if any. A mutex

@@ -8,6 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -762,6 +763,43 @@ fn a_copy_opened_while_another_is_quitting_runs_once_it_has_let_go() {
     let next_copy = claimed.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(next_copy.is_some(), "it ended");
     next.join().unwrap();
+}
+
+/// A copy that waited and then took over finds its own request, and answers it with nobody waiting.
+#[test]
+fn an_answer_that_nobody_waited_for_does_not_end_a_later_copy() {
+    let claim = || OnlyCopy::claim(" in test old answer").unwrap();
+    let claim_on_a_thread = || {
+        let (sender, claimed) = mpsc::channel();
+        thread::spawn(move || sender.send(claim()));
+        claimed
+    };
+    // Like playback with `--speed max`, it has no window, so it never takes the request.
+    let first = claim().unwrap();
+    let second = claim_on_a_thread();
+    let waited = second.recv_timeout(Duration::from_millis(300));
+    assert!(waited.is_err(), "it didn't wait");
+    first.release();
+    let second = second.recv_timeout(Duration::from_secs(5)).unwrap();
+    let second = second.expect("it ended");
+
+    // Its window can open for that first request, but by the next one it's quitting.
+    let (sender, asked) = mpsc::channel();
+    let quitting = AtomicBool::new(false);
+    second.when_opened_again(move || {
+        let _ = sender.send(());
+        !quitting.swap(true, Relaxed)
+    });
+    asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    // It answers just after that.
+    thread::sleep(Duration::from_millis(100));
+
+    let third = claim_on_a_thread();
+    let waited = third.recv_timeout(Duration::from_millis(300));
+    assert!(waited.is_err(), "it didn't wait");
+    second.release();
+    let third = third.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(third.is_some(), "it ended");
 }
 
 /// Windows opens a terminal for any program that isn't.
