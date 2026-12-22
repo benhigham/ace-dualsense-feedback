@@ -426,7 +426,8 @@ fn a_panic_mid_drive_releases_the_controller() {
     );
 }
 
-/// The app's watchdog, which is the only program it starts.
+/// The app's watchdog. It's the only other program that has the app's name and is still running,
+/// because only one of these tests runs at a time.
 struct RunningWatchdog(OwnedHandle);
 
 impl RunningWatchdog {
@@ -443,12 +444,18 @@ impl RunningWatchdog {
         // SAFETY: the list is open, and the entry is writable and gives its own size.
         let mut more = unsafe { Process32FirstW(list.as_raw_handle(), &mut entry) };
         while more != 0 {
-            if entry.th32ParentProcessID == app.id() {
+            let name = String::from_utf16_lossy(&entry.szExeFile);
+            if name.starts_with("ace-dualsense-feedback.exe\0") && entry.th32ProcessID != app.id() {
                 // SAFETY: it takes no pointers.
                 let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, entry.th32ProcessID) };
-                assert!(!process.is_null());
-                // SAFETY: the handle was opened just above, and nothing else owns it.
-                return Self(unsafe { OwnedHandle::from_raw_handle(process) });
+                // It's null if the last test's watchdog has only just ended.
+                if !process.is_null() {
+                    // SAFETY: the handle was opened just above, and nothing else owns it.
+                    let found = Self(unsafe { OwnedHandle::from_raw_handle(process) });
+                    if !found.ends_within(Duration::ZERO) {
+                        return found;
+                    }
+                }
             }
             // SAFETY: as for the first entry.
             more = unsafe { Process32NextW(list.as_raw_handle(), &mut entry) };
@@ -487,6 +494,27 @@ fn killing_the_app_mid_drive_releases_the_controller() {
     let releases = reports(&controller).into_iter().filter(is_release);
     assert_eq!(releases.count(), 1);
     assert_eq!(read_log(&app_data), log, "the watchdog changed the log");
+}
+
+/// As Task Manager does, if the player ends the app there.
+#[test]
+fn killing_the_app_and_everything_it_started_releases_the_controller() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-kill-tree");
+    let controller = connect(&app_data);
+    let exe = Exe::start(&app_data);
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_for_last(&controller, "resisting", has_resistance);
+    let killed = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &exe.process.id().to_string()])
+        .output()
+        .unwrap();
+    assert!(killed.status.success(), "{killed:?}");
+    let is_release = |report: &Report| *report == RELEASE;
+    wait_for_last_within(Duration::from_secs(1), &controller, "released", is_release);
 }
 
 #[test]

@@ -260,7 +260,7 @@ fn explains_itself_when_the_arguments_are_wrong() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(text(&output.stderr).contains("--play <file>"), "{args:?}");
         // It's only for the app itself.
-        assert!(!text(&output.stderr).contains("--watchdog"), "{args:?}");
+        assert!(!text(&output.stderr).contains("watchdog"), "{args:?}");
     }
 }
 

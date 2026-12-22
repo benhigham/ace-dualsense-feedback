@@ -72,11 +72,8 @@ enum To {
 fn main() -> ExitCode {
     // Before anything else, because the watchdog mustn't join the app's terminal: closing that
     // would end them both.
-    if env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == watchdog::OPTION)
-    {
-        return match watchdog::watch(io::stdin().lock(), ports()) {
+    if let Some(result) = act_as_watchdog() {
+        return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
@@ -117,6 +114,16 @@ fn main() -> ExitCode {
                 Speed::Max => play(None),
             }
         }
+    }
+}
+
+/// Does the watchdog's work, or its launcher's, if that's what this program was started for.
+fn act_as_watchdog() -> Option<io::Result<()>> {
+    let mut args = env::args_os().skip(1);
+    match args.next()?.to_str()? {
+        watchdog::OPTION => Some(watchdog::watch(io::stdin().lock(), ports())),
+        watchdog::LAUNCH_OPTION => Some(watchdog::launch(&args.next()?)),
+        _ => None,
     }
 }
 
