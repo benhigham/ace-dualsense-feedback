@@ -115,6 +115,7 @@ name = "ace-dualsense-feedback"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "egui",
  "egui_kittest",
  "feedback-core",
  "flate2",

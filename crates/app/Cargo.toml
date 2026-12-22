@@ -17,6 +17,8 @@ eframe = { version = "0.38.1", default-features = false, features = [
   "wayland",
   "x11",
 ] }
+# Only for the font with the gear in it, which `eframe` has no feature for.
+egui = { version = "0.38.1", default-features = false, features = ["monochrome_emoji_fonts"] }
 feedback-core = { path = "../core" }
 flate2 = "1.1"
 memchr = "2.8"
