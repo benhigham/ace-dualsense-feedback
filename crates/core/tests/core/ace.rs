@@ -45,6 +45,11 @@ pub const WHEEL_LOCK_RELEASE: Duration = Duration::from_millis(143);
 /// With the 100 ms that TC holds for.
 pub const TC_RELEASE: Duration = Duration::from_millis(168);
 pub const WHEELSPIN_RELEASE: Duration = Duration::from_millis(108);
+/// With the 150 ms after an engine cut that the limiter stays active for.
+pub const LIMITER_RELEASE: Duration = Duration::from_millis(258);
+
+/// The made-up car's redline.
+pub const REDLINE: u16 = 7000;
 
 pub const REPLAY: i32 = 1;
 pub const LIVE: i32 = 2;
@@ -106,6 +111,7 @@ impl Ace {
         ace.set_physics(4, 0.6_f32); // gas
         ace.set_physics(16, 5); // gear: fourth, after reverse and neutral
         ace.set_rpm(5000);
+        ace.set_physics(588, i32::from(REDLINE));
         ace.set_text_in_graphics(3086, b"Made-up GT3");
         ace.set_versions(b"1.0", b"0.10.1");
         ace
@@ -230,11 +236,15 @@ impl Ace {
             let set =
                 |bytes: Range<usize>| page.get(bytes).is_some_and(|b| b.iter().any(|&b| b != 0));
             let (abs, tc, slip) = (set(252..256), set(204..208), set(640..656));
+            let int = |at: usize| Some(i32::from_le_bytes(*page.get(at..)?.first_chunk()?));
+            let cut = (int(20).zip(int(588)))
+                .is_some_and(|(rpm, redline)| redline > 0 && rpm >= redline - 30);
             for (happening, trigger, release) in [
                 (abs, BRAKE, ABS_RELEASE),
                 (slip, BRAKE, WHEEL_LOCK_RELEASE),
                 (tc, THROTTLE, TC_RELEASE),
                 (slip, THROTTLE, WHEELSPIN_RELEASE),
+                (cut, THROTTLE, LIMITER_RELEASE),
             ] {
                 if happening {
                     let until = &mut self.can_pulse_until[trigger];

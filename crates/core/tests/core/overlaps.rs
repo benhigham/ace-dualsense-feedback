@@ -4,7 +4,7 @@
 
 use feedback_core::{Trigger, TriggerPositions};
 
-use crate::ace::{Ace, FULL};
+use crate::ace::{Ace, FULL, REDLINE};
 
 fn fully_pressed() -> Ace {
     let mut ace = Ace::driving();
@@ -62,6 +62,42 @@ fn the_stronger_of_tc_and_wheelspin_has_the_throttle_trigger() {
         ace.set_slips([0.0, 0.0, slip, 0.0]);
         let expected = [None, Some(expected)];
         assert_eq!(letting_go(&mut ace), expected, "TC {tc}, slip {slip}");
+    }
+}
+
+#[test]
+fn the_stronger_of_the_limiter_and_the_others_has_the_throttle_trigger() {
+    const TC: u8 = 61;
+    const WHEELSPIN: u8 = 46;
+    const LIMITER: u8 = 31;
+    // The engine cuts for 8 ms in every 40, and is this far below the redline in between.
+    for (between, tc, slip, expected) in [
+        (35, false, 0.0, LIMITER),
+        (35, false, 0.5, LIMITER),
+        // Ties.
+        (35, true, 0.0, LIMITER),
+        (35, false, 0.6, LIMITER),
+        // The limiter is never at full strength.
+        (175, true, 0.0, TC),
+        (175, false, 0.6, WHEELSPIN),
+    ] {
+        let mut ace = fully_pressed();
+        ace.set_throttle(1.0, tc);
+        ace.set_slips([0.0, 0.0, slip, 0.0]);
+        let lowest = (0..100)
+            .filter_map(|step| {
+                let below = if step % 10 < 2 { 0 } else { between };
+                ace.set_rpm(REDLINE - below);
+                ace.run(4);
+                // By then, every event has faded in.
+                (step >= 50).then(|| ace.throttle_force().unwrap())
+            })
+            .min();
+        assert_eq!(
+            lowest,
+            Some(expected),
+            "{between} below between cuts, TC {tc}, slip {slip}"
+        );
     }
 }
 

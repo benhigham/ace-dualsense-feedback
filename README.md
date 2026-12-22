@@ -2,7 +2,7 @@
 
 DualSense adaptive triggers and telemetry-driven haptic feedback for Assetto Corsa Evo.
 
-It's at an early stage: it reads live telemetry from ACE, or plays recordings of real drives, and shows the status in a small window and a tray icon. Only recordings can drive a controller so far, and only its triggers: their resistance, ABS, wheel lock, TC and wheelspin.
+It's at an early stage: it reads live telemetry from ACE, or plays recordings of real drives, and shows the status in a small window and a tray icon. Only recordings can drive a controller so far, and only its triggers: their resistance, ABS, wheel lock, TC, wheelspin and the limiter.
 
 ## Development
 
