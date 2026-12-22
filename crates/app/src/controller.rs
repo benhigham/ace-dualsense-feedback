@@ -78,11 +78,14 @@ impl<D> Held<D> {
     }
 
     fn forget(&mut self) {
-        if self.usb.take().is_some()
+        if self.usb.is_some()
             && let Some(watchdog) = &mut self.watchdog
         {
+            // Before closing the device, which can take a while. If the app were killed first, the
+            // watchdog would release a controller that another program may be using by then.
             watchdog.has_let_go();
         }
+        self.usb = None;
     }
 }
 
