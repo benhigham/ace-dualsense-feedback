@@ -120,4 +120,5 @@ fn unplugging_the_controller_ends_the_playback() {
     let error = play(recording, Speed::Max, &mut usb, None, |_, _| {}).unwrap_err();
     assert!(error.to_string().contains("unplugged"), "{error}");
     assert!(usb.release().is_err());
+    assert!(usb.release().is_err(), "it should try again");
 }

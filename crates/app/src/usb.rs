@@ -21,7 +21,8 @@ pub struct Usb<D>(Arc<Mutex<Shared<D>>>);
 struct Shared<D> {
     device: D,
     last_sent: Option<Report>,
-    released: bool,
+    /// Whether it has been asked to release the controller, even if that failed.
+    releasing: bool,
 }
 
 impl<D> Clone for Usb<D> {
@@ -35,19 +36,22 @@ impl<D: Device> Usb<D> {
         Self(Arc::new(Mutex::new(Shared {
             device,
             last_sent: None,
-            released: false,
+            releasing: false,
         })))
     }
 
     /// Lets go of the controller for good: this is the last report it gets, whatever is sent
-    /// afterwards. The controller would otherwise keep its resistance after the app has gone.
+    /// afterwards. The controller would otherwise keep its resistance after the app has gone. If it
+    /// fails, it can be called again.
     pub fn release(&self) -> io::Result<()> {
         self.with(|shared| {
-            if shared.released {
+            if shared.last_sent == Some(RELEASE) {
                 return Ok(());
             }
-            shared.released = true;
-            shared.device.write(&RELEASE)
+            shared.releasing = true;
+            shared.device.write(&RELEASE)?;
+            shared.last_sent = Some(RELEASE);
+            Ok(())
         })
     }
 
@@ -62,7 +66,7 @@ impl<D: Device> Connection for Usb<D> {
     fn send(&mut self, _at: Duration, frame: ControllerFrame) -> io::Result<()> {
         let report = usb::report(&frame);
         self.with(|shared| {
-            if shared.released || shared.last_sent == Some(report) {
+            if shared.releasing || shared.last_sent == Some(report) {
                 return Ok(());
             }
             shared.device.write(&report)?;

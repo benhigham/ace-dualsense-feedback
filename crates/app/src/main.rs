@@ -78,7 +78,7 @@ fn main() -> ExitCode {
                 Ok(recording) => recording,
                 Err(error) => return cannot_play(&path, &error),
             };
-            let (connection, release) = match connect(to) {
+            let (connection, release_on_drop) = match connect(to) {
                 Ok(connected) => connected,
                 Err(error) => {
                     eprintln!("Can't use --to usb: {error}");
@@ -92,7 +92,7 @@ fn main() -> ExitCode {
                 Err(error) => cannot_play(&path, &error),
             };
             match speed {
-                Speed::Real => with_window(move |watcher| play(Some(&watcher)), release),
+                Speed::Real => with_window(move |watcher| play(Some(&watcher)), release_on_drop),
                 Speed::Max => play(None),
             }
         }
@@ -105,12 +105,12 @@ fn cannot_play(path: &Path, error: &io::Error) -> ExitCode {
 }
 
 /// The connection that a recording is played into.
-enum Output {
+enum PlaybackConnection {
     Capture(Capture),
     Usb(Usb<DualSense>),
 }
 
-impl Connection for Output {
+impl Connection for PlaybackConnection {
     fn send(&mut self, at: Duration, frame: ControllerFrame) -> io::Result<()> {
         match self {
             Self::Capture(capture) => capture.send(at, frame),
@@ -120,10 +120,13 @@ impl Connection for Output {
 }
 
 /// Opens the connection. The controller, if there is one, is released when the second value is
-/// dropped, even by a panic, or when Ctrl+C or closing the terminal ends the app.
-fn connect(to: To) -> io::Result<(Output, Release)> {
+/// dropped, which most panics do too, or when Ctrl+C or closing the terminal ends the app.
+fn connect(to: To) -> io::Result<(PlaybackConnection, ReleaseOnDrop)> {
     match to {
-        To::Capture => Ok((Output::Capture(Capture::default()), Release(None))),
+        To::Capture => Ok((
+            PlaybackConnection::Capture(Capture::default()),
+            ReleaseOnDrop(None),
+        )),
         To::Usb => {
             let usb = Usb::new(DualSense::find()?);
             #[cfg(windows)]
@@ -131,15 +134,18 @@ fn connect(to: To) -> io::Result<(Output, Release)> {
                 let usb = usb.clone();
                 move || release(&usb)
             })?;
-            Ok((Output::Usb(usb.clone()), Release(Some(usb))))
+            Ok((
+                PlaybackConnection::Usb(usb.clone()),
+                ReleaseOnDrop(Some(usb)),
+            ))
         }
     }
 }
 
 /// Releases the controller when it's dropped.
-struct Release(Option<Usb<DualSense>>);
+struct ReleaseOnDrop(Option<Usb<DualSense>>);
 
-impl Drop for Release {
+impl Drop for ReleaseOnDrop {
     fn drop(&mut self) {
         if let Some(usb) = &self.0 {
             release(usb);
@@ -202,7 +208,7 @@ impl<T: Send + 'static> Follower<T> {
 /// returns, once the controller has been released and any recording has been saved.
 fn with_window(
     follow: impl FnOnce(Watcher) -> ExitCode + Send + 'static,
-    release: Release,
+    release_on_drop: ReleaseOnDrop,
 ) -> ExitCode {
     let Follower {
         thread,
@@ -220,7 +226,7 @@ fn with_window(
         Ok(Closed::StatusesEnded) | Err(_) => thread.join().unwrap_or(ExitCode::FAILURE),
     };
     // Saving can take a while, and the trigger shouldn't stay stiff for that long.
-    drop(release);
+    drop(release_on_drop);
     recorder.finish_saving();
     ending
 }
@@ -352,7 +358,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
 fn play_recording(
     recording: Recording,
     speed: Speed,
-    mut connection: Output,
+    mut connection: PlaybackConnection,
     watcher: Option<&Watcher>,
 ) -> io::Result<()> {
     let mut report = Report::default();
@@ -365,10 +371,10 @@ fn play_recording(
     })?;
     let end = seconds(played.lasted);
     match connection {
-        Output::Capture(capture) => {
+        PlaybackConnection::Capture(capture) => {
             println!("{end}  End, {} frames captured", capture.frames.len())
         }
-        Output::Usb(_) => println!("{end}  End"),
+        PlaybackConnection::Usb(_) => println!("{end}  End"),
     }
     if played.ending == Ending::CutOff {
         eprintln!(
