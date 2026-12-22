@@ -161,7 +161,7 @@ The state when **ACE** says it's live but its **telemetry** isn't fresh, mostly 
 _Avoid_: Unpausing, blending
 
 **Idle**:
-The state whenever the player isn't **Driving** or **Resuming**: paused, in a menu, watching a **replay**, or with **ACE** closed or hung. No **effects** run, unless the player is testing one or playing a **scenario**.
+The state whenever the player isn't **Driving** or **Resuming**: paused, in a menu, watching a **replay**, or with **ACE** closed or hung. **Resistance** eases off as it starts, and no **effects** run, unless the player is testing one or playing a **scenario**.
 _Avoid_: Not driving, stopped, paused
 
 **Unrecognised telemetry**:

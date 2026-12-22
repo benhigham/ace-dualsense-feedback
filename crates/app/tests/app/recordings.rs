@@ -10,10 +10,10 @@ use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
 use ace_dualsense_feedback::usb::Usb;
 use feedback_core::State::{self, Driving, Idle, Resuming};
 use feedback_core::usb::RELEASE;
-use feedback_core::{ControllerFrame, Resistance, Trigger};
+use feedback_core::{Colour, ControllerFrame, Resistance, Rumble, Trigger};
 
 use crate::recorder::{empty_folder, record, recorder, save};
-use crate::usb::FakeDevice;
+use crate::usb::{FakeDevice, check_smooth};
 use crate::window::headline;
 use crate::{play_all, states};
 
@@ -36,33 +36,81 @@ fn recording(name: &str) -> PathBuf {
     path
 }
 
-/// Checks that the brake trigger has its resistance in every frame while Driving or Resuming, and
-/// that everything else is off.
+/// How long resistance takes to ease in or off.
+const EASE: Duration = Duration::from_millis(300);
+
+/// Balanced's resistance, on both triggers.
+const FULL: ControllerFrame = ControllerFrame {
+    brake_trigger: Trigger::Resistance(Resistance {
+        initial: 35,
+        at_wall: 75,
+        end: 100,
+        wall: 85,
+    }),
+    throttle_trigger: Trigger::Resistance(Resistance {
+        initial: 20,
+        at_wall: 45,
+        end: 60,
+        wall: 90,
+    }),
+    lightbar: Colour {
+        red: 0,
+        green: 0,
+        blue: 0,
+    },
+    rumble: Rumble { heavy: 0, light: 0 },
+};
+
+/// The force of each trigger when it's fully pressed, brake then throttle, in percent.
+fn full_press_forces(frame: &ControllerFrame) -> [u8; 2] {
+    [frame.brake_trigger, frame.throttle_trigger].map(|trigger| match trigger {
+        Trigger::Off => 0,
+        Trigger::Resistance(resistance) => resistance.end,
+    })
+}
+
+/// Checks that both triggers ease in when the state stops being Idle, are then held through
+/// Driving and Resuming, and ease off when it's Idle again, with everything else off.
 fn check_frames(capture: &Capture, states: &[(u128, State)]) {
     let mut states = states.iter().peekable();
-    let mut state = Idle;
+    let mut idle = true;
+    let mut idle_changed = Duration::ZERO;
+    let mut last = ControllerFrame::default();
     for (at, frame) in &capture.frames {
-        if let Some((_, next)) = states.next_if(|(changed, _)| *changed <= at.as_millis()) {
-            state = *next;
+        if let Some((_, next)) = states.next_if(|(changed, _)| *changed <= at.as_millis())
+            && idle != (*next == Idle)
+        {
+            idle = !idle;
+            idle_changed = *at;
         }
-        let expected = ControllerFrame {
-            brake_trigger: match state {
-                Driving | Resuming => Trigger::Resistance(Resistance {
-                    initial: 35,
-                    at_wall: 75,
-                    end: 100,
-                    wall: 85,
-                }),
-                Idle => Trigger::Off,
-            },
-            ..ControllerFrame::default()
-        };
-        assert_eq!(*frame, expected, "{state:?} at {at:?}");
+        for (before, after) in full_press_forces(&last)
+            .into_iter()
+            .zip(full_press_forces(frame))
+        {
+            let (from, to) = if idle {
+                (after, before)
+            } else {
+                (before, after)
+            };
+            // Easing takes 1.3% a step for the brake.
+            assert!(
+                (from..=from + 2).contains(&to),
+                "{before} to {after} at {at:?}"
+            );
+        }
+        if *at - idle_changed >= EASE {
+            let settled = if idle {
+                ControllerFrame::default()
+            } else {
+                FULL
+            };
+            assert_eq!(*frame, settled, "at {at:?}");
+        }
+        last = *frame;
     }
 }
 
-/// Checks that a controller would get one report for each change and then a release, and no trigger
-/// modes other than off and resistance.
+/// Checks that a controller would get a report only when a strength changes, and then a release.
 fn check_reports(capture: &Capture) {
     let device = FakeDevice::default();
     let mut usb = Usb::new(device.clone());
@@ -71,17 +119,10 @@ fn check_reports(capture: &Capture) {
     }
     usb.release().unwrap();
 
-    let changes = capture
-        .frames
-        .windows(2)
-        .filter(|pair| pair[0].1 != pair[1].1);
-    let reports = device.reports();
-    assert_eq!(reports.len(), 1 + changes.count() + 1);
-    assert_eq!(reports.last(), Some(&RELEASE));
-    for report in reports {
-        assert_eq!(report[11], 0x05);
-        assert!([0x05, 0x21].contains(&report[22]), "{report:02X?}");
-    }
+    assert_eq!(device.reports().last(), Some(&RELEASE));
+    let mut strengths = device.strengths();
+    strengths.pop();
+    check_smooth(&strengths);
 }
 
 /// Plays a recording, and checks what the controller would do, that the telemetry passes every
@@ -248,6 +289,14 @@ fn no_resume_is_driving_before_its_values_are_back() {
     check_resumes("amg-pause-20261214-183822", 1);
     check_resumes("amg-slide-20261214-180506", 1);
     check_resumes("pilot-20261214-155421", 2);
+}
+
+#[test]
+fn a_replay_never_has_any_resistance() {
+    let (_, capture, _) = play_all(&recording("amg-replay-20261214-184416"));
+    for (at, frame) in &capture.frames {
+        assert_eq!(*frame, ControllerFrame::default(), "at {at:?}");
+    }
 }
 
 #[test]

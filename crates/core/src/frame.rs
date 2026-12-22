@@ -44,6 +44,17 @@ impl Resistance {
             at_wall + (end - at_wall) * (travel - wall) / (1.0 - wall)
         }
     }
+
+    /// The same curve with a share of its force, from 0 to 1. The wall stays where it is.
+    pub(crate) fn scaled(self, share: f32) -> Self {
+        let scale = |force: u8| (f32::from(force) * share).round() as u8;
+        Self {
+            initial: scale(self.initial),
+            at_wall: scale(self.at_wall),
+            end: scale(self.end),
+            wall: self.wall,
+        }
+    }
 }
 
 /// The lightbar's colour. Black is off.

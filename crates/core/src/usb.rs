@@ -65,7 +65,7 @@ impl TriggerEffect {
     pub const OFF: Self = Self([MODE_OFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
     /// Resistance that the controller holds by itself, with a strength from 0 to 8 for each tenth
-    /// of the travel.
+    /// of the travel. Without any strength it's `OFF`.
     pub fn zones(strengths: [u8; 10]) -> Self {
         let mut active = 0_u16;
         let mut packed = 0_u32;
@@ -74,6 +74,9 @@ impl TriggerEffect {
                 active |= 1 << zone;
                 packed |= u32::from(strength.min(8) - 1) << (3 * zone);
             }
+        }
+        if active == 0 {
+            return Self::OFF;
         }
         let mut effect = [0; 11];
         effect[0] = MODE_ZONES;
