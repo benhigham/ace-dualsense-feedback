@@ -96,6 +96,14 @@ _Avoid_: Redline, limiter
 The engine cutting power at the redline, so rpm bounces just under `currentMaxRpm`, many times a second. Each drop is an **engine cut**. The app finds it from rpm, never from ACE's limiter flag, which comes on 300 rpm early.
 _Avoid_: Rev limiter flag (ACE's field), redline (the rpm itself)
 
+**Wheel lock**:
+A wheel turning much slower than the car is moving under braking, up to stopping completely. It can happen in any car, with or without ABS, and is felt on the **brake trigger**.
+_Avoid_: Lock-up, skid, ABS (the **aid** that prevents it)
+
+**Wheelspin**:
+A wheel turning much faster than the car is moving on the throttle, including from a standstill. It can happen in any car, with or without TC, and is felt on the **throttle trigger**.
+_Avoid_: Traction loss, burnout, TC (the **aid** that limits it)
+
 **Engine build**:
 The quiet grip **effect** that starts at high revs and grows towards the redline, so the driver feels a gear change coming before the **shift lights** and the **limiter** make it urgent.
 _Avoid_: Engine layer, engine hum, engine note
