@@ -71,13 +71,17 @@ fn full_press_forces(frame: &ControllerFrame) -> [Option<u8>; 2] {
     })
 }
 
+/// Indexes of the triggers.
+const BRAKE: usize = 0;
+const THROTTLE: usize = 1;
+
 /// How long an event can be felt for after leaving Driving, with a step to spare: wheel lock on the
 /// brake trigger, and TC on the throttle trigger, with its hold.
 const RELEASES: [Duration; 2] = [Duration::from_millis(139), Duration::from_millis(164)];
 
 /// Checks that both triggers ease in when the state stops being Idle, are then held through
-/// Driving and Resuming, and ease off when it's Idle again, with everything else off. Events can also
-/// pulse either of them, but only while Driving or just after.
+/// Driving and Resuming, and ease off when it's Idle again, with everything else off. An event can
+/// also make either of them pulse, but only while Driving or just after.
 fn check_frames(capture: &Capture, states: &[(u128, State)]) {
     let mut states = states.iter().peekable();
     let mut idle = true;
@@ -128,10 +132,10 @@ fn check_frames(capture: &Capture, states: &[(u128, State)]) {
             } else {
                 FULL
             };
-            if pulsing[0] {
+            if pulsing[BRAKE] {
                 settled.brake_trigger = frame.brake_trigger;
             }
-            if pulsing[1] {
+            if pulsing[THROTTLE] {
                 settled.throttle_trigger = frame.throttle_trigger;
             }
             assert_eq!(*frame, settled, "at {at:?}");
@@ -140,7 +144,7 @@ fn check_frames(capture: &Capture, states: &[(u128, State)]) {
     }
 }
 
-/// Checks that a controller would get a report only when a strength changes or while an event pulses, and
+/// Checks that a controller would get a report only when a strength changes or while a trigger pulses, and
 /// then a release.
 fn check_reports(capture: &Capture) {
     let device = FakeDevice::default();
@@ -401,6 +405,7 @@ fn a_drive_recorded_again_has_the_same_states() {
 }
 
 /// What a physics page says about the events, with slips as they are in a forward gear.
+/// It's worked out here again, so that the core isn't checked against itself.
 #[derive(Clone, Copy)]
 struct Physics {
     abs: bool,
@@ -543,7 +548,7 @@ fn tc_is_felt_without_a_break_while_its_gaps_are_under_100_ms() {
     assert!(on > 250 && gaps > 10, "{on} steps on, {gaps} gaps");
 }
 
-/// Whether the wheels really spin, as the issue sets it out.
+/// Whether the wheels really spin, as issue #69 sets it out.
 fn wheels_spin(physics: &Physics) -> bool {
     physics.on_throttle && physics.highest_slip > 0.2 && physics.highest_slip * physics.speed >= 1.0
 }
@@ -551,12 +556,9 @@ fn wheels_spin(physics: &Physics) -> bool {
 #[test]
 fn without_tc_only_wheelspin_is_felt() {
     let steps = steps("amg-tc-off-20261214-162708");
+    assert!(steps.iter().all(|step| !step.physics.tc));
     for start in starts(&steps, |step| step.throttle_pulses) {
-        assert!(
-            !start.physics.tc && wheels_spin(&start.physics),
-            "at {} s",
-            start.at
-        );
+        assert!(wheels_spin(&start.physics), "at {} s", start.at);
     }
 }
 

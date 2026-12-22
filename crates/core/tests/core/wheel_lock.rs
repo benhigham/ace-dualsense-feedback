@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::ace::{Ace, FULL};
+use crate::ace::{Ace, FULL, count_beats, settled_forces};
 
 /// Braking with the brake trigger 60% pressed, where its resistance is 161 out of 255.
 fn braking(slip: f32) -> Ace {
@@ -11,17 +11,6 @@ fn braking(slip: f32) -> Ace {
     ace.set_braking(0.8, false);
     ace.set_slips([-0.05, slip, 0.0, -0.1]);
     ace
-}
-
-/// Each force over a second of an event that has settled, or `None` for held resistance.
-fn forces(ace: &mut Ace) -> BTreeSet<Option<u8>> {
-    ace.run(200);
-    (0..250)
-        .map(|_| {
-            ace.run(4);
-            ace.brake_force()
-        })
-        .collect()
 }
 
 #[test]
@@ -33,7 +22,11 @@ fn it_grows_from_30_percent_slip_to_80() {
         (-0.8, BTreeSet::from([Some(24), Some(204)])),
         (-1.0, BTreeSet::from([Some(24), Some(204)])),
     ] {
-        assert_eq!(forces(&mut braking(slip)), expected, "at {slip}");
+        assert_eq!(
+            settled_forces(&mut braking(slip), Ace::brake_force),
+            expected,
+            "at {slip}"
+        );
     }
 }
 
@@ -53,16 +46,12 @@ fn any_wheel_counts() {
 fn it_beats_8_times_a_second_and_pushes_back_for_40_percent_of_each() {
     let mut ace = braking(-1.0);
     ace.run(200);
-    let pushing_back: Vec<_> = (0..2500)
-        .map(|_| {
-            ace.run(4);
-            ace.brake_force() == Some(204)
-        })
-        .collect();
-    let beats = pushing_back.windows(2).filter(|pair| !pair[0] && pair[1]);
-    assert_eq!(beats.count(), 80);
-    let share = pushing_back.iter().filter(|&&pushing| pushing).count();
-    assert!((980..=1020).contains(&share), "{share} of 2500");
+    let (beats, pushing_back) = count_beats(&mut ace, Ace::brake_force, 204);
+    assert_eq!(beats, 80);
+    assert!(
+        (980..=1020).contains(&pushing_back),
+        "{pushing_back} of 2500"
+    );
 }
 
 #[test]
@@ -104,13 +93,17 @@ fn it_fades_out_between_20_and_10_kmh() {
     for (kmh, letting_go) in [(21.0, 24), (20.0, 24), (15.0, 93)] {
         let mut ace = braking(-1.0);
         ace.set_speed_kmh(kmh);
-        let forces = forces(&mut ace);
+        let forces = settled_forces(&mut ace, Ace::brake_force);
         assert_eq!(forces.first(), Some(&Some(letting_go)), "at {kmh} km/h");
     }
     for kmh in [10.0, 5.0, 0.0] {
         let mut ace = braking(-1.0);
         ace.set_speed_kmh(kmh);
-        assert_eq!(forces(&mut ace), BTreeSet::from([None]), "at {kmh} km/h");
+        assert_eq!(
+            settled_forces(&mut ace, Ace::brake_force),
+            BTreeSet::from([None]),
+            "at {kmh} km/h"
+        );
     }
 }
 

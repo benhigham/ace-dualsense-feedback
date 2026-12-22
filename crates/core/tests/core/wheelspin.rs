@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::ace::{Ace, FULL};
+use crate::ace::{Ace, FULL, count_beats, settled_forces};
 
 /// On the throttle with the throttle trigger 60% pressed, where its resistance is 93 out of 255.
 fn on_throttle(slip: f32) -> Ace {
@@ -19,17 +19,6 @@ fn felt(mut ace: Ace) -> bool {
     ace.throttle_force().is_some()
 }
 
-/// Each force over a second once it has settled, or `None` for held resistance.
-fn forces(ace: &mut Ace) -> BTreeSet<Option<u8>> {
-    ace.run(200);
-    (0..250)
-        .map(|_| {
-            ace.run(4);
-            ace.throttle_force()
-        })
-        .collect()
-}
-
 #[test]
 fn it_grows_from_20_percent_slip_to_60() {
     for (slip, expected) in [
@@ -39,7 +28,11 @@ fn it_grows_from_20_percent_slip_to_60() {
         (0.6, BTreeSet::from([Some(28), Some(153)])),
         (8.0, BTreeSet::from([Some(28), Some(153)])),
     ] {
-        assert_eq!(forces(&mut on_throttle(slip)), expected, "at {slip}");
+        assert_eq!(
+            settled_forces(&mut on_throttle(slip), Ace::throttle_force),
+            expected,
+            "at {slip}"
+        );
     }
 }
 
@@ -58,16 +51,12 @@ fn any_wheel_counts() {
 fn it_beats_20_times_a_second_and_pushes_back_for_40_percent_of_each() {
     let mut ace = on_throttle(1.0);
     ace.run(220);
-    let pushing_back: Vec<_> = (0..2500)
-        .map(|_| {
-            ace.run(4);
-            ace.throttle_force() == Some(153)
-        })
-        .collect();
-    let beats = pushing_back.windows(2).filter(|pair| !pair[0] && pair[1]);
-    assert_eq!(beats.count(), 200);
-    let share = pushing_back.iter().filter(|&&pushing| pushing).count();
-    assert!((980..=1020).contains(&share), "{share} of 2500");
+    let (beats, pushing_back) = count_beats(&mut ace, Ace::throttle_force, 153);
+    assert_eq!(beats, 200);
+    assert!(
+        (980..=1020).contains(&pushing_back),
+        "{pushing_back} of 2500"
+    );
 }
 
 #[test]

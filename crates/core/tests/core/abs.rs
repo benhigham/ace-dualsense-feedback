@@ -6,7 +6,7 @@ use std::time::Duration;
 use feedback_core::State::{Driving, Idle, Resuming};
 use feedback_core::{Trigger, TriggerPositions};
 
-use crate::ace::{ABS_RELEASE, Ace, FULL, LIVE, PAUSED};
+use crate::ace::{ABS_RELEASE, Ace, FULL, LIVE, PAUSED, count_beats};
 
 /// Balanced's forces with the brake trigger 60% pressed: letting go, then pushing back.
 const AT_60: [u8; 2] = [32, 204];
@@ -15,10 +15,7 @@ const RESISTANCE_AT_60: u8 = 161;
 
 /// The force the brake trigger is told to push back with, out of 255.
 fn force(ace: &Ace) -> u8 {
-    match ace.frame.brake_trigger {
-        Trigger::Force(force) => force,
-        other => panic!("{other:?} at {:?}", ace.now),
-    }
+    (ace.brake_force()).unwrap_or_else(|| panic!("{:?} at {:?}", ace.frame, ace.now))
 }
 
 /// ABS that has faded all the way in, with the brake trigger at a position.
@@ -62,16 +59,12 @@ fn the_forces_match_the_prototypes_at_each_trigger_position() {
 #[test]
 fn it_beats_16_times_a_second_and_pushes_back_for_40_percent_of_each() {
     let mut ace = full_abs(0.6);
-    let pushing_back: Vec<_> = (0..2500)
-        .map(|_| {
-            ace.run(4);
-            force(&ace) == AT_60[1]
-        })
-        .collect();
-    let beats = pushing_back.windows(2).filter(|pair| !pair[0] && pair[1]);
-    assert_eq!(beats.count(), 160);
-    let share = pushing_back.iter().filter(|&&pushing| pushing).count();
-    assert!((980..=1020).contains(&share), "{share} of 2500");
+    let (beats, pushing_back) = count_beats(&mut ace, Ace::brake_force, AT_60[1]);
+    assert_eq!(beats, 160);
+    assert!(
+        (980..=1020).contains(&pushing_back),
+        "{pushing_back} of 2500"
+    );
 }
 
 #[test]

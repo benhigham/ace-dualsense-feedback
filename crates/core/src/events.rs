@@ -28,8 +28,8 @@ pub(crate) struct Events {
 impl Events {
     /// The events in one physics frame. Any wheel counts, because ACE doesn't say which are driven.
     pub(crate) fn of(values: &Values) -> Self {
-        let braking = share(values.brake > BRAKING);
-        let on_throttle = share(values.gas > ON_THROTTLE);
+        let braking = one_if(values.brake > BRAKING);
+        let on_throttle = one_if(values.gas > ON_THROTTLE);
         // Slip has the opposite sign in reverse: a locked wheel reads 1 instead of -1.
         let forwards = if values.gear == REVERSE { -1.0 } else { 1.0 };
         let slips = values.slip_ratio.map(|slip| slip * forwards);
@@ -39,20 +39,21 @@ impl Events {
         // ACE doesn't give the tyre's radius, so the wheel's own speed can't be worked out.
         let wheel_faster_by = highest_slip * speed_kmh / 3.6;
         Self {
-            abs: share(values.abs > 0.0) * braking,
+            abs: one_if(values.abs > 0.0) * braking,
             wheel_lock: ramp(-lowest_slip, WHEEL_LOCK_SLIP)
                 * smooth(ramp(speed_kmh, WHEEL_LOCK_SPEED))
                 * braking,
-            tc: share(values.tc > 0.0) * on_throttle,
+            tc: one_if(values.tc > 0.0) * on_throttle,
             wheelspin: ramp(highest_slip, WHEELSPIN_SLIP)
-                * share(wheel_faster_by >= WHEELSPIN_FASTER_BY)
+                * one_if(wheel_faster_by >= WHEELSPIN_FASTER_BY)
                 * on_throttle,
         }
     }
 }
 
-fn share(whole: bool) -> f32 {
-    f32::from(u8::from(whole))
+/// 1 if the condition is met, otherwise 0.
+fn one_if(condition: bool) -> f32 {
+    f32::from(u8::from(condition))
 }
 
 /// How far a value is from the first number to the second, from 0 to 1.

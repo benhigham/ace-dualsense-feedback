@@ -3,6 +3,7 @@
 //! Its pages hold plausible values for a car driving along at 30 m/s in fourth gear, at the offsets
 //! from the telemetry research. Tests change single values to make them fail a check.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -287,6 +288,34 @@ impl Ace {
         states.dedup();
         states
     }
+}
+
+/// Counts the beats over the next 10 s of an event, and the steps out of 2500 that push back with
+/// `pushing_back`. Start partway through a beat, so that none is cut in two.
+pub fn count_beats(
+    ace: &mut Ace,
+    force: impl Fn(&Ace) -> Option<u8>,
+    pushing_back: u8,
+) -> (usize, usize) {
+    let steps: Vec<_> = (0..2500)
+        .map(|_| {
+            ace.run(4);
+            force(ace) == Some(pushing_back)
+        })
+        .collect();
+    let beats = steps.windows(2).filter(|pair| !pair[0] && pair[1]).count();
+    (beats, steps.into_iter().filter(|&pushing| pushing).count())
+}
+
+/// Each force over a second of an event that has settled, or `None` for held resistance.
+pub fn settled_forces(ace: &mut Ace, force: impl Fn(&Ace) -> Option<u8>) -> BTreeSet<Option<u8>> {
+    ace.run(200);
+    (0..250)
+        .map(|_| {
+            ace.run(4);
+            force(ace)
+        })
+        .collect()
 }
 
 fn force(trigger: Trigger) -> Option<u8> {

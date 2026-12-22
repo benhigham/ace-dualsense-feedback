@@ -82,7 +82,7 @@ impl PulsingEvent {
     }
 
     /// What a trigger at `position` does with whichever of its events is felt the most, given what it
-    /// would do without any. In a tie the last one wins, so put warnings after the car's aids.
+    /// would do without any. In a tie the last one wins, so put the event that matters more after the other.
     pub(crate) fn strongest(
         events: &[(&Self, &Pulse)],
         without: Trigger,

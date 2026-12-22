@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use feedback_core::State::{Driving, Resuming};
 
-use crate::ace::{Ace, FULL, TC_RELEASE};
+use crate::ace::{Ace, FULL, TC_RELEASE, count_beats, settled_forces};
 
 /// On the throttle with TC working and the throttle trigger 60% pressed, where its resistance is 93
 /// out of 255.
@@ -22,22 +22,15 @@ const FORCES: [u8; 2] = [37, 140];
 #[test]
 fn it_beats_25_times_a_second_and_pushes_back_for_half_of_each() {
     let mut ace = tc();
-    ace.run(100);
-    let forces: Vec<_> = (0..2500)
-        .map(|_| {
-            ace.run(4);
-            ace.throttle_force().unwrap()
-        })
-        .collect();
-    let every_force: BTreeSet<_> = forces.iter().copied().collect();
-    assert_eq!(every_force, BTreeSet::from(FORCES));
-    let beats = forces.windows(2).filter(|pair| pair[0] < pair[1]);
-    assert_eq!(beats.count(), 250);
-    let pushing_back = forces.iter().filter(|&&force| force == FORCES[1]).count();
+    ace.run(108);
+    let (beats, pushing_back) = count_beats(&mut ace, Ace::throttle_force, FORCES[1]);
+    assert_eq!(beats, 250);
     assert!(
         (1230..=1270).contains(&pushing_back),
         "{pushing_back} of 2500"
     );
+    let forces = settled_forces(&mut ace, Ace::throttle_force);
+    assert_eq!(forces, BTreeSet::from(FORCES.map(Some)));
 }
 
 #[test]
