@@ -173,6 +173,7 @@ fn check_timeline(name: &str, expected: &[(f64, State)]) {
     let changes = states(&changes);
     check_frames(&capture, &changes);
     check_reports(&capture);
+    check_throttle_pulses(&steps_of(name, &capture));
 
     let end = capture.frames.last().unwrap().0.as_millis();
     let changes: Vec<_> = changes
@@ -412,16 +413,21 @@ struct Physics {
     tc: bool,
     braking: bool,
     on_throttle: bool,
+    /// ACE's own throttle value, which stands in for the trigger's position in playback.
+    throttle: f32,
     /// In m/s.
     speed: f32,
     lowest_slip: f32,
     highest_slip: f32,
+    /// How far the rpm is below `currentMaxRpm`, unless that reads 0.
+    below_redline: Option<i32>,
 }
 
 impl Physics {
     fn read(page: &[u8]) -> Self {
         let float =
             |offset: usize| f32::from_le_bytes(page[offset..offset + 4].try_into().unwrap());
+        let int = |offset: usize| i32::from_le_bytes(page[offset..offset + 4].try_into().unwrap());
         let reverse = page[16..20] == [0; 4];
         let slips = [640, 644, 648, 652].map(|at| if reverse { -float(at) } else { float(at) });
         Self {
@@ -429,10 +435,17 @@ impl Physics {
             tc: float(204) > 0.0,
             braking: float(8) > 0.02,
             on_throttle: float(4) > 0.02,
+            throttle: float(4),
             speed: float(28) / 3.6,
             lowest_slip: slips.into_iter().fold(0.0, f32::min),
             highest_slip: slips.into_iter().fold(0.0, f32::max),
+            below_redline: (int(588) > 0).then(|| int(588) - int(20)),
         }
+    }
+
+    /// Whether the engine of a petrol car is cutting, on the throttle or not.
+    fn engine_cut(&self) -> bool {
+        self.below_redline.is_some_and(|below| below <= 30)
     }
 }
 
@@ -440,29 +453,51 @@ impl Physics {
 struct Step {
     at: f64,
     physics: Physics,
+    /// From the graphics page.
+    electric: bool,
     brake_pulses: bool,
     throttle_pulses: bool,
+    /// The throttle trigger's force, less its resistance at the same position, out of 255.
+    throttle_change: f32,
+}
+
+impl Step {
+    /// Whether the throttle trigger pushes back harder than its resistance. A smaller change than
+    /// this is only the force being rounded to a whole number.
+    fn throttle_pushes(&self) -> bool {
+        self.throttle_change > 0.5
+    }
 }
 
 /// Every step of a recording from when it has a physics page.
 fn steps(name: &str) -> Vec<Step> {
-    let path = recording(name);
-    let (_, capture, _) = play_all(&path);
-    let mut records = Recording::open(&path).unwrap();
+    steps_of(name, &play_all(&recording(name)).1)
+}
+
+/// As for `steps`, for a recording that has already been played.
+fn steps_of(name: &str, capture: &Capture) -> Vec<Step> {
+    let mut records = Recording::open(&recording(name)).unwrap();
     let mut next = records.next_record().unwrap();
     let mut physics = None;
+    let mut electric = false;
     let mut steps = Vec::new();
     for (at, frame) in &capture.frames {
         while let Some(record) = next.take_if(|record| record.at <= *at) {
-            if let Content::Page(PageKind::Physics, page) = record.content {
-                physics = Some(Physics::read(&page));
+            match record.content {
+                Content::Page(PageKind::Physics, page) => physics = Some(Physics::read(&page)),
+                Content::Page(PageKind::Graphics, page) => electric = page[2416] == 1,
+                _ => {}
             }
             next = records.next_record().unwrap();
         }
         if let Some(physics) = physics {
+            let position = physics.throttle;
+            let resistance = FULL.throttle_trigger.force_at(position);
             steps.push(Step {
                 at: at.as_secs_f64(),
                 physics,
+                electric,
+                throttle_change: (frame.throttle_trigger.force_at(position) - resistance) * 255.0,
                 brake_pulses: matches!(frame.brake_trigger, Trigger::Force(_)),
                 throttle_pulses: matches!(frame.throttle_trigger, Trigger::Force(_)),
             });
@@ -554,17 +589,28 @@ fn wheels_spin(physics: &Physics) -> bool {
 }
 
 #[test]
-fn without_tc_only_wheelspin_is_felt() {
+fn without_tc_only_wheelspin_and_the_limiter_are_felt() {
     let steps = steps("amg-tc-off-20261214-162708");
     assert!(steps.iter().all(|step| !step.physics.tc));
     for start in starts(&steps, |step| step.throttle_pulses) {
-        assert!(wheels_spin(&start.physics), "at {} s", start.at);
+        let physics = &start.physics;
+        assert!(
+            wheels_spin(physics) || physics.engine_cut(),
+            "at {} s",
+            start.at
+        );
     }
 }
 
-/// Checks that wheelspin is felt before the car's first launch gets to 0.5 m/s.
+/// Checks that wheelspin is felt before the car's first launch gets to 0.5 m/s. The limiter can be
+/// felt before that, but it always lets go when the engine isn't cutting, and wheelspin starts by
+/// pushing back. At full throttle, that's no harder than the resistance.
 fn check_launch(steps: &[Step]) {
-    let start = starts(steps, |step| step.throttle_pulses)[0];
+    let start = (steps.iter())
+        .find(|step| {
+            step.throttle_pulses && step.throttle_change > -0.5 && !step.physics.engine_cut()
+        })
+        .unwrap();
     assert!(wheels_spin(&start.physics), "at {} s", start.at);
     let launch = steps.iter().find(|step| step.physics.speed >= 0.5).unwrap();
     assert!(
@@ -608,4 +654,143 @@ fn wheelspin_is_felt_in_the_electric_juniors_first_launch_but_not_its_clean_one(
     let steps = steps("junior-20261214-192239");
     check_launch(&steps);
     check_quiet(&steps, 105.0, 0.49);
+}
+
+/// When each thing that can pulse the throttle trigger last happened, in seconds.
+struct Lasts {
+    tc: f64,
+    wheelspin: f64,
+    on_throttle: f64,
+    engine_cut: f64,
+}
+
+impl Lasts {
+    const NEVER: Self = Self {
+        tc: f64::NEG_INFINITY,
+        wheelspin: f64::NEG_INFINITY,
+        on_throttle: f64::NEG_INFINITY,
+        engine_cut: f64::NEG_INFINITY,
+    };
+
+    fn update(&mut self, step: &Step) {
+        let physics = &step.physics;
+        for (happening, last) in [
+            (physics.tc && physics.on_throttle, &mut self.tc),
+            (wheels_spin(physics), &mut self.wheelspin),
+            (physics.on_throttle, &mut self.on_throttle),
+            (
+                physics.engine_cut() && physics.on_throttle && !step.electric,
+                &mut self.engine_cut,
+            ),
+        ] {
+            if happening {
+                *last = step.at;
+            }
+        }
+    }
+
+    /// Whether TC or wheelspin can still be felt, with a step to notice that it stopped and one to
+    /// spare.
+    fn traction(&self, at: f64) -> bool {
+        at - self.tc < 0.17 || at - self.wheelspin < 0.11
+    }
+}
+
+/// Checks that whenever the throttle trigger pulses, either TC or wheelspin explains it, or the
+/// engine cut on the throttle in the last 150 ms, apart from the 100 ms that it fades out for. Off
+/// the throttle, the limiter never pushes back.
+fn check_throttle_pulses(steps: &[Step]) {
+    let mut lasts = Lasts::NEVER;
+    for step in steps {
+        lasts.update(step);
+        let limiter = step.at - lasts.engine_cut < 0.255 && step.at - lasts.on_throttle < 0.11;
+        assert!(
+            !step.throttle_pulses || lasts.traction(step.at) || limiter,
+            "at {} s",
+            step.at
+        );
+        assert!(
+            !step.throttle_pushes() || lasts.traction(step.at) || step.physics.on_throttle,
+            "off the throttle at {} s",
+            step.at
+        );
+    }
+}
+
+/// Checks that the throttle trigger pushes back during each engine cut, and lets go in between, for
+/// as long as only the limiter can have it.
+fn check_cuts(name: &str) {
+    let steps = steps(name);
+    let mut lasts = Lasts::NEVER;
+    let mut cuts = 0;
+    let mut was_cutting = false;
+    let mut was_on_throttle = false;
+    for step in &steps {
+        let active = step.at - lasts.engine_cut < 0.15 && step.physics.on_throttle;
+        lasts.update(step);
+        // The step that notices the first cut, or the throttle, hasn't started to fade in.
+        let judged = active && was_on_throttle && !lasts.traction(step.at);
+        let cutting = judged && step.physics.engine_cut();
+        if judged {
+            assert_eq!(step.throttle_pushes(), cutting, "at {} s", step.at);
+        }
+        cuts += usize::from(cutting && !was_cutting);
+        was_cutting = cutting;
+        was_on_throttle = step.physics.on_throttle;
+    }
+    assert!(cuts > 100, "only {cuts}");
+}
+
+#[test]
+fn each_engine_cut_pushes_back_once_in_the_i30n_with_aids_off() {
+    check_cuts("i30n-20261214-185843");
+}
+
+#[test]
+fn each_engine_cut_pushes_back_once_in_the_i30n_with_aids_on() {
+    check_cuts("i30n-20261214-200027");
+}
+
+#[test]
+fn each_engine_cut_pushes_back_once_in_the_rs3() {
+    check_cuts("rs3-20261214-190948");
+}
+
+#[test]
+fn each_engine_cut_pushes_back_once_in_the_caterham() {
+    check_cuts("caterham-20261214-193337");
+}
+
+#[test]
+fn each_engine_cut_pushes_back_once_in_the_amg() {
+    check_cuts("amg-gears-20261214-182227");
+}
+
+#[test]
+fn the_rs3_keeps_its_resistance_while_it_holds_just_below_the_redline() {
+    let steps = steps("rs3-20261214-190948");
+    let holding: Vec<_> = (steps.iter())
+        .filter(|step| (503.1..508.9).contains(&step.at))
+        .collect();
+    assert!(holding.len() > 1000, "{}", holding.len());
+    for step in holding {
+        let below = step.physics.below_redline.unwrap();
+        assert!(
+            step.physics.on_throttle && (31..180).contains(&below),
+            "{below} below at {} s",
+            step.at
+        );
+        assert!(!step.throttle_pulses, "at {} s", step.at);
+    }
+}
+
+#[test]
+fn the_electric_junior_has_no_limiter() {
+    let steps = steps("junior-20261214-192239");
+    assert!(steps.iter().all(|step| step.electric));
+    let past_redline =
+        (steps.iter()).filter(|step| step.physics.on_throttle && step.physics.engine_cut());
+    assert!(past_redline.count() > 0);
+    // `check_throttle_pulses` leaves out the limiter for an electric car.
+    check_throttle_pulses(&steps);
 }

@@ -7,6 +7,7 @@ mod checks;
 mod easing;
 mod events;
 mod frame;
+mod limiter;
 mod pages;
 mod pulse;
 mod state;
@@ -17,13 +18,14 @@ use std::time::Duration;
 use checks::Checks;
 use easing::Easing;
 use events::Events;
-use pulse::PulsingEvent;
+use limiter::Limiter;
+use pulse::{PulseNow, PulsingEvent};
 use state::StateTracker;
 
 pub use checks::{Implausible, PageKind, Unrecognised};
 pub use frame::{Colour, ControllerFrame, Resistance, Rumble, Trigger, TriggerPositions};
 pub use pages::{Pages, Version};
-pub use pulse::Pulse;
+pub use pulse::{Pulse, SteadyPulse};
 pub use state::State;
 
 /// How long TC is still felt for after ACE's `tc` goes off, because it flickers.
@@ -35,13 +37,16 @@ pub struct Settings {
     pub brake_resistance: Resistance,
     pub throttle_resistance: Resistance,
     /// What the brake trigger does while ABS works.
-    pub abs: Pulse,
+    pub abs: SteadyPulse,
     /// What the brake trigger does while a wheel is locked, or nearly.
-    pub wheel_lock: Pulse,
+    pub wheel_lock: SteadyPulse,
     /// What the throttle trigger does while TC works.
-    pub tc: Pulse,
+    pub tc: SteadyPulse,
     /// What the throttle trigger does while a wheel spins.
-    pub wheelspin: Pulse,
+    pub wheelspin: SteadyPulse,
+    /// What the throttle trigger does on the limiter. It pushes back each time the engine cuts, so
+    /// the rhythm is the car's own.
+    pub limiter: Pulse,
 }
 
 impl Default for Settings {
@@ -59,36 +64,50 @@ impl Default for Settings {
                 end: 60,
                 wall: 90,
             },
-            abs: Pulse {
-                force: 80,
-                depth: 80,
+            abs: SteadyPulse {
+                pulse: Pulse {
+                    force: 80,
+                    depth: 80,
+                    attack: Duration::from_millis(30),
+                    release: Duration::from_millis(100),
+                },
                 frequency: 16,
                 duty_cycle: 40,
-                attack: Duration::from_millis(30),
-                release: Duration::from_millis(100),
             },
-            wheel_lock: Pulse {
-                force: 80,
-                depth: 85,
+            wheel_lock: SteadyPulse {
+                pulse: Pulse {
+                    force: 80,
+                    depth: 85,
+                    attack: Duration::from_millis(50),
+                    release: Duration::from_millis(135),
+                },
                 frequency: 8,
                 duty_cycle: 40,
-                attack: Duration::from_millis(50),
-                release: Duration::from_millis(135),
             },
-            tc: Pulse {
-                force: 55,
-                depth: 60,
+            tc: SteadyPulse {
+                pulse: Pulse {
+                    force: 55,
+                    depth: 60,
+                    attack: Duration::from_millis(10),
+                    release: Duration::from_millis(60),
+                },
                 frequency: 25,
                 duty_cycle: 50,
-                attack: Duration::from_millis(10),
-                release: Duration::from_millis(60),
             },
-            wheelspin: Pulse {
-                force: 60,
-                depth: 70,
+            wheelspin: SteadyPulse {
+                pulse: Pulse {
+                    force: 60,
+                    depth: 70,
+                    attack: Duration::from_millis(18),
+                    release: Duration::from_millis(100),
+                },
                 frequency: 20,
                 duty_cycle: 40,
-                attack: Duration::from_millis(18),
+            },
+            limiter: Pulse {
+                force: 78,
+                depth: 80,
+                attack: Duration::from_millis(30),
                 release: Duration::from_millis(100),
             },
         }
@@ -124,6 +143,7 @@ pub struct Core {
     wheel_lock: PulsingEvent,
     tc: PulsingEvent,
     wheelspin: PulsingEvent,
+    limiter: Limiter,
 }
 
 impl Default for Core {
@@ -137,6 +157,7 @@ impl Default for Core {
             wheel_lock: PulsingEvent::default(),
             tc: PulsingEvent::with_hold(TC_HOLD),
             wheelspin: PulsingEvent::default(),
+            limiter: Limiter::default(),
         }
     }
 }
@@ -173,26 +194,28 @@ impl Core {
             State::Driving => self.events,
             State::Idle | State::Resuming => Events::default(),
         };
-        self.abs.update(now, &settings.abs, events.abs);
+        self.abs.update(now, &settings.abs.pulse, events.abs);
         self.wheel_lock
-            .update(now, &settings.wheel_lock, events.wheel_lock);
-        self.tc.update(now, &settings.tc, events.tc);
+            .update(now, &settings.wheel_lock.pulse, events.wheel_lock);
+        self.tc.update(now, &settings.tc.pulse, events.tc);
         self.wheelspin
-            .update(now, &settings.wheelspin, events.wheelspin);
+            .update(now, &settings.wheelspin.pulse, events.wheelspin);
+        self.limiter.update(now, &settings.limiter, &events);
         let brake_resistance = self.easing.trigger(settings.brake_resistance);
         let frame = ControllerFrame {
-            brake_trigger: PulsingEvent::strongest(
+            brake_trigger: PulseNow::strongest(
                 &[
-                    (&self.abs, &settings.abs),
-                    (&self.wheel_lock, &settings.wheel_lock),
+                    self.abs.beating(&settings.abs),
+                    self.wheel_lock.beating(&settings.wheel_lock),
                 ],
                 brake_resistance,
                 positions.brake,
             ),
-            throttle_trigger: PulsingEvent::strongest(
+            throttle_trigger: PulseNow::strongest(
                 &[
-                    (&self.tc, &settings.tc),
-                    (&self.wheelspin, &settings.wheelspin),
+                    self.tc.beating(&settings.tc),
+                    self.wheelspin.beating(&settings.wheelspin),
+                    self.limiter.pulse(&settings.limiter),
                 ],
                 self.easing.trigger(settings.throttle_resistance),
                 positions.throttle,

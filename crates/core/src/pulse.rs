@@ -2,21 +2,27 @@ use std::time::Duration;
 
 use crate::frame::Trigger;
 
-/// How an event's pulse feels. The forces and the duty cycle are percentages.
+/// How an event's pulse feels. The force and the depth are percentages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pulse {
-    /// The force each beat starts by pushing back with, unless the resistance is higher.
+    /// The force it pushes back with, unless the resistance is higher.
     pub force: u8,
     /// How much of the resistance goes when the trigger lets go.
     pub depth: u8,
-    /// Beats a second.
-    pub frequency: u8,
-    /// How much of each beat is spent pushing back.
-    pub duty_cycle: u8,
     /// How long it takes to fade in.
     pub attack: Duration,
     /// How long it takes to fade out.
     pub release: Duration,
+}
+
+/// A pulse that beats at its own rate. Each beat pushes back and then lets go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SteadyPulse {
+    pub pulse: Pulse,
+    /// Beats a second.
+    pub frequency: u8,
+    /// How much of each beat is spent pushing back, as a percentage.
+    pub duty_cycle: u8,
 }
 
 /// Follows one event on one trigger from step to step, fading its pulse in and out.
@@ -81,34 +87,57 @@ impl PulsingEvent {
         };
     }
 
-    /// What a trigger at `position` does with whichever of its events is felt the most, given what it
-    /// would do without any. In a tie the last one wins, so put the event that matters more after the other.
-    pub(crate) fn strongest(
-        events: &[(&Self, &Pulse)],
-        without: Trigger,
-        position: f32,
-    ) -> Trigger {
-        (events.iter())
-            .max_by(|(a, _), (b, _)| a.level.total_cmp(&b.level))
-            .map_or(without, |(event, pulse)| {
-                event.trigger(pulse, without, position)
-            })
+    /// The pulse as it is now, if it beats at its own rate.
+    pub(crate) fn beating(&self, steady: &SteadyPulse) -> PulseNow {
+        let through_beat =
+            (self.felt_for.as_secs_f64() * f64::from(steady.frequency)).fract() as f32;
+        self.pushing_back_if(through_beat < share(steady.duty_cycle), &steady.pulse)
+    }
+
+    /// The pulse as it is now, if something else decides when it pushes back.
+    pub(crate) fn pushing_back_if(&self, pushing_back: bool, pulse: &Pulse) -> PulseNow {
+        PulseNow {
+            level: self.level,
+            pushing_back,
+            pulse: *pulse,
+        }
+    }
+}
+
+/// What one event's pulse is doing at this step.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PulseNow {
+    /// How far it has faded in, from 0 to 1.
+    level: f32,
+    /// Whether it's pushing back, rather than letting go.
+    pushing_back: bool,
+    pulse: Pulse,
+}
+
+impl PulseNow {
+    /// What a trigger at `position` does with whichever of its pulses is felt the most, given what
+    /// it would do without any. In a tie the last one wins, so put the one that matters most last.
+    pub(crate) fn strongest(pulses: &[Self], without: Trigger, position: f32) -> Trigger {
+        (pulses.iter())
+            .max_by(|a, b| a.level.total_cmp(&b.level))
+            .map_or(without, |pulse| pulse.trigger(without, position))
     }
 
     /// What a trigger at `position` does, given what it would do without the event.
-    fn trigger(&self, pulse: &Pulse, without: Trigger, position: f32) -> Trigger {
+    fn trigger(&self, without: Trigger, position: f32) -> Trigger {
         if self.level == 0.0 {
             return without;
         }
-        let share = |percent: u8| f32::from(percent) / 100.0;
         let resistance = without.force_at(position);
-        let through_beat =
-            (self.felt_for.as_secs_f64() * f64::from(pulse.frequency)).fract() as f32;
-        let force = if through_beat < share(pulse.duty_cycle) {
-            resistance + (share(pulse.force) - resistance).max(0.0) * self.level
+        let force = if self.pushing_back {
+            resistance + (share(self.pulse.force) - resistance).max(0.0) * self.level
         } else {
-            resistance * (1.0 - share(pulse.depth) * self.level)
+            resistance * (1.0 - share(self.pulse.depth) * self.level)
         };
         Trigger::Force((force * 255.0).round() as u8)
     }
+}
+
+fn share(percent: u8) -> f32 {
+    f32::from(percent) / 100.0
 }

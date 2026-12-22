@@ -8,6 +8,9 @@ pub(crate) const LIVE: i32 = 2;
 /// ACE's value for reverse gear.
 pub(crate) const REVERSE: i32 = 0;
 
+/// ACE's `engine_type` for an electric car. Every petrol car so far reads something else.
+const ELECTRIC: u8 = 1;
+
 /// Where the pedals are in the physics page.
 const GAS: usize = 4;
 const BRAKE: usize = 8;
@@ -83,8 +86,10 @@ impl Pages<'_> {
             tc: float(physics, 204)?,
             abs: float(physics, 252)?,
             local_velocity: vector(568)?,
+            max_rpm: int(physics, 588)?,
             slip_ratio: wheels(640)?,
             graphics_rpm: bytes(graphics, 40).map(u16::from_le_bytes)?,
+            electric: *graphics.get(2416)? == ELECTRIC,
             car_model: graphics.get(3086..3086 + 33)?,
         })
     }
@@ -156,10 +161,14 @@ pub(crate) struct Values<'a> {
     pub abs: f32,
     /// In the car's axes, in m/s.
     pub local_velocity: [f32; 3],
+    /// The car's redline. 0 while ACE has no value for it, such as during a pause.
+    pub max_rpm: i32,
     /// How much faster each wheel turns than the car moves, as a share of the car's speed. A locked
     /// wheel reads -1. In reverse the signs are the other way round.
     pub slip_ratio: [f32; 4],
     pub graphics_rpm: u16,
+    /// Whether the car is electric, so that its engine never cuts.
+    pub electric: bool,
     /// Zero-terminated text.
     pub car_model: &'a [u8],
 }

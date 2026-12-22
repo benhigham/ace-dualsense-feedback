@@ -16,13 +16,25 @@ const WHEELSPIN_SLIP: [f32; 2] = [0.2, 0.6];
 /// speed, so at low speed it's high even when the wheels grip.
 const WHEELSPIN_FASTER_BY: f32 = 1.0;
 
-/// How strongly each event is happening to the car, from 0 to 1.
+/// How far below the redline the limiter starts to be felt, and where it's felt in full, in rpm.
+const LIMITER_BELOW: [f32; 2] = [180.0, 35.0];
+/// How close to the redline the rpm gets when the engine cuts. ACE's own limiter flag comes on 300
+/// rpm early.
+const CUT_BELOW: f32 = 30.0;
+
+/// What is happening to the car. The numbers are how strongly, from 0 to 1.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Events {
     pub abs: f32,
     pub wheel_lock: f32,
     pub tc: f32,
     pub wheelspin: f32,
+    /// How close the engine is to the redline while on the throttle. It takes an engine cut as well
+    /// for the limiter to be felt, which `Limiter` sees to.
+    pub near_redline: f32,
+    /// Whether the engine is cutting right now while on the throttle. A downshift that over-revs
+    /// off the throttle doesn't count.
+    pub engine_cut: bool,
 }
 
 impl Events {
@@ -42,6 +54,8 @@ impl Events {
         let speed_kmh = values.speed_kmh.abs();
         // ACE doesn't give the tyre's radius, so the wheel's own speed can't be worked out.
         let wheel_faster_by = highest_slip * speed_kmh / 3.6;
+        let below_redline = (values.max_rpm > 0 && !values.electric)
+            .then_some(values.max_rpm as f32 - values.rpm as f32);
         Self {
             abs: one_if(values.abs > 0.0) * braking,
             wheel_lock: ramp(-lowest_slip, WHEEL_LOCK_SLIP)
@@ -51,6 +65,9 @@ impl Events {
             wheelspin: ramp(highest_slip, WHEELSPIN_SLIP)
                 * one_if(wheel_faster_by >= WHEELSPIN_FASTER_BY)
                 * on_throttle,
+            near_redline: below_redline.map_or(0.0, |below| ramp(below, LIMITER_BELOW))
+                * on_throttle,
+            engine_cut: on_throttle > 0.0 && below_redline.is_some_and(|below| below <= CUT_BELOW),
         }
     }
 }
