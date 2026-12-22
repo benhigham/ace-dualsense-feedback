@@ -7,6 +7,9 @@ mod fake_ace;
 #[path = "../fake_controller/mod.rs"]
 mod fake_controller;
 mod lines;
+#[path = "../app/made_up.rs"]
+#[expect(dead_code, reason = "the other tests use the rest")]
+mod made_up;
 
 use std::fs;
 use std::mem;

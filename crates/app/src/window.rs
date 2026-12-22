@@ -39,13 +39,15 @@ pub enum Closed {
 }
 
 /// Shows the window until the player quits or the statuses end. On Windows there's a tray icon too,
-/// and closing the window only hides it. Problems with the icon go in the log. This has to run on
-/// the main thread, which some systems need for windows.
+/// and closing the window only hides it. Problems with the icon go in the log. `on_open` gets what
+/// controls the window once it's there. This has to run on the main thread, which some systems need
+/// for windows.
 pub fn run(
     statuses: Receiver<AppStatus>,
     recorder: Recorder,
     settings: AppSettings,
     log: Log,
+    on_open: impl FnOnce(Remote),
 ) -> eframe::Result<Closed> {
     #[cfg(not(windows))]
     let _ = log;
@@ -66,6 +68,7 @@ pub fn run(
             |cc| {
                 let window =
                     StatusWindow::with_shared(&cc.egui_ctx, statuses, recorder, settings, shared);
+                on_open(window.remote());
                 #[cfg(windows)]
                 let window = window.with_tray(log);
                 Ok(Box::new(window))
@@ -86,7 +89,7 @@ struct Shared {
     ended: bool,
     /// Whether there's a tray icon to bring the window back with.
     has_tray_icon: bool,
-    /// Whether the player has asked the tray to open the window, until it has opened.
+    /// Whether the player has asked for the window, from the tray or by opening the app again, until it has opened.
     open: bool,
     quit: bool,
     note: Note,
@@ -123,7 +126,7 @@ impl Note {
     }
 }
 
-/// How the tray follows the status and tells the window what to do, from any thread. The status is
+/// How the tray and a second copy of the app reach the window, from any thread. The status is
 /// the latest one however long it is since the window drew.
 #[derive(Clone)]
 pub struct Remote {

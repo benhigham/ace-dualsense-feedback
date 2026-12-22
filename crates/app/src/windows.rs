@@ -52,6 +52,9 @@ use windows_sys::core::BOOL;
 
 use crate::message::TITLE;
 
+mod only_copy;
+pub use only_copy::OnlyCopy;
+
 /// Prints in the terminal that the app was started from, if there is one. Windows only sets that up
 /// by itself for command-line programs. Output that's sent to a file or another program stays
 /// there. Call this before printing anything.

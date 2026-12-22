@@ -24,5 +24,5 @@ mod windows;
 
 #[cfg(windows)]
 pub use windows::{
-    PcChange, before_terminal_ends_app, on_pc_change, print_in_terminal, show_message,
+    OnlyCopy, PcChange, before_terminal_ends_app, on_pc_change, print_in_terminal, show_message,
 };
