@@ -100,6 +100,20 @@ fn resistance_is_held_while_resuming_until_ace_counts_as_hung() {
 }
 
 #[test]
+fn resistance_eases_in_again_for_a_controller_connected_mid_drive() {
+    let mut ace = Ace::driving();
+    ace.now += Duration::from_millis(200);
+    ace.connect_controller();
+    ace.step();
+    assert_eq!(ace.frame, ControllerFrame::default());
+    run_smoothly(&mut ace, 152);
+    let [brake, _] = full_press_forces(&ace);
+    assert!((48..=53).contains(&brake), "{brake}");
+    run_smoothly(&mut ace, 152);
+    assert_eq!(ace.frame, FULL);
+}
+
+#[test]
 fn resistance_does_not_snap_on_after_a_long_gap_between_steps() {
     let mut ace = Ace::found(PAUSED);
     ace.run(400);

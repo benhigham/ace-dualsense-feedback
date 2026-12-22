@@ -77,8 +77,9 @@ pub struct Ace {
     /// What came out of the last step.
     pub frame: ControllerFrame,
     idle: bool,
-    /// When the state last became Idle or stopped being Idle.
-    idle_changed: Duration,
+    /// When easing last started: the state became Idle or stopped being Idle, or a controller was
+    /// connected.
+    easing_since: Duration,
     pub now: Duration,
     pub running: bool,
     /// Written to the graphics page at each step.
@@ -101,7 +102,7 @@ impl Ace {
             can_pulse_until: [Duration::ZERO; 2],
             frame: ControllerFrame::default(),
             idle: true,
-            idle_changed: Duration::ZERO,
+            easing_since: Duration::ZERO,
             now: Duration::ZERO,
             running: true,
             status,
@@ -210,6 +211,12 @@ impl Ace {
         }
     }
 
+    /// Connects another controller, whose triggers are loose.
+    pub fn connect_controller(&mut self) {
+        self.core.controller_connected();
+        self.easing_since = self.now;
+    }
+
     /// Steps the core with the pages as they are, then moves the clock on.
     pub fn step(&mut self) -> Status {
         if let Some(physics) = &mut self.physics {
@@ -225,7 +232,8 @@ impl Ace {
     }
 
     /// Whatever else a test is about, the resistance should have settled 0.3 s after the state
-    /// becomes Idle or stops being Idle, so every step checks that too. An event can change it.
+    /// becomes Idle or stops being Idle, or a controller is connected, so every step checks that
+    /// too. An event can change it.
     pub fn step_with(&mut self, physics: Option<&[u8]>, graphics: Option<&[u8]>) -> Status {
         let pages = Pages {
             ace_running: self.running,
@@ -264,9 +272,9 @@ impl Ace {
         let idle = status.state == Idle;
         if idle != self.idle {
             self.idle = idle;
-            self.idle_changed = self.now;
+            self.easing_since = self.now;
         }
-        if self.now - self.idle_changed >= EASE {
+        if self.now - self.easing_since >= EASE {
             let mut settled = match idle {
                 true => ControllerFrame::default(),
                 false => ControllerFrame {

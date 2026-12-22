@@ -219,6 +219,12 @@ impl Default for Core {
 }
 
 impl Core {
+    /// Says that a controller has just been connected, so its triggers are loose. Resistance eases
+    /// in from nothing at the next step, even mid-drive.
+    pub fn controller_connected(&mut self) {
+        self.easing = Easing::default();
+    }
+
     /// Works out what the controller should do at `now`, the time since the source started.
     ///
     /// Call it about every 4 ms with the latest pages and trigger positions. The frame only has a

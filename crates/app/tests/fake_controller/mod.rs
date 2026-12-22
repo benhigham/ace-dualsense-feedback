@@ -31,7 +31,20 @@ pub struct FakeDevice {
     /// Its input reports that haven't been read yet, oldest first, and what says that there are
     /// more.
     pub input: Arc<(Mutex<VecDeque<InputReport>>, Condvar)>,
+    pub tags: Arc<Mutex<Tags>>,
 }
+
+/// Bytes 33 to 36 of the reports it gets, which its input reports have in bytes 44 to 47.
+#[derive(Default)]
+pub struct Tags {
+    /// From the last report, whichever program wrote it.
+    latest: [u8; 4],
+    /// The ones it had at the last few input reports, oldest first.
+    earlier: VecDeque<[u8; 4]>,
+}
+
+/// How many input reports it takes for a tag to come back. They're 4 ms apart, so this is 16 ms.
+const ECHO_LAG: usize = 4;
 
 impl FakeDevice {
     pub fn reports(&self) -> Vec<Report> {
@@ -48,9 +61,25 @@ impl FakeDevice {
         let mut report = [0; INPUT_REPORT_SIZE];
         report[0] = 0x01;
         report[5..7].copy_from_slice(&[brake, throttle]);
+        report[44..48].copy_from_slice(&self.tags.lock().unwrap().echo());
         let (input, more) = &*self.input;
         input.lock().unwrap().push_back(report);
         more.notify_all();
+    }
+
+    /// Has another program write a report with this tag, which most leave at 0.
+    pub fn written_by_another(&self, tag: [u8; 4]) {
+        self.tags.lock().unwrap().latest = tag;
+    }
+}
+
+impl Tags {
+    fn echo(&mut self) -> [u8; 4] {
+        self.earlier.push_back(self.latest);
+        match self.earlier.len() > ECHO_LAG {
+            true => self.earlier.pop_front().unwrap(),
+            false => [0; 4],
+        }
     }
 }
 
@@ -108,6 +137,11 @@ impl Device for FakeDevice {
             return Err(io::Error::other("unplugged"));
         }
         reports.push(*report);
+        self.tags
+            .lock()
+            .unwrap()
+            .latest
+            .copy_from_slice(&report[33..37]);
         Ok(())
     }
 

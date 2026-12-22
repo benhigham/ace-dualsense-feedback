@@ -42,6 +42,12 @@ const THROTTLE_TRIGGER: usize = 11;
 const BRAKE_TRIGGER: usize = 22;
 const EFFECT_SIZE: usize = 11;
 
+/// The app's mark on its reports, in a field that does nothing but come back in the input reports.
+/// It's how the app knows that no other program has written since. The release doesn't have it.
+const TAG: [u8; 4] = 0xACE0_D5E5_u32.to_le_bytes();
+const TAG_AT: usize = 33;
+const ECHO_AT: usize = 44;
+
 /// Where an effect has its vibration frequency.
 const VIBRATION_FREQUENCY: usize = 9;
 
@@ -58,6 +64,7 @@ pub fn report(frame: &ControllerFrame) -> Report {
     report[0] = REPORT_ID;
     report[1] = BOTH_TRIGGERS | RUMBLE;
     report[2] = STRENGTH_REDUCTION;
+    report[TAG_AT..TAG_AT + TAG.len()].copy_from_slice(&TAG);
     report[39] = IMPROVED_RUMBLE;
     for (start, trigger) in [
         (THROTTLE_TRIGGER, frame.throttle_trigger),
@@ -94,6 +101,13 @@ pub fn trigger_positions(input: &InputReport) -> Option<TriggerPositions> {
         brake: position(5),
         throttle: position(6),
     })
+}
+
+/// Whether the last report the controller had taken in was one of the app's, unless this is another
+/// kind of report. It takes the controller up to about 16 ms to take a report in.
+pub fn is_ours(input: &InputReport) -> Option<bool> {
+    let echo = &input[ECHO_AT..ECHO_AT + TAG.len()];
+    (input[0] == INPUT_REPORT_ID).then(|| echo == TAG)
 }
 
 /// What the controller is told to do with one trigger.

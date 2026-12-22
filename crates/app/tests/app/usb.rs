@@ -6,13 +6,14 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::connection::Connection;
 use ace_dualsense_feedback::controller::{CloseOnDrop, Controller};
 use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Speed, play};
 use ace_dualsense_feedback::recording::Recording;
 use ace_dualsense_feedback::usb::Usb;
-use feedback_core::Trigger;
 use feedback_core::usb::RELEASE;
+use feedback_core::{ControllerFrame, Resistance, Trigger};
 
 use crate::fake_controller::{BALANCED, Effect, Effects, FakeDevice, OFF};
 use crate::made_up::MadeUp;
@@ -187,6 +188,87 @@ fn abs_is_written_at_every_step_and_leaves_held_resistance_alone() {
         let expected = (u8::from(brake) * 0x08) | (u8::from(throttle) * 0x04);
         assert_eq!(report[1] & 0x0C, expected, "{pair:?}");
     }
+}
+
+/// Steps the connection with this frame as each input report comes.
+fn hold(device: &FakeDevice, usb: &mut Usb<FakeDevice>, frame: ControllerFrame, steps: u32) {
+    for _ in 0..steps {
+        device.press(0, 0);
+        usb.trigger_positions().unwrap();
+        usb.send(Duration::ZERO, frame).unwrap();
+    }
+}
+
+fn resisting() -> ControllerFrame {
+    let resistance = Trigger::Resistance(Resistance {
+        initial: 35,
+        at_wall: 75,
+        end: 100,
+        wall: 85,
+    });
+    ControllerFrame {
+        brake_trigger: resistance,
+        throttle_trigger: resistance,
+        ..ControllerFrame::default()
+    }
+}
+
+#[test]
+fn the_triggers_are_taken_back_each_time_another_program_writes() {
+    let device = FakeDevice::default();
+    let mut usb = Usb::new(device.clone());
+    // Another program had it first.
+    device.written_by_another([1, 2, 3, 4]);
+    hold(&device, &mut usb, resisting(), 200);
+    assert_eq!(device.reports().len(), 1, "its own write set it off");
+
+    // The last one has the app's own prefix from the prototypes, but it's still another program.
+    for (tag, written) in [([0; 4], 2), ([0; 4], 3), ([0, 0, 0xE0, 0xAC], 4)] {
+        device.written_by_another(tag);
+        hold(&device, &mut usb, resisting(), 6);
+        assert_eq!(device.reports().len(), written, "not taken back at once");
+        hold(&device, &mut usb, resisting(), 200);
+        let reports = device.reports();
+        assert_eq!(reports.len(), written, "taken back more than once");
+        assert_eq!(reports[written - 1], reports[0], "it should be in full");
+    }
+}
+
+#[test]
+fn a_write_that_hides_the_apps_own_is_noticed_too() {
+    let device = FakeDevice::default();
+    let mut usb = Usb::new(device.clone());
+    hold(&device, &mut usb, resisting(), 20);
+    device.written_by_another([0; 4]);
+    hold(&device, &mut usb, resisting(), 5);
+    assert_eq!(device.reports().len(), 2);
+    // The controller never says that it got the second report, because this comes just after.
+    device.written_by_another([0; 4]);
+    hold(&device, &mut usb, resisting(), 20);
+    assert_eq!(device.reports().len(), 3);
+}
+
+#[test]
+fn a_pulse_never_looks_like_another_program() {
+    let device = FakeDevice::default();
+    let mut usb = Usb::new(device.clone());
+    let pulsing = ControllerFrame {
+        brake_trigger: Trigger::Force(200),
+        ..resisting()
+    };
+    hold(&device, &mut usb, pulsing, 200);
+    let reports = device.reports();
+    assert_eq!(reports.len(), 200);
+    // The throttle trigger's resistance would be written again if it did.
+    assert!(reports[1..].iter().all(|report| report[1] & 0x0C == 0x08));
+
+    device.written_by_another([0; 4]);
+    hold(&device, &mut usb, pulsing, 200);
+    let reports = device.reports();
+    let in_full = reports[200..]
+        .iter()
+        .filter(|report| **report == reports[0]);
+    assert_eq!(in_full.count(), 1);
 }
 
 #[test]
