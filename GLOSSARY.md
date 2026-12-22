@@ -93,7 +93,7 @@ The rpm at which a car wants the next gear. It differs by car, and the app learn
 _Avoid_: Redline, limiter
 
 **Limiter**:
-The engine cutting power at the redline, so rpm bounces just under `currentMaxRpm`, many times a second. Each drop is an **engine cut**. The app finds it from rpm, never from ACE's limiter flag, which comes on 300 rpm early.
+The engine cutting power at the redline, so rpm bounces just under `currentMaxRpm`, many times a second. An **engine cut** is each time rpm comes within 30 of `currentMaxRpm`, or goes above it. The app finds it from rpm, never from ACE's limiter flag, which comes on 300 rpm early.
 _Avoid_: Rev limiter flag (ACE's field), redline (the rpm itself)
 
 **Wheel lock**:
