@@ -30,6 +30,8 @@ egui_kittest = { version = "0.38.1", features = ["eframe"] }
 tray-icon = { version = "0.28.0", default-features = false }
 windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Memory",
   "Win32_System_Threading",

@@ -1,18 +1,30 @@
+// Without this, Windows would open a terminal beside the window.
+#![windows_subsystem = "windows"]
+
 use std::env;
 use std::ffi::OsString;
 use std::io;
 #[cfg(windows)]
+use std::io::Write;
+#[cfg(windows)]
 use std::ops::ControlFlow;
+#[cfg(windows)]
+use std::panic;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Sender};
-use std::thread;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
+#[cfg(windows)]
+use std::time::SystemTime;
 
 use ace_dualsense_feedback::app_settings::{self, AppSettings};
 use ace_dualsense_feedback::capture::Capture;
 #[cfg(windows)]
 use ace_dualsense_feedback::live;
+#[cfg(windows)]
+use ace_dualsense_feedback::log;
+use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::recording::Recording;
@@ -38,6 +50,8 @@ enum Args {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    ace_dualsense_feedback::print_in_terminal();
     let args = match parse(env::args_os().skip(1)) {
         Ok(args) => args,
         Err(problem) => {
@@ -47,10 +61,7 @@ fn main() -> ExitCode {
     };
     match args {
         #[cfg(windows)]
-        Args::Live => with_window(|watcher| {
-            follow_ace(&watcher);
-            ExitCode::SUCCESS
-        }),
+        Args::Live => run_live(),
         Args::Play { path, speed } => {
             // Opened before the window, so that nothing flashes up for a file that can't be played.
             let recording = match Recording::open(&path) {
@@ -88,30 +99,143 @@ impl Watcher {
     }
 }
 
-/// Runs the telemetry on its own thread, so that the window can never delay it, and shows the
-/// statuses it sends. The app ends when the player quits or `follow` returns, once any recording
-/// has been saved.
+/// The thread that follows the telemetry, so that the window can never delay it, and what the
+/// window needs to show it.
+struct Follower<T> {
+    thread: JoinHandle<T>,
+    statuses: Receiver<Status>,
+    recorder: Recorder,
+    settings: AppSettings,
+}
+
+impl<T: Send + 'static> Follower<T> {
+    fn start(follow: impl FnOnce(Watcher) -> T + Send + 'static) -> Self {
+        let folder = app_settings::folder();
+        let settings = AppSettings::load(&folder);
+        let recorder = Recorder::new(folder);
+        let (sender, statuses) = mpsc::channel();
+        let watcher = Watcher {
+            statuses: sender,
+            recorder: recorder.clone(),
+        };
+        Self {
+            thread: thread::spawn(move || follow(watcher)),
+            statuses,
+            recorder,
+            settings,
+        }
+    }
+}
+
+/// Shows a recording's statuses in the window. The app ends when the player quits or `follow`
+/// returns, once any recording has been saved.
 fn with_window(follow: impl FnOnce(Watcher) -> ExitCode + Send + 'static) -> ExitCode {
-    let folder = app_settings::folder();
-    let settings = AppSettings::load(&folder);
-    let recorder = Recorder::new(folder);
-    let (sender, statuses) = mpsc::channel();
-    let watcher = Watcher {
-        statuses: sender,
-        recorder: recorder.clone(),
-    };
-    let follower = thread::spawn(move || follow(watcher));
-    let closed = window::run(statuses, recorder.clone(), settings);
+    let Follower {
+        thread,
+        statuses,
+        recorder,
+        settings,
+    } = Follower::start(follow);
+    let closed = window::run(statuses, recorder.clone(), settings, Log::default());
     if let Err(error) = &closed {
         eprintln!("Carrying on without the window, because it can't open: {error}");
     }
     let ending = match closed {
         Ok(Closed::ByPlayer) => ExitCode::SUCCESS,
         // A panic has already been printed.
-        Ok(Closed::StatusesEnded) | Err(_) => follower.join().unwrap_or(ExitCode::FAILURE),
+        Ok(Closed::StatusesEnded) | Err(_) => thread.join().unwrap_or(ExitCode::FAILURE),
     };
     recorder.finish_saving();
     ending
+}
+
+/// Why live telemetry stopped without the player asking.
+#[cfg(windows)]
+enum Stopped {
+    NoWindow(eframe::Error),
+    Panicked,
+}
+
+/// Follows ACE until the player quits. A player who opened the app has no terminal, so anything
+/// that ends it early is shown in a message box too.
+#[cfg(windows)]
+fn run_live() -> ExitCode {
+    let log = Log::start(&app_settings::folder(), SystemTime::now());
+    // The message box has its own thread, because the one that panicked may have been handling
+    // Windows' messages, and the box would make it handle more.
+    log.log_panics(|| {
+        let _ = thread::spawn(say_it_panicked).join();
+    });
+    let result = panic::catch_unwind({
+        let log = log.clone();
+        || follow_with_window(log)
+    });
+    let ending = match result.unwrap_or(Err(Stopped::Panicked)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Stopped::NoWindow(error)) => {
+            let problem = format!("The app can't open its window, so it has to close: {error}");
+            log.write(&problem);
+            tell_player(&problem);
+            ExitCode::FAILURE
+        }
+        Err(Stopped::Panicked) => {
+            say_it_panicked();
+            ExitCode::FAILURE
+        }
+    };
+    log.finish();
+    ending
+}
+
+#[cfg(windows)]
+fn follow_with_window(log: Log) -> Result<(), Stopped> {
+    let Follower {
+        thread,
+        statuses,
+        recorder,
+        settings,
+    } = Follower::start({
+        let log = log.clone();
+        move |watcher| follow_ace(&watcher, log)
+    });
+    let closed = match test_window().as_deref() {
+        Some("broken") => Err(eframe::Error::AppCreation("broken for a test".into())),
+        Some(_) => Ok(Closed::StatusesEnded),
+        None => window::run(statuses, recorder.clone(), settings, log),
+    };
+    let result = match closed {
+        Ok(Closed::ByPlayer) => Ok(()),
+        Ok(Closed::StatusesEnded) => thread.join().map_err(|_| Stopped::Panicked),
+        Err(error) => Err(Stopped::NoWindow(error)),
+    };
+    recorder.finish_saving();
+    result
+}
+
+/// What the tests have in place of the window: `none`, or one that's `broken`. Some computers can't
+/// open the real one, and nobody is there to close a message box.
+#[cfg(windows)]
+fn test_window() -> Option<String> {
+    env::var("ACE_FEEDBACK_TEST_WINDOW").ok()
+}
+
+#[cfg(windows)]
+fn say_it_panicked() {
+    tell_player(&format!(
+        "Something went wrong in the app, so it has stopped. The details should be in \
+         {}, which you can attach to a problem report.",
+        log::SHOWN_PATH
+    ));
+}
+
+/// Prints a problem, and shows it in a message box.
+#[cfg(windows)]
+fn tell_player(problem: &str) {
+    // Unlike `eprintln!`, this doesn't panic if nothing can be printed.
+    let _ = writeln!(io::stderr(), "{problem}");
+    if test_window().is_none() {
+        ace_dualsense_feedback::show_message(problem);
+    }
 }
 
 fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
@@ -170,9 +294,10 @@ fn play_recording(recording: Recording, speed: Speed, watcher: Option<&Watcher>)
     Ok(())
 }
 
-/// Prints each change of state, and each problem with the telemetry when it's first seen.
+/// Prints and logs each change of state, and each problem with the telemetry when it's first seen.
 #[derive(Default)]
 struct Report {
+    log: Log,
     /// The state last printed.
     state: Option<State>,
     /// Whether the telemetry was unrecognised at the last step.
@@ -182,35 +307,45 @@ struct Report {
 }
 
 impl Report {
+    fn say(&self, line: &str) {
+        self.log.write(line);
+        println!("{line}");
+    }
+
     fn status(&mut self, at: Duration, status: Status) {
         let at = seconds(at);
         if self.state.replace(status.state) != Some(status.state) {
-            println!("{at}  {:?}", status.state);
+            self.say(&format!("{at}  {:?}", status.state));
         }
         if let Some(reason) = status.unrecognised
             && !self.unrecognised
         {
-            println!("{at}  Unrecognised telemetry: {reason}. Idle until ACE restarts");
+            self.say(&format!(
+                "{at}  Unrecognised telemetry: {reason}. Idle until ACE restarts"
+            ));
         }
         self.unrecognised = status.unrecognised.is_some();
         if let Some(version) = status.untested_version
             && !self.warned.contains(&version)
         {
-            println!(
+            self.say(&format!(
                 "{at}  Untested ACE version {version}: \
                  if the feedback feels wrong, please report it"
-            );
+            ));
             self.warned.push(version);
         }
     }
 }
 
-/// Prints each change of status, and how well the loop kept time after each drive. Runs until the
-/// app ends.
+/// Prints and logs each change of status, and how well the loop kept time after each drive. Runs
+/// until the app ends.
 #[cfg(windows)]
-fn follow_ace(watcher: &Watcher) {
-    println!("Reading live telemetry from ACE. Quit from the tray icon or press Ctrl+C to stop.");
-    let mut report = Report::default();
+fn follow_ace(watcher: &Watcher, log: Log) {
+    println!("Reading live telemetry from ACE. Quit from the tray icon to stop.");
+    let mut report = Report {
+        log,
+        ..Report::default()
+    };
     let mut sent = None;
     live::run(&watcher.recorder, |step| {
         let was = report.state;
@@ -220,7 +355,7 @@ fn follow_ace(watcher: &Watcher) {
         }
         if step.status.state == State::Idle && was.is_some_and(|was| was != State::Idle) {
             let drive = step.drive;
-            println!(
+            report.say(&format!(
                 "Drive lasted {:.1} s: {} steps, longest gap {:.1} ms, {} late, \
                  {} physics frames read",
                 drive.lasted.as_secs_f64(),
@@ -228,7 +363,7 @@ fn follow_ace(watcher: &Watcher) {
                 drive.longest_gap.as_secs_f64() * 1000.0,
                 drive.late,
                 drive.physics_frames
-            );
+            ));
         }
         ControlFlow::Continue(())
     });

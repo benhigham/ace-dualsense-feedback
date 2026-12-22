@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::message::TITLE;
 
-/// Where the player's recordings and settings go: `%AppData%\ACE DualSense Feedback` on Windows.
+/// Where the player's recordings, settings and log go: `%AppData%\ACE DualSense Feedback` on Windows.
 /// It may not exist yet.
 pub fn folder() -> PathBuf {
     let variable = |name| env::var_os(name).filter(|value| !value.is_empty());

@@ -1,5 +1,6 @@
 //! The app run from the command line, as a developer would.
 
+use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -8,8 +9,18 @@ use crate::made_up::{self, MadeUp};
 
 /// On Linux it has no display, so no window opens during the tests.
 fn app(args: &[&str]) -> Output {
+    app_with_data(
+        &Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-data"),
+        args,
+    )
+}
+
+/// The app, with this folder in place of the one that has the player's settings and log in it.
+fn app_with_data(folder: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ace-dualsense-feedback"))
         .args(args)
+        .env("APPDATA", folder)
+        .env("XDG_DATA_HOME", folder)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("WAYLAND_SOCKET")
@@ -205,4 +216,26 @@ fn says_why_the_telemetry_was_not_recognised() {
         ]
     );
     assert!(!text(&output.stdout).contains("Driving"));
+}
+
+#[test]
+fn playing_a_recording_leaves_the_log_alone() {
+    let path = MadeUp::new().status(1, 2).status(20, 3).save("cli-log");
+    let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-log-data");
+    let _ = fs::remove_dir_all(&data);
+    let folder = data.join("ACE DualSense Feedback");
+    let play_both = || {
+        for speed in ["1", "max"] {
+            let args = ["--play", path.to_str().unwrap(), "--speed", speed];
+            assert!(app_with_data(&data, &args).status.success());
+        }
+    };
+    play_both();
+    assert!(!folder.join("log.txt").exists());
+
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("log.txt"), "from a live run").unwrap();
+    play_both();
+    let log = fs::read_to_string(folder.join("log.txt")).unwrap();
+    assert_eq!(log, "from a live run");
 }

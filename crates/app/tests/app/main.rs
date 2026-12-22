@@ -1,4 +1,5 @@
 mod cli;
+mod log;
 mod made_up;
 mod playback;
 mod recorder;
