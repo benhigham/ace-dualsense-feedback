@@ -1,8 +1,10 @@
 //! Reads ACE's telemetry while it's running, and steps the core with it.
 //!
-//! Reading has its own thread, so that stepping can follow the controller's reports once there's a
-//! controller. They share the latest pages and a count of the physics frames read.
+//! Reading has its own thread, so that stepping can follow the controller's reports, and a slow
+//! controller never holds up reading. They share the latest pages and a count of the physics frames
+//! read.
 
+use std::io;
 use std::mem;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -10,10 +12,15 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use feedback_core::{Capabilities, Core, Pages, Settings, State, Status, TriggerPositions};
+use feedback_core::{
+    Capabilities, ControllerFrame, Core, Pages, Settings, State, Status, TriggerPositions,
+};
 
+use crate::connection::Connection;
+use crate::controller::{Controller, not_released};
 use crate::recorder::{Recorder, Tap};
 use crate::telemetry::{Latest, STEP};
+use crate::usb::{Device, Usb};
 use crate::windows::{self, Process, SharedPage};
 
 const ACE: &str = "AssettoCorsaEVO.exe";
@@ -25,6 +32,15 @@ const FIND_EVERY: Duration = Duration::from_millis(500);
 /// loaded.
 const OPEN_EVERY: Duration = Duration::from_millis(100);
 
+/// How long after a step the controller's next report can come before a timer takes over. Reports
+/// are about as far apart as steps, but not exactly.
+const REPORT_WITHIN: Duration = Duration::from_millis(8);
+
+/// How many times to try to release the controller, and how far apart. A write can fail when the
+/// controller is still there, and then a trigger would stay stiff.
+const RELEASE_TRIES: u32 = 5;
+const RELEASE_EVERY: Duration = Duration::from_secs(1);
+
 const READ_EVERY: Duration = Duration::from_millis(1);
 
 /// What went into one step of the core, and what came out.
@@ -35,6 +51,8 @@ pub struct Step<'a> {
     pub status: Status,
     /// The drive so far, or the last one while Idle.
     pub drive: DriveTiming,
+    /// What has just gone wrong with the controller, in words for the player.
+    pub problem: Option<String>,
 }
 
 /// How well the loop kept time over one drive. Here a drive runs from leaving Idle until it's Idle
@@ -53,7 +71,14 @@ pub struct DriveTiming {
 
 /// Follows ACE, calling `on_step` after each step of the core until it says to stop. The recorder
 /// gets everything that's read, because steps are too far apart to see every physics frame.
-pub fn run(recorder: &Recorder, mut on_step: impl FnMut(&Step) -> ControlFlow<()>) {
+///
+/// The app has the controller for as long as ACE is running. It may still have it when this returns
+/// or panics, so close it afterwards.
+pub fn run<D: Device>(
+    recorder: &Recorder,
+    controller: &Controller<D>,
+    mut on_step: impl FnMut(&Step) -> ControlFlow<()>,
+) {
     windows::stay_at_full_speed();
     windows::raise_thread_priority();
     let started = Instant::now();
@@ -61,25 +86,136 @@ pub fn run(recorder: &Recorder, mut on_step: impl FnMut(&Step) -> ControlFlow<()
     let settings = Settings::default();
     let mut core = Core::default();
     let mut timer = DriveTimer::default();
-    let mut pace = Pace::new(STEP);
+    let mut live = LiveController::new(controller);
     loop {
         let (latest, physics_frames) = reader.latest();
         let at = started.elapsed();
         let pages = latest.pages();
-        // Nothing uses the frame until there's a controller to send it to and get positions from.
-        let positions = TriggerPositions::default();
-        let (status, _frame) = core.step(at, &pages, positions, Capabilities::ALL, &settings);
+        let (positions, capabilities) = live.ready(pages.ace_running);
+        let (status, frame) = core.step(at, &pages, positions, capabilities, &settings);
+        live.send(at, frame);
         recorder.follow(&status);
         let step = Step {
             at,
             pages,
             status,
             drive: timer.step(at, status.state, physics_frames),
+            problem: live.problem.take(),
         };
         if on_step(&step).is_break() {
             return;
         }
-        pace.wait();
+        live.wait();
+    }
+}
+
+/// The controller while ACE is running, if there is one. It sets the pace too.
+struct LiveController<'a, D> {
+    controller: &'a Controller<D>,
+    usb: Option<Usb<D>>,
+    ace_running: bool,
+    /// Whether the controller's reports set the pace. The timer does when they stop.
+    reporting: bool,
+    timer: Pace,
+    /// How many more times to try to release it, and when to try next.
+    release_tries: u32,
+    next_release: Instant,
+    /// What has gone wrong since the last step.
+    problem: Option<String>,
+}
+
+impl<'a, D: Device> LiveController<'a, D> {
+    fn new(controller: &'a Controller<D>) -> Self {
+        Self {
+            controller,
+            usb: None,
+            ace_running: false,
+            reporting: false,
+            timer: Pace::new(STEP),
+            release_tries: 0,
+            next_release: Instant::now(),
+            problem: None,
+        }
+    }
+
+    /// Takes the controller when ACE starts, and lets go of it when ACE closes. Returns what the
+    /// next step needs to know about it.
+    fn ready(&mut self, ace_running: bool) -> (TriggerPositions, Capabilities) {
+        if ace_running != mem::replace(&mut self.ace_running, ace_running) {
+            if ace_running {
+                match self.controller.take() {
+                    Ok(usb) => {
+                        self.usb = Some(usb);
+                        self.release_tries = 0;
+                    }
+                    Err(error) => self.no_feedback(&error),
+                }
+                self.reporting = self.usb.is_some();
+            } else {
+                self.let_go();
+            }
+        } else if self.release_tries > 0 && Instant::now() >= self.next_release {
+            self.try_release();
+        }
+        let positions = self.with_usb(|usb| usb.trigger_positions()).flatten();
+        let capabilities = (self.usb.as_ref()).map_or(Capabilities::ALL, Usb::capabilities);
+        (positions.unwrap_or_default(), capabilities)
+    }
+
+    fn send(&mut self, at: Duration, frame: ControllerFrame) {
+        self.with_usb(|usb| usb.send(at, frame));
+    }
+
+    /// Waits until the next step is due.
+    fn wait(&mut self) {
+        // The timer is more exact than a wait for a report that doesn't come.
+        let wait = match self.reporting {
+            true => REPORT_WITHIN,
+            false => {
+                self.timer.wait();
+                Duration::ZERO
+            }
+        };
+        self.reporting = (self.with_usb(|usb| usb.wait_for_report(wait))).unwrap_or(false);
+        if self.reporting || !wait.is_zero() {
+            self.timer.restart();
+        }
+    }
+
+    /// Does nothing without a controller. If this fails, the app carries on without it.
+    fn with_usb<T>(&mut self, act: impl FnOnce(&mut Usb<D>) -> io::Result<T>) -> Option<T> {
+        match act(self.usb.as_mut()?) {
+            Ok(done) => Some(done),
+            Err(error) => {
+                self.no_feedback(&error);
+                // It has probably been unplugged, but if it hasn't, a trigger could be stiff.
+                self.let_go();
+                None
+            }
+        }
+    }
+
+    fn no_feedback(&mut self, error: &io::Error) {
+        self.problem = Some(format!("No feedback until ACE next starts: {error}"));
+    }
+
+    fn let_go(&mut self) {
+        self.usb = None;
+        self.release_tries = RELEASE_TRIES;
+        self.try_release();
+    }
+
+    /// Only the last failure is a problem.
+    fn try_release(&mut self) {
+        self.release_tries -= 1;
+        if let Err(error) = self.controller.let_go() {
+            self.next_release = Instant::now() + RELEASE_EVERY;
+            if self.release_tries == 0 {
+                self.problem = Some(not_released(&error));
+            }
+        } else {
+            self.release_tries = 0;
+        }
     }
 }
 
@@ -140,8 +276,11 @@ impl Reader {
         }
     }
 
-    /// The latest pages, and how many physics frames have been read so far.
+    /// The latest pages, and how many physics frames have been read so far. If reading has panicked,
+    /// so does this, because the pages would never change again.
     fn latest(&self) -> (Latest, u64) {
+        let stopped = self.thread.as_ref().is_none_or(JoinHandle::is_finished);
+        assert!(!stopped, "reading the telemetry has stopped");
         let latest = self.shared.latest.lock().unwrap().clone();
         (latest, self.shared.physics_frames.load(Relaxed))
     }
@@ -255,6 +394,11 @@ impl Pace {
             every,
             next: Instant::now(),
         }
+    }
+
+    /// Counts the next turn from now.
+    fn restart(&mut self) {
+        self.next = Instant::now();
     }
 
     /// Waits for the next turn. A loop that has fallen behind carries on from now, and doesn't rush

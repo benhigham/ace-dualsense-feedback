@@ -2,6 +2,7 @@
 
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use feedback_core::usb::{RELEASE, Report};
 use windows_sys::Win32::Foundation::{FILETIME, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::Threading::{
@@ -32,14 +34,56 @@ fn app(app_data: &Path, window: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ace-dualsense-feedback"));
     command
         .env("APPDATA", app_data)
+        .env("ACE_FEEDBACK_TEST_CONTROLLER", controller(app_data))
         .env("ACE_FEEDBACK_TEST_WINDOW", window);
     command
+}
+
+/// The file that stands in for the controller. It isn't connected until the file exists.
+fn controller(app_data: &Path) -> PathBuf {
+    app_data.with_extension("controller")
+}
+
+/// Connects a controller that hasn't been written to.
+fn connect(app_data: &Path) -> PathBuf {
+    let file = controller(app_data);
+    fs::write(&file, []).unwrap();
+    file
+}
+
+/// Waits until the last report the controller got is like this, and returns all of them.
+fn wait_for_last(controller: &Path, what: &str, wanted: impl Fn(&Report) -> bool) -> Vec<Report> {
+    let started = Instant::now();
+    loop {
+        let bytes = fs::read(controller).unwrap();
+        let reports = bytes.as_chunks().0;
+        if reports.last().is_some_and(&wanted) {
+            return reports.to_vec();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "never {what}, only {:02X?}",
+            reports.last()
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Whether both triggers have resistance.
+fn has_resistance(report: &Report) -> bool {
+    (report[11], report[22]) == (0x21, 0x21)
+}
+
+/// Whether both triggers are off, but the app still has the controller.
+fn is_loose(report: &Report) -> bool {
+    (report[11], report[22]) == (0x05, 0x05) && *report != RELEASE
 }
 
 /// A folder that doesn't exist yet.
 fn new_folder(name: &str) -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&folder);
+    let _ = fs::remove_file(controller(&folder));
     folder
 }
 
@@ -172,6 +216,7 @@ fn runs_and_logs_when_opened_with_nowhere_to_print() {
     let opener = Command::new(env::current_exe().unwrap())
         .args(["--exact", "exe::opens_the_app_like_explorer", "--ignored"])
         .env("APPDATA", &app_data)
+        .env("ACE_FEEDBACK_TEST_CONTROLLER", controller(&app_data))
         .env("ACE_FEEDBACK_TEST_WINDOW", "none")
         .creation_flags(DETACHED_PROCESS)
         .stdout(Stdio::null())
@@ -242,6 +287,85 @@ fn ends_and_logs_why_if_the_telemetry_panics() {
     assert!(printed.contains("Something went wrong"), "{printed}");
     let log = read_log(&app_data);
     assert!(log.contains("\nPanic in thread "), "{log}");
+}
+
+#[test]
+fn drives_the_controller_only_while_ace_runs() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-controller");
+    let controller = connect(&app_data);
+    let exe = Exe::start(&app_data);
+    exe.lines.wait_for("Idle");
+    thread::sleep(Duration::from_millis(700));
+    let written = fs::read(&controller).unwrap();
+    assert!(written.is_empty(), "written before ACE started");
+
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    wait_for_last(&controller, "loose", is_loose);
+    ace.drive();
+    wait_for_last(&controller, "resisting", has_resistance);
+    ace.pause();
+    wait_for_last(&controller, "loose when paused", is_loose);
+    ace.resume();
+    wait_for_last(&controller, "resisting again", has_resistance);
+    ace.quit();
+    let written = wait_for_last(&controller, "released", |report| *report == RELEASE).len();
+
+    // Only looking for ACE is left to do.
+    thread::sleep(Duration::from_millis(500));
+    let used = used_in_2_s(&exe);
+    assert!(used < Duration::from_millis(100), "used {used:?}");
+    let after = fs::read(&controller).unwrap().len() / size_of::<Report>();
+    assert_eq!(after, written, "written after letting go");
+}
+
+/// What happens after the tray's Quit, or closing the window while there's no tray icon. The
+/// window's own tests cover both of those.
+#[test]
+fn quitting_mid_drive_releases_the_controller() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-quit");
+    let controller = connect(&app_data);
+    let mut process = app(&app_data, "quits")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_for_last(&controller, "resisting", has_resistance);
+    writeln!(process.stdin.take().unwrap()).unwrap();
+    assert!(wait_for_end(process).status.success());
+    wait_for_last(&controller, "released", |report| *report == RELEASE);
+}
+
+#[test]
+fn a_panic_mid_drive_releases_the_controller() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-panic-drive");
+    let controller = connect(&app_data);
+    let mut process = app(&app_data, "none")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_for_last(&controller, "resisting", has_resistance);
+    // It panics when it next prints, which is when the drive ends.
+    drop(process.stdout.take());
+    ace.pause();
+    assert_eq!(wait_for_end(process).status.code(), Some(1));
+    let reports = wait_for_last(&controller, "released", |report| *report == RELEASE);
+    assert!(
+        has_resistance(&reports[reports.len() - 2]),
+        "it was already loose"
+    );
 }
 
 /// Windows opens a terminal for any program that isn't.

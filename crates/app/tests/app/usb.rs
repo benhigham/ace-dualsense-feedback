@@ -1,92 +1,22 @@
 //! Made-up recordings in, the reports that a controller would get out.
 
-use std::array;
-use std::collections::{BTreeSet, VecDeque};
-use std::io;
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::controller::{CloseOnDrop, Controller};
+use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Speed, play};
 use ace_dualsense_feedback::recording::Recording;
-use ace_dualsense_feedback::usb::{Device, Usb};
+use ace_dualsense_feedback::usb::Usb;
 use feedback_core::Trigger;
-use feedback_core::usb::{INPUT_REPORT_SIZE, InputReport, RELEASE, Report};
+use feedback_core::usb::RELEASE;
 
+use crate::fake_controller::{BALANCED, Effect, Effects, FakeDevice, OFF};
 use crate::made_up::MadeUp;
 use crate::play_all;
-
-/// A controller that remembers the reports it gets.
-#[derive(Clone, Default)]
-pub struct FakeDevice {
-    reports: Arc<Mutex<Vec<Report>>>,
-    /// How many reports it takes before it's unplugged.
-    unplugged_after: Option<usize>,
-    /// Its input reports that haven't been read yet, oldest first.
-    input: Arc<Mutex<VecDeque<InputReport>>>,
-}
-
-impl FakeDevice {
-    pub fn reports(&self) -> Vec<Report> {
-        self.reports.lock().unwrap().clone()
-    }
-
-    /// What each report has the triggers do.
-    pub fn effects(&self) -> Vec<Effects> {
-        self.reports().iter().map(effects).collect()
-    }
-
-    /// Adds an input report with the triggers pressed this far, out of 255.
-    fn press(&self, brake: u8, throttle: u8) {
-        let mut report = [0; INPUT_REPORT_SIZE];
-        report[0] = 0x01;
-        report[5..7].copy_from_slice(&[brake, throttle]);
-        self.input.lock().unwrap().push_back(report);
-    }
-}
-
-/// What the brake trigger does, then the throttle trigger.
-pub type Effects = [Effect; 2];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Effect {
-    /// How hard it pushes back in each tenth of its travel, from 0 to 8.
-    Held([u8; 10]),
-    /// How hard it pushes back everywhere, out of 255.
-    Force(u8),
-    /// Its amplitude everywhere, from 1 to 8, and its frequency.
-    Vibration(u8, u8),
-}
-
-/// Reads the effects back out of a report, which mustn't have any trigger mode other than off,
-/// resistance, force and vibration.
-fn effects(report: &Report) -> Effects {
-    [22, 11].map(|start| {
-        let effect = &report[start..start + 11];
-        if effect[0] == 0x01 {
-            assert_eq!((effect[1], &effect[3..]), (0, &[0; 8][..]), "{report:02X?}");
-            return Effect::Force(effect[2]);
-        }
-        let active = u16::from_le_bytes([effect[1], effect[2]]);
-        let packed = u32::from_le_bytes(effect[3..7].try_into().unwrap());
-        let zones: [u8; 10] = array::from_fn(|zone| match active >> zone & 1 {
-            1 => (packed >> (3 * zone) & 7) as u8 + 1,
-            _ => 0,
-        });
-        if effect[0] == 0x26 {
-            assert!(zones[0] > 0 && zones == [zones[0]; 10], "{report:02X?}");
-            assert_eq!([effect[7], effect[8], effect[10]], [0; 3], "{report:02X?}");
-            return Effect::Vibration(zones[0], effect[9]);
-        }
-        assert_eq!(effect[7..], [0; 4], "{report:02X?}");
-        match effect[0] {
-            0x05 => assert_eq!((active, packed), (0, 0), "{report:02X?}"),
-            0x21 => assert_ne!(active, 0, "{report:02X?}"),
-            _ => panic!("another mode in {report:02X?}"),
-        }
-        Effect::Held(zones)
-    })
-}
 
 /// Checks that every report changes something or has a force, which is always written again, and
 /// that no held strength changes by more than one, so nothing snaps. Leave out the release, which
@@ -106,28 +36,6 @@ pub fn check_smooth(reports: &[Effects]) {
         }
     }
 }
-
-impl Device for FakeDevice {
-    fn write(&mut self, report: &Report) -> io::Result<()> {
-        let mut reports = self.reports.lock().unwrap();
-        if self.unplugged_after == Some(reports.len()) {
-            return Err(io::Error::other("unplugged"));
-        }
-        reports.push(*report);
-        Ok(())
-    }
-
-    fn read(&mut self) -> io::Result<Option<InputReport>> {
-        Ok(self.input.lock().unwrap().pop_front())
-    }
-}
-
-const OFF: Effects = [Effect::Held([0; 10]); 2];
-/// The trigger prototype's zones.
-const BALANCED: Effects = [
-    Effect::Held([3, 3, 4, 4, 4, 5, 5, 6, 7, 8]),
-    Effect::Held([2, 2, 2, 2, 3, 3, 3, 3, 4, 5]),
-];
 
 /// A pause between two drives, each of them Resuming and then Driving.
 fn two_drives() -> MadeUp {
@@ -278,5 +186,45 @@ fn abs_is_written_at_every_step_and_leaves_held_resistance_alone() {
         });
         let expected = (u8::from(brake) * 0x08) | (u8::from(throttle) * 0x04);
         assert_eq!(report[1] & 0x0C, expected, "{pair:?}");
+    }
+}
+
+#[test]
+fn closing_tries_again_if_the_release_fails() {
+    let device = FakeDevice::default();
+    let controller = Controller::new({
+        let device = device.clone();
+        move || Ok(device.clone())
+    });
+    controller.take().unwrap();
+    device.refusing.store(true, Relaxed);
+    let accepting = thread::spawn({
+        let device = device.clone();
+        move || {
+            thread::sleep(Duration::from_millis(50));
+            device.refusing.store(false, Relaxed);
+        }
+    });
+    drop(CloseOnDrop::new(&controller, &Log::default()));
+    accepting.join().unwrap();
+    assert_eq!(device.reports(), [RELEASE]);
+}
+
+#[test]
+fn taking_another_controller_releases_the_last_one_if_it_can() {
+    for unplugged in [false, true] {
+        let [first, second] = [(); 2].map(|()| FakeDevice::default());
+        let found = Mutex::new(vec![second.clone(), first.clone()]);
+        let controller = Controller::new(move || Ok(found.lock().unwrap().pop().unwrap()));
+        controller.take().unwrap();
+        first.refusing.store(true, Relaxed);
+        assert!(controller.let_go().is_err());
+        first.refusing.store(unplugged, Relaxed);
+
+        controller.take().unwrap();
+        assert_eq!(first.reports().len(), usize::from(!unplugged));
+        assert_eq!(second.reports().len(), 0);
+        controller.let_go().unwrap();
+        assert_eq!(second.reports(), [RELEASE]);
     }
 }

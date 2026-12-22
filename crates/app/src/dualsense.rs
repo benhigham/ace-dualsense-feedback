@@ -8,6 +8,7 @@ pub use on_windows::DualSense;
 #[cfg(windows)]
 mod on_windows {
     use std::io;
+    use std::time::Duration;
 
     use feedback_core::usb::{INPUT_REPORT_SIZE, InputReport, Report};
     use hidapi::{BusType, HidApi, HidDevice};
@@ -53,10 +54,10 @@ mod on_windows {
 
         /// Windows queues them from when the device is opened, and drops the oldest if they aren't
         /// read for long enough.
-        fn read(&mut self) -> io::Result<Option<InputReport>> {
+        fn read(&mut self, wait: Duration) -> io::Result<Option<InputReport>> {
             let mut report = [0; INPUT_REPORT_SIZE];
             let length = (self.0)
-                .read_timeout(&mut report, 0)
+                .read_timeout(&mut report, wait.as_millis() as i32)
                 .map_err(io::Error::other)?;
             Ok((length > 0).then_some(report))
         }
@@ -66,6 +67,7 @@ mod on_windows {
 #[cfg(not(windows))]
 mod elsewhere {
     use std::io;
+    use std::time::Duration;
 
     use feedback_core::usb::{InputReport, Report};
 
@@ -88,7 +90,7 @@ mod elsewhere {
             match *self {}
         }
 
-        fn read(&mut self) -> io::Result<Option<InputReport>> {
+        fn read(&mut self, _: Duration) -> io::Result<Option<InputReport>> {
             match *self {}
         }
     }

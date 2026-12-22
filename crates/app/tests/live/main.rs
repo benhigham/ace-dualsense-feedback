@@ -4,22 +4,29 @@
 
 mod exe;
 mod fake_ace;
+#[path = "../fake_controller/mod.rs"]
+mod fake_controller;
 mod lines;
 
 use std::fs;
+use std::io;
 use std::mem;
 use std::ops::ControlFlow;
 use std::path::Path;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::controller::Controller;
 use ace_dualsense_feedback::live::{self, DriveTiming};
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
 use feedback_core::State::{self, Driving, Idle, Resuming};
+use feedback_core::usb::RELEASE;
 
 use fake_ace::{FakeAce, LIVE, OFF, PAUSED, pages_that_exist};
+use fake_controller::{BALANCED, FakeDevice, OFF as LOOSE};
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -43,6 +50,8 @@ struct Seen {
     whole: bool,
     state: State,
     drive: DriveTiming,
+    /// Whether something had just gone wrong with the controller.
+    problem: bool,
 }
 
 /// The app's live telemetry, running on its own thread while a test tells the fake ACE what to do.
@@ -59,14 +68,26 @@ impl App {
         Self::start_with(Recorder::new("not used".into()))
     }
 
+    /// Without a controller.
     fn start_with(recorder: Recorder) -> Self {
+        let nothing = || Err::<FakeDevice, _>(io::Error::from(io::ErrorKind::NotFound));
+        Self::start_with_controller(recorder, Controller::new(nothing))
+    }
+
+    fn start_with_device(device: &FakeDevice) -> Self {
+        let device = device.clone();
+        let controller = Controller::new(move || Ok(device.clone()));
+        Self::start_with_controller(Recorder::new("not used".into()), controller)
+    }
+
+    fn start_with_controller(recorder: Recorder, controller: Controller<FakeDevice>) -> Self {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(Mutex::new(false));
         let hold_up = Arc::new(Mutex::new(Duration::ZERO));
         let thread = thread::spawn({
             let (seen, stop, hold_up) = (seen.clone(), stop.clone(), hold_up.clone());
             move || {
-                live::run(&recorder, |step| {
+                live::run(&recorder, &controller, |step| {
                     let int = |page: &[u8], at: usize| {
                         i32::from_le_bytes(page[at..at + 4].try_into().unwrap())
                     };
@@ -80,6 +101,7 @@ impl App {
                             .is_none_or(|page| int(page, page.len() - 4) <= int(page, 0)),
                         state: step.status.state,
                         drive: step.drive,
+                        problem: step.problem.is_some(),
                     });
                     thread::sleep(mem::take(&mut *hold_up.lock().unwrap()));
                     match *stop.lock().unwrap() {
@@ -325,4 +347,139 @@ fn a_drive_can_be_saved_while_it_goes_on() {
         "{} of {written}",
         counters.len()
     );
+}
+
+/// Waits until the controller has been given something.
+fn wait_until(device: &FakeDevice, what: &str, given: impl Fn(&FakeDevice) -> bool) {
+    let started = Instant::now();
+    while !given(device) {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "never {what}, only {:?}",
+            device.effects().last()
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn the_triggers_follow_the_car_until_ace_closes() {
+    let _guard = one_at_a_time();
+    let device = FakeDevice::default();
+    let app = App::start_with_device(&device);
+    app.wait_for("ACE closed", |seen| !seen.ace_running);
+    thread::sleep(Duration::from_millis(700));
+    assert!(device.reports().is_empty(), "written before ACE started");
+
+    for _ in 0..2 {
+        let mut ace = FakeAce::start();
+        ace.menu();
+        ace.load();
+        app.wait_for("a loaded session", |seen| seen.counter.is_some());
+        wait_until(&device, "off", |device| {
+            device.effects().last() == Some(&LOOSE)
+        });
+        ace.drive();
+        wait_until(&device, "driving", |device| {
+            device.effects().last() == Some(&BALANCED)
+        });
+        ace.pause();
+        wait_until(&device, "paused", |device| {
+            device.effects().last() == Some(&LOOSE)
+        });
+        assert_ne!(device.reports().last(), Some(&RELEASE), "let go by a pause");
+        ace.resume();
+        wait_until(&device, "resumed", |device| {
+            device.effects().last() == Some(&BALANCED)
+        });
+        ace.kill();
+        wait_until(&device, "let go", |device| {
+            device.reports().last() == Some(&RELEASE)
+        });
+        let written = device.reports().len();
+        app.wait_for("ACE closed", |seen| !seen.ace_running);
+        thread::sleep(Duration::from_millis(700));
+        assert_eq!(device.reports().len(), written, "written after letting go");
+    }
+}
+
+#[test]
+fn each_input_report_makes_one_step_until_they_stop() {
+    let _guard = one_at_a_time();
+    let device = FakeDevice::default();
+    let app = App::start_with_device(&device);
+    let _ace = FakeAce::start();
+    app.wait_for("ACE running", |seen| seen.ace_running);
+    let steps_since = |last: &mut usize| {
+        let steps = app.seen.lock().unwrap().len();
+        steps - mem::replace(last, steps)
+    };
+
+    // About twice as often as the timer.
+    let started = Instant::now();
+    let mut last = 0;
+    steps_since(&mut last);
+    for report in 1..=1000 {
+        device.press(0, 0);
+        let next = started + Duration::from_millis(2) * report;
+        thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+    // Reports that come together only make one, on a small computer that's fallen behind.
+    let steps = steps_since(&mut last);
+    assert!((900..=1010).contains(&steps), "{steps} for 1000 reports");
+
+    thread::sleep(Duration::from_secs(2));
+    let steps = steps_since(&mut last);
+    assert!((400..=510).contains(&steps), "{steps} in 2 s of no reports");
+}
+
+#[test]
+fn a_controller_that_is_slow_and_then_fails_never_holds_up_the_telemetry() {
+    let _guard = one_at_a_time();
+    let device = FakeDevice {
+        write_takes: Duration::from_millis(300),
+        unplugged_after: Some(2),
+        ..FakeDevice::default()
+    };
+    let app = App::start_with_device(&device);
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    app.wait_for("a loaded session", |seen| seen.counter.is_some());
+    let before = ace.drive();
+    app.wait_for("the failure", |seen| seen.problem);
+    thread::sleep(Duration::from_secs(1));
+    let written = u64::try_from(ace.pause() - before).unwrap();
+    let pause = app.wait_for("the pause", |seen| seen.status == Some(PAUSED));
+
+    let drive = pause.last().unwrap().drive;
+    assert!(drive.longest_gap >= Duration::from_millis(300), "{drive:?}");
+    let read = drive.physics_frames;
+    assert!(read * 100 >= written * 98, "{read} of {written}");
+    // The timer has taken over, and the failure is only reported once.
+    assert!(pause.len() > 200, "{} steps", pause.len());
+    assert!(pause.iter().all(|seen| !seen.problem));
+    assert_eq!(device.reports().len(), 2);
+}
+
+#[test]
+fn a_release_that_fails_when_ace_closes_is_tried_again() {
+    let _guard = one_at_a_time();
+    let device = FakeDevice::default();
+    let app = App::start_with_device(&device);
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_until(&device, "driving", |device| {
+        device.effects().last() == Some(&BALANCED)
+    });
+    device.refusing.store(true, Relaxed);
+    ace.kill();
+    app.wait_for("ACE closed", |seen| !seen.ace_running && seen.state == Idle);
+    thread::sleep(Duration::from_millis(100));
+    device.refusing.store(false, Relaxed);
+    wait_until(&device, "let go", |device| {
+        device.reports().last() == Some(&RELEASE)
+    });
 }

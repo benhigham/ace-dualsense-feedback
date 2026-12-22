@@ -5,6 +5,8 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
+use feedback_core::usb::{RELEASE, Report};
+
 use crate::made_up::{self, MadeUp};
 
 /// On Linux it has no display, so no window opens during the tests.
@@ -21,6 +23,7 @@ fn app_with_data(folder: &Path, args: &[&str]) -> Output {
         .args(args)
         .env("APPDATA", folder)
         .env("XDG_DATA_HOME", folder)
+        .env("ACE_FEEDBACK_TEST_CONTROLLER", folder.join("controller"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("WAYLAND_SOCKET")
@@ -90,23 +93,36 @@ fn plays_on_without_a_window_when_there_is_no_display() {
     );
 }
 
-/// A connected controller would make it play instead, so on Windows this tests less then.
 #[test]
 fn says_why_it_cannot_play_to_a_controller() {
     let path = MadeUp::new().status(1, 3).save("cli-usb");
     let args = ["--play", path.to_str().unwrap(), "--to", "usb"];
     let output = app(&[&args[..], &["--speed", "max"]].concat());
-    if cfg!(windows) && output.status.success() {
-        assert!(text(&output.stdout).contains("End"), "{output:?}");
-        return;
-    }
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(text(&output.stdout), "");
-    let expected = match cfg!(windows) {
-        true => "Connect your DualSense via USB",
-        false => "only works on Windows",
-    };
-    assert!(text(&output.stderr).contains(expected), "{output:?}");
+    assert!(
+        text(&output.stderr).contains("Can't use --to usb"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn playing_to_a_controller_ends_by_releasing_it() {
+    let path = (MadeUp::new().status(1, 2).counter_runs(6, 600)).save("cli-usb-release");
+    let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-usb-data");
+    fs::create_dir_all(&data).unwrap();
+    let controller = data.join("controller");
+    for speed in ["1", "max"] {
+        fs::write(&controller, []).unwrap();
+        let args = ["--play", path.to_str().unwrap(), "--to", "usb"];
+        let output = app_with_data(&data, &[&args[..], &["--speed", speed]].concat());
+        assert!(output.status.success(), "{output:?}");
+        let written = fs::read(&controller).unwrap();
+        let reports: &[Report] = written.as_chunks().0;
+        let (last, others) = reports.split_last().unwrap();
+        assert_eq!(*last, RELEASE);
+        assert_eq!(others.last().unwrap()[22], 0x21, "it had resistance");
+    }
 }
 
 #[test]

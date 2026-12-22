@@ -13,8 +13,9 @@ use feedback_core::State::{self, Driving, Idle, Resuming};
 use feedback_core::usb::RELEASE;
 use feedback_core::{Capabilities, Colour, ControllerFrame, Resistance, Rumble, Trigger};
 
+use crate::fake_controller::{Effect, Effects, FakeDevice};
 use crate::recorder::{empty_folder, record, recorder, save};
-use crate::usb::{Effect, Effects, FakeDevice, check_smooth};
+use crate::usb::check_smooth;
 use crate::window::headline;
 use crate::{play_all, play_all_into, states};
 
