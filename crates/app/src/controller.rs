@@ -3,9 +3,16 @@
 
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use crate::log::Log;
 use crate::usb::{Device, Usb};
+
+/// How many times to try to release the controller as the app ends, and how far apart. A write can
+/// take a second to fail, and after Ctrl+C Windows only waits about 5 seconds.
+const CLOSE_TRIES: u32 = 3;
+const CLOSE_EVERY: Duration = Duration::from_millis(100);
 
 /// Finds the controller, and lets go of it. Clones share it, so that any thread can close it.
 pub struct Controller<D> {
@@ -48,6 +55,9 @@ impl<D: Device> Controller<D> {
         if held.closed {
             return Err(io::Error::other("the app is closing"));
         }
+        // The last one is only still here if it couldn't be released, and it may be another
+        // controller. If it's been unplugged this fails again, which mustn't stop the new one.
+        let _ = Self::release(&mut held);
         held.usb = Some(usb.clone());
         Ok(usb)
     }
@@ -100,7 +110,15 @@ impl<D: Device> CloseOnDrop<D> {
     }
 
     pub fn close(&self) {
-        if let Err(error) = self.controller.close() {
+        let mut result = self.controller.close();
+        for _ in 1..CLOSE_TRIES {
+            if result.is_ok() {
+                return;
+            }
+            thread::sleep(CLOSE_EVERY);
+            result = self.controller.close();
+        }
+        if let Err(error) = result {
             self.log.write_and_print(&not_released(&error));
         }
     }

@@ -1,9 +1,13 @@
 //! Made-up recordings in, the reports that a controller would get out.
 
 use std::collections::BTreeSet;
+use std::sync::Mutex;
+use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::controller::{CloseOnDrop, Controller};
+use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Speed, play};
 use ace_dualsense_feedback::recording::Recording;
 use ace_dualsense_feedback::usb::Usb;
@@ -182,5 +186,45 @@ fn abs_is_written_at_every_step_and_leaves_held_resistance_alone() {
         });
         let expected = (u8::from(brake) * 0x08) | (u8::from(throttle) * 0x04);
         assert_eq!(report[1] & 0x0C, expected, "{pair:?}");
+    }
+}
+
+#[test]
+fn closing_tries_again_if_the_release_fails() {
+    let device = FakeDevice::default();
+    let controller = Controller::new({
+        let device = device.clone();
+        move || Ok(device.clone())
+    });
+    controller.take().unwrap();
+    device.refusing.store(true, Relaxed);
+    let accepting = thread::spawn({
+        let device = device.clone();
+        move || {
+            thread::sleep(Duration::from_millis(50));
+            device.refusing.store(false, Relaxed);
+        }
+    });
+    drop(CloseOnDrop::new(&controller, &Log::default()));
+    accepting.join().unwrap();
+    assert_eq!(device.reports(), [RELEASE]);
+}
+
+#[test]
+fn taking_another_controller_releases_the_last_one_if_it_can() {
+    for unplugged in [false, true] {
+        let [first, second] = [(); 2].map(|()| FakeDevice::default());
+        let found = Mutex::new(vec![second.clone(), first.clone()]);
+        let controller = Controller::new(move || Ok(found.lock().unwrap().pop().unwrap()));
+        controller.take().unwrap();
+        first.refusing.store(true, Relaxed);
+        assert!(controller.let_go().is_err());
+        first.refusing.store(unplugged, Relaxed);
+
+        controller.take().unwrap();
+        assert_eq!(first.reports().len(), usize::from(!unplugged));
+        assert_eq!(second.reports().len(), 0);
+        controller.let_go().unwrap();
+        assert_eq!(second.reports(), [RELEASE]);
     }
 }
