@@ -31,7 +31,7 @@ cargo run
 
 This runs the same program that players open, so it has no terminal of its own, but it prints in yours. Start it before or after ACE. A small window shows the status. Closing it hides it, and the app keeps running: the tray icon shows the status, and its menu opens the window again or quits. If there's no tray icon, closing the window quits. The terminal also shows each change of state with its time. If the window can't open, a message box says why and the app ends.
 
-The app has the controller only while ACE runs. The triggers follow the car while you drive, and are off when you pause. When ACE closes, the app turns them off and then leaves the controller alone, so other games can use it. It lets go when you quit too, and on Ctrl+C. For now it only looks for a controller when ACE starts, so if you connect or unplug one after that, restart ACE or the app. Without a controller, the status still works.
+The app has the controller only while ACE runs. The triggers follow the car while you drive, and are off when you pause. When ACE closes, the app turns them off and then leaves the controller alone, so other games can use it. It lets go when you quit too, on Ctrl+C, and when Windows sleeps, shuts down or signs you out. After waking, it carries on by itself. For now it only looks for a controller when ACE starts, so if you connect or unplug one after that, restart ACE or the app. Without a controller, the status still works.
 
 `cargo run` waits for the app. If you start the `.exe` from a terminal yourself, its output still goes there, but the terminal doesn't wait for a windowed program, so the prompt can come back before the output does. To make it wait, run it like this:
 
@@ -46,6 +46,8 @@ start /b /wait "" ace-dualsense-feedback.exe --play drive.acetrec
 ```
 
 Output sent to a file or another program works as usual. Closing the terminal still ends an app that was started from it, and so can Ctrl+C.
+
+**If the app dies:** a trigger stays stiff until something turns it off, so the app starts a second copy of itself, `ace-dualsense-feedback.exe --watchdog <pid>`. It does this whenever it may use a controller, including for playback with `--to usb`. The watchdog waits for the app to end. If the app still had the controller, the watchdog releases it, and otherwise it writes nothing. Then it ends too. It has no window, tray icon or log. The app tells it which controller it has through a pipe, and Windows closes that when the app ends, so the process ID only shows which app a watchdog belongs to. If it can't start, the log says so. If a trigger ever does stay stiff, unplug the controller and plug it back in.
 
 **Find the log (Windows):** without `--play`, the app also keeps a log in `%AppData%\ACE DualSense Feedback\log.txt`. It has the app's version, when it started, each change of state, the timing after each drive, and any errors. You can attach it to a problem report: it has no names, car IDs or file paths in it. It holds at most 1 MB, and then becomes `log-old.txt`, replacing the last one.
 
@@ -73,6 +75,6 @@ This prints each change of state with its time. `--to capture` keeps the control
 cargo run -- --play recordings/amg-collision-light-20261214-183145.acetrec --to usb
 ```
 
-Both triggers have resistance for as long as the recording is Driving or Resuming. It eases in and off over 0.3 s. The brake trigger pulses when ABS works or a wheel locks, and the throttle trigger when TC works or the wheels spin, each with its own rhythm. Pulses follow how far you press the trigger rather than the recording. If there are several controllers, it uses the first one it finds. The app releases the triggers when the recording ends, when you quit, and on Ctrl+C. Closing the window only hides it if there's a tray icon, so quit from the icon's menu to stop early. If a crash ever leaves a trigger stiff, unplug the controller and plug it back in.
+Both triggers have resistance for as long as the recording is Driving or Resuming. It eases in and off over 0.3 s. The brake trigger pulses when ABS works or a wheel locks, and the throttle trigger when TC works or the wheels spin, each with its own rhythm. Pulses follow how far you press the trigger rather than the recording. If there are several controllers, it uses the first one it finds. The app releases the triggers when the recording ends, when you quit, and on Ctrl+C. Closing the window only hides it if there's a tray icon, so quit from the icon's menu to stop early. It also releases them when Windows sleeps, and the rest of the recording then plays without the controller.
 
 Each [CI run](https://github.com/benhigham/ace-dualsense-feedback/actions/workflows/ci.yml) keeps a Windows build of the app as a download.

@@ -77,7 +77,8 @@ pub struct DriveTiming {
 /// Follows ACE, calling `on_step` after each step of the core until it says to stop. The recorder
 /// gets everything that's read, because steps are too far apart to see every physics frame.
 ///
-/// The app has the controller for as long as ACE is running, whenever it's connected. It may still
+/// The app has the controller for as long as ACE is running, whenever it's connected, except while
+/// it's paused. It may still
 /// have it when this returns or panics, so close it afterwards.
 pub fn run<D: Device + Send + 'static>(
     recorder: &Recorder,
@@ -127,7 +128,8 @@ struct LiveController<'a, D> {
     /// Whether there's a controller that works, once the app knows.
     found: Option<bool>,
     usb: Option<Usb<D>>,
-    ace_running: bool,
+    /// While the app should have the controller, how many times that has been paused before.
+    wanted: Option<u32>,
     /// Whether the controller's reports set the pace. The timer does when they stop.
     reporting: bool,
     timer: Pace,
@@ -145,7 +147,7 @@ impl<'a, D: Device + Send + 'static> LiveController<'a, D> {
             search: Search::start(controller.clone()),
             found: None,
             usb: None,
-            ace_running: false,
+            wanted: None,
             reporting: false,
             timer: Pace::new(STEP),
             release_tries: 0,
@@ -154,10 +156,15 @@ impl<'a, D: Device + Send + 'static> LiveController<'a, D> {
         }
     }
 
-    /// Has the controller only while ACE is running. Returns whether it has just been connected to.
+    /// Has the controller only while ACE is running, and not while the PC sleeps or shuts down.
+    /// Returns whether it has just been connected to.
     fn follow(&mut self, ace_running: bool) -> bool {
-        if ace_running != mem::replace(&mut self.ace_running, ace_running) {
-            if ace_running {
+        let wanted = self.controller.pauses().filter(|_| ace_running);
+        let is_wanted = wanted.is_some();
+        if wanted != mem::replace(&mut self.wanted, wanted) {
+            if is_wanted {
+                // From before a pause that was too short to notice.
+                self.usb = None;
                 // Taking it releases it first if that's still to do.
                 self.release_tries = 0;
                 self.search.look_for(Look::ToTake, Duration::ZERO);
@@ -171,17 +178,17 @@ impl<'a, D: Device + Send + 'static> LiveController<'a, D> {
         let mut connected = false;
         while let Some(saw) = self.search.saw() {
             match saw {
-                Saw::Taken(usb) if ace_running => {
+                Saw::Taken(usb) if is_wanted => {
                     self.usb = Some(usb);
                     self.reporting = true;
                     connected = true;
                 }
-                // ACE closed while it was being taken.
+                // ACE closed, or a pause started, while it was being taken.
                 Saw::Taken(_) => self.let_go(),
-                Saw::NotTaken(error) if ace_running => self.not_found(&error),
-                Saw::Connected if !ace_running => self.is_working(),
-                Saw::NotConnected(error) if !ace_running => self.not_found(&error),
-                // From before ACE started or closed.
+                Saw::NotTaken(error) if is_wanted => self.not_found(&error),
+                Saw::Connected if !is_wanted => self.is_working(),
+                Saw::NotConnected(error) if !is_wanted => self.not_found(&error),
+                // From before that changed.
                 Saw::NotTaken(_) | Saw::Connected | Saw::NotConnected(_) => {}
             }
         }
