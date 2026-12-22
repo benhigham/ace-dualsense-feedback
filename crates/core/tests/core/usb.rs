@@ -10,6 +10,13 @@ const BALANCED_BRAKE: Resistance = Resistance {
     wall: 85,
 };
 
+const BALANCED_THROTTLE: Resistance = Resistance {
+    initial: 20,
+    at_wall: 45,
+    end: 60,
+    wall: 90,
+};
+
 fn hex(bytes: &[u8]) -> String {
     let bytes: Vec<_> = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
     bytes.join(" ")
@@ -41,15 +48,35 @@ fn balanced_brake_resistance_becomes_the_prototypes_zones() {
 }
 
 #[test]
+fn balanced_throttle_resistance_becomes_the_prototypes_zones() {
+    let expected = TriggerEffect::zones([2, 2, 2, 2, 3, 3, 3, 3, 4, 5]);
+    let effect = TriggerEffect::from(Trigger::Resistance(BALANCED_THROTTLE));
+    assert_eq!(effect, expected);
+    assert_eq!(hex(effect.bytes()), "21 FF 03 49 22 49 23 00 00 00 00");
+}
+
+#[test]
+fn resistance_too_weak_for_any_zone_is_the_same_as_off() {
+    let effect = TriggerEffect::from(Trigger::Resistance(Resistance {
+        initial: 1,
+        at_wall: 3,
+        end: 6,
+        wall: 85,
+    }));
+    assert_eq!(hex(effect.bytes()), "05 00 00 00 00 00 00 00 00 00 00");
+}
+
+#[test]
 fn a_report_has_both_triggers_and_silent_rumble() {
     let report = usb::report(&ControllerFrame {
         brake_trigger: Trigger::Resistance(BALANCED_BRAKE),
+        throttle_trigger: Trigger::Resistance(BALANCED_THROTTLE),
         ..ControllerFrame::default()
     });
     assert_eq!(
         hex(&report),
         "02 0E 40 00 00 00 00 00 00 00 00 \
-         05 00 00 00 00 00 00 00 00 00 00 \
+         21 FF 03 49 22 49 23 00 00 00 00 \
          21 FF 03 D2 36 B2 3E 00 00 00 00 \
          00 00 00 00 00 00 04 00 00 00 00 00 00 00 00"
     );

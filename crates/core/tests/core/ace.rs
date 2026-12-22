@@ -10,27 +10,30 @@ use feedback_core::{
     Colour, ControllerFrame, Core, Pages, Resistance, Rumble, Settings, Status, Trigger,
 };
 
-/// What the controller should do in each state.
-fn expected_frame(state: State) -> ControllerFrame {
-    ControllerFrame {
-        brake_trigger: match state {
-            Driving | Resuming => Trigger::Resistance(Resistance {
-                initial: 35,
-                at_wall: 75,
-                end: 100,
-                wall: 85,
-            }),
-            Idle => Trigger::Off,
-        },
-        throttle_trigger: Trigger::Off,
-        lightbar: Colour {
-            red: 0,
-            green: 0,
-            blue: 0,
-        },
-        rumble: Rumble { heavy: 0, light: 0 },
-    }
-}
+/// Balanced's resistance, on both triggers.
+pub const FULL: ControllerFrame = ControllerFrame {
+    brake_trigger: Trigger::Resistance(Resistance {
+        initial: 35,
+        at_wall: 75,
+        end: 100,
+        wall: 85,
+    }),
+    throttle_trigger: Trigger::Resistance(Resistance {
+        initial: 20,
+        at_wall: 45,
+        end: 60,
+        wall: 90,
+    }),
+    lightbar: Colour {
+        red: 0,
+        green: 0,
+        blue: 0,
+    },
+    rumble: Rumble { heavy: 0, light: 0 },
+};
+
+/// How long resistance takes to ease in or off.
+const EASE: Duration = Duration::from_millis(300);
 
 pub const REPLAY: i32 = 1;
 pub const LIVE: i32 = 2;
@@ -43,6 +46,11 @@ const STATIC_SIZE: usize = 4096;
 
 pub struct Ace {
     core: Core,
+    pub settings: Settings,
+    /// What came out of the last step.
+    pub frame: ControllerFrame,
+    /// When the state last became Idle or stopped being Idle, and whether it's Idle.
+    idle_changed: (Duration, bool),
     pub now: Duration,
     pub running: bool,
     /// Written to the graphics page at each step.
@@ -59,6 +67,9 @@ impl Ace {
     pub fn found(status: i32) -> Self {
         let mut ace = Self {
             core: Core::default(),
+            settings: Settings::default(),
+            frame: ControllerFrame::default(),
+            idle_changed: (Duration::ZERO, true),
             now: Duration::ZERO,
             running: true,
             status,
@@ -146,7 +157,8 @@ impl Ace {
         status
     }
 
-    /// The frame should depend only on the state, so every step checks that too.
+    /// Whatever else a test is about, the resistance should have settled 0.3 s after the state
+    /// becomes Idle or stops being Idle, so every step checks that too.
     pub fn step_with(&mut self, physics: Option<&[u8]>, graphics: Option<&[u8]>) -> Status {
         let pages = Pages {
             ace_running: self.running,
@@ -154,8 +166,23 @@ impl Ace {
             graphics,
             static_page: self.static_page.as_deref(),
         };
-        let (status, frame) = self.core.step(self.now, &pages, &Settings::default());
-        assert_eq!(frame, expected_frame(status.state), "at {:?}", self.now);
+        let (status, frame) = self.core.step(self.now, &pages, &self.settings);
+        self.frame = frame;
+        let idle = status.state == Idle;
+        if idle != self.idle_changed.1 {
+            self.idle_changed = (self.now, idle);
+        }
+        if self.now - self.idle_changed.0 >= EASE {
+            let settled = match idle {
+                true => ControllerFrame::default(),
+                false => ControllerFrame {
+                    brake_trigger: Trigger::Resistance(self.settings.brake_resistance),
+                    throttle_trigger: Trigger::Resistance(self.settings.throttle_resistance),
+                    ..ControllerFrame::default()
+                },
+            };
+            assert_eq!(frame, settled, "at {:?}", self.now);
+        }
         self.now += Duration::from_millis(4);
         status
     }
