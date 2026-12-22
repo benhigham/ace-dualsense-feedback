@@ -57,7 +57,8 @@ impl AppSettings {
         Self { file, values }
     }
 
-    /// Whether closing the window leaves the app running, if there's a tray icon.
+    /// Whether there's a tray icon, where that's possible, and closing the window leaves the app
+    /// running there.
     pub fn keep_in_tray(&self) -> bool {
         self.values.keep_in_tray
     }

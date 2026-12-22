@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use ace_dualsense_feedback::app_settings::AppSettings;
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::status::AppStatus;
-use ace_dualsense_feedback::window::{self, Remote, StatusWindow};
+use ace_dualsense_feedback::window::{self, Remote, StatusWindow, TrayIconState};
 use eframe::egui::accesskit::{Action, Live, Role, Toggled};
 use eframe::egui::{
     Key, Modifiers, OutputCommand, Rect, ViewportCommand, ViewportEvent, ViewportId,
@@ -168,7 +168,7 @@ impl Window {
     /// The same, but with a tray icon.
     fn open_settings_with_tray_in(folder: &Path, scale: f32) -> Self {
         let mut window = Self::open_in(folder, scale);
-        window.remote.set_has_tray_icon(true);
+        window.remote.set_tray_icon(TrayIconState::Shown);
         window.click(SETTINGS);
         window
     }
@@ -357,7 +357,7 @@ fn every_control_has_a_name_and_works_from_the_keyboard() {
     let folder = empty_folder("window-keyboard");
     for (status, headline) in every_status("keyboard") {
         let mut window = Window::open_in(&folder, 1.0);
-        window.remote.set_has_tray_icon(true);
+        window.remote.set_tray_icon(TrayIconState::Shown);
         window.show(status, headline);
         let report = match headline {
             NEW_VERSION | NOT_SUPPORTED => &[REPORT][..],
@@ -513,7 +513,7 @@ const HIDE: [ViewportCommand; 2] = [
 #[test]
 fn closing_hides_the_window_while_there_is_a_tray_icon() {
     let mut window = Window::open(1.0);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     assert_eq!(window.close(), HIDE);
 }
 
@@ -521,8 +521,8 @@ fn closing_hides_the_window_while_there_is_a_tray_icon() {
 fn closing_quits_while_there_is_no_tray_icon() {
     let mut window = Window::open(1.0);
     assert_eq!(window.close(), [], "before there was an icon");
-    window.remote.set_has_tray_icon(true);
-    window.remote.set_has_tray_icon(false);
+    window.remote.set_tray_icon(TrayIconState::Shown);
+    window.remote.set_tray_icon(TrayIconState::Unavailable);
     assert_eq!(window.close(), [], "after the icon went");
 }
 
@@ -558,6 +558,36 @@ fn keep_in_tray_is_on_at_first_and_then_stays_as_the_player_left_it() {
     assert_eq!(window.close(), HIDE);
 }
 
+#[test]
+fn the_tray_icon_goes_with_keep_in_tray_off_and_comes_back_with_it_on() {
+    let folder = empty_folder("window-tray-icon");
+    let mut window = Window::open_settings_with_tray_in(&folder, 1.0);
+    assert!(window.remote.wants_tray_icon());
+    window.click(KEEP_IN_TRAY);
+    assert!(!window.remote.wants_tray_icon());
+
+    let mut window = Window::open_in(&folder, 1.0);
+    assert!(!window.remote.wants_tray_icon(), "after opening again");
+    window.remote.set_tray_icon(TrayIconState::Off);
+    window.click(SETTINGS);
+    window.click(KEEP_IN_TRAY);
+    assert!(window.remote.wants_tray_icon());
+}
+
+/// Otherwise, nothing would be left to bring it back with.
+#[test]
+fn closing_only_hides_the_window_once_the_icon_is_there() {
+    for (icon, expected) in [
+        (TrayIconState::Off, &[][..]),
+        (TrayIconState::Unavailable, &[]),
+        (TrayIconState::Shown, &HIDE),
+    ] {
+        let mut window = Window::open(1.0);
+        window.remote.set_tray_icon(icon);
+        assert_eq!(window.close(), expected, "with {icon:?}");
+    }
+}
+
 /// Versions before "Keep in tray" only wrote this much.
 #[test]
 fn a_settings_file_from_an_older_version_still_loads() {
@@ -574,12 +604,12 @@ fn a_settings_file_from_an_older_version_still_loads() {
 
 /// It couldn't do anything then.
 #[test]
-fn keep_in_tray_only_shows_while_there_is_a_tray_icon() {
+fn keep_in_tray_only_shows_where_there_can_be_a_tray_icon() {
     let mut window = Window::open(1.0);
     window.click(SETTINGS);
     assert_eq!(window.controls(), names(&[DONE, RECORD, SAVE]));
     assert!(!window.harness.ctx.has_requested_repaint());
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     assert!(
         window.harness.ctx.has_requested_repaint(),
         "it would only show once something else changed"
@@ -589,13 +619,19 @@ fn keep_in_tray_only_shows_while_there_is_a_tray_icon() {
         window.controls(),
         names(&[DONE, KEEP_IN_TRAY, RECORD, SAVE])
     );
+    window.remote.set_tray_icon(TrayIconState::Off);
+    window.harness.run();
+    assert!(
+        window.controls().contains(&Some(KEEP_IN_TRAY.to_owned())),
+        "the player couldn't turn it on again"
+    );
 }
 
 #[test]
 fn the_tray_opens_the_window_in_front_with_the_current_status() {
     let mut window = Window::open(1.0);
     window.show(status(drive("0.10.1"), "window-before-hiding"), DRIVING);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     assert_eq!(window.close(), HIDE);
 
     // The window doesn't draw while it's hidden, so no steps here.
@@ -633,7 +669,7 @@ fn wait_for_status(remote: &Remote, status: AppStatus) {
 #[test]
 fn quitting_from_the_tray_ends_the_app_even_though_there_is_an_icon() {
     let mut window = Window::open(1.0);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     window.close();
     window.remote.quit();
     window.harness.step();
@@ -645,7 +681,7 @@ fn quitting_from_the_tray_ends_the_app_even_though_there_is_an_icon() {
 #[test]
 fn the_app_ends_with_the_statuses_even_while_the_window_is_hidden() {
     let mut window = Window::open(1.0);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     window.close();
     window.statuses = None;
     window.wait_for("it closing", Window::is_closing);
@@ -661,10 +697,10 @@ fn a_window_that_is_closing_for_good_says_it_cannot_open() {
     assert!(!window.remote.open(), "after quitting from the tray");
 
     let mut window = Window::open(1.0);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     window.close();
     assert!(window.remote.open(), "while hidden");
-    window.remote.set_has_tray_icon(false);
+    window.remote.set_tray_icon(TrayIconState::Unavailable);
     window.close();
     assert!(!window.remote.open(), "after closing without an icon");
 

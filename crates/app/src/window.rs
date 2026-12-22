@@ -41,7 +41,7 @@ pub enum Closed {
 }
 
 /// Shows the window until the player quits or the statuses end. On Windows there's a tray icon too,
-/// and closing the window only hides it, unless the player has turned that off. Problems with the
+/// and closing the window only hides it, unless the player has turned those off. Problems with the
 /// icon go in the log. `on_open` gets what controls the window once it's there. This has to run on
 /// the main thread, which some systems need for windows.
 pub fn run(
@@ -89,8 +89,9 @@ pub fn run(
 struct Shared {
     status: AppStatus,
     ended: bool,
-    /// Whether there's a tray icon to bring the window back with.
-    has_tray_icon: bool,
+    tray_icon: TrayIconState,
+    /// Whether the player wants a tray icon, which is the "Keep in tray" setting.
+    wants_tray_icon: bool,
     /// Whether the player has asked for the window, from the tray or by opening the app again. It
     /// lasts until the window has opened.
     open: bool,
@@ -98,6 +99,17 @@ struct Shared {
     /// hide it.
     quit: bool,
     note: Note,
+}
+
+/// Whether there's a tray icon to bring the window back with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TrayIconState {
+    /// There can't be one, such as on Linux or while the taskbar isn't there.
+    #[default]
+    Unavailable,
+    /// There could be, but the player doesn't want one.
+    Off,
+    Shown,
 }
 
 /// What the app settings say about recording, under its controls.
@@ -163,14 +175,19 @@ impl Remote {
         self.ctx.request_repaint();
     }
 
+    /// Whether the player wants a tray icon.
+    pub fn wants_tray_icon(&self) -> bool {
+        self.shared.lock().unwrap().wants_tray_icon
+    }
+
     /// Says whether there's a tray icon. Closing the window can only hide it while there is.
-    pub fn set_has_tray_icon(&self, there: bool) {
+    pub fn set_tray_icon(&self, icon: TrayIconState) {
         let mut shared = self.shared.lock().unwrap();
-        let changed = mem::replace(&mut shared.has_tray_icon, there) != there;
+        let changed = mem::replace(&mut shared.tray_icon, icon) != icon;
         let closing = shared.ended || shared.quit;
         drop(shared);
-        // The app settings show it. The icon also goes as the window closes, which waits for that,
-        // so it mustn't be woken then.
+        // The app settings depend on it. The icon also goes as the window closes, which waits for
+        // that, so it mustn't be woken then.
         if changed && !closing {
             self.ctx.request_repaint();
         }
@@ -218,6 +235,7 @@ impl StatusWindow {
     ) -> Self {
         set_style(ctx);
         recorder.set_on(settings.record_a_drive());
+        shared.lock().unwrap().wants_tray_icon = settings.keep_in_tray();
         // Waking the window can mean waiting for it, so a thread of its own does that.
         thread::spawn({
             let (ctx, shared) = (ctx.clone(), shared.clone());
@@ -289,14 +307,15 @@ impl StatusWindow {
     }
 
     fn show_app_settings(&mut self, ui: &mut Ui) {
-        let has_tray_icon = self.remote.shared.lock().unwrap().has_tray_icon;
-        // Without an icon, it couldn't do anything.
-        if has_tray_icon {
+        let tray_icon = self.remote.shared.lock().unwrap().tray_icon;
+        // It couldn't do anything then.
+        if tray_icon != TrayIconState::Unavailable {
             show_heading(ui, "Window");
             let mut on = self.settings.keep_in_tray();
             let switch = ui.checkbox(&mut on, "Keep running in the tray when I close the window");
             if switch.changed() {
                 self.not_remembered = self.settings.set_keep_in_tray(on).err();
+                self.remote.shared.lock().unwrap().wants_tray_icon = on;
             }
             keep_in_view(&switch);
         }
@@ -381,7 +400,7 @@ impl eframe::App for StatusWindow {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         } else if close_requested {
-            if shared.has_tray_icon && self.settings.keep_in_tray() {
+            if shared.wants_tray_icon && shared.tray_icon == TrayIconState::Shown {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             } else {

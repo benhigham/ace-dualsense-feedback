@@ -212,7 +212,7 @@ fn claim_only_copy() -> Result<OnlyCopy, ExitCode> {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             tell_player(
                 "The app is already running as an administrator or another user, so this copy \
-                 can't open its window. Open it from its tray icon instead.",
+                 can't open its window. Open it from the tray or taskbar instead.",
             );
             Err(ExitCode::FAILURE)
         }
@@ -643,7 +643,7 @@ impl Report {
 fn follow_ace(watcher: &Watcher, controller: Controller<AnyDevice>, log: Log) {
     // A panic here releases the controller at once, however long the window takes to close.
     let _close_on_drop = CloseOnDrop::new(&controller, &log);
-    println!("Reading live telemetry from ACE. Quit from the tray icon to stop.");
+    println!("Reading live telemetry from ACE. Quit the app to stop.");
     let mut report = Report {
         log,
         ..Report::default()
