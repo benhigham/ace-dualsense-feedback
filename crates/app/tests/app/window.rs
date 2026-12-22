@@ -165,6 +165,14 @@ impl Window {
         window
     }
 
+    /// The same, but with a tray icon.
+    fn open_settings_with_tray_in(folder: &Path, scale: f32) -> Self {
+        let mut window = Self::open_in(folder, scale);
+        window.remote.set_has_tray_icon(true);
+        window.click(SETTINGS);
+        window
+    }
+
     fn wait_for(&mut self, what: &str, wanted: impl Fn(&Harness<StatusWindow>) -> bool) {
         let started = Instant::now();
         while !wanted(&self.harness) {
@@ -440,9 +448,7 @@ fn nothing_is_cut_off_at_any_scale() {
         let in_the_way = empty_folder(&format!("window-cut-off-{scale}")).join("file");
         fs::write(&in_the_way, "").unwrap();
         let folder = in_the_way.join("a long name ".repeat(10).trim_end());
-        let mut window = Window::open_in(&folder, scale);
-        window.remote.set_has_tray_icon(true);
-        window.click(SETTINGS);
+        let mut window = Window::open_settings_with_tray_in(&folder, scale);
         // It can't be remembered in that folder either, which takes another line.
         window.click(KEEP_IN_TRAY);
         window.wait_for_note("won't be remembered");
@@ -522,9 +528,7 @@ fn closing_quits_while_there_is_no_tray_icon() {
 
 #[test]
 fn closing_quits_with_keep_in_tray_off_until_it_is_on_again() {
-    let mut window = Window::open_in(&empty_folder("window-keep-in-tray"), 1.0);
-    window.remote.set_has_tray_icon(true);
-    window.click(SETTINGS);
+    let mut window = Window::open_settings_with_tray_in(&empty_folder("window-keep-in-tray"), 1.0);
     window.click(KEEP_IN_TRAY);
     window.click(KEEP_IN_TRAY);
     assert_eq!(window.close(), HIDE, "it's on again");
@@ -536,12 +540,7 @@ fn closing_quits_with_keep_in_tray_off_until_it_is_on_again() {
 #[test]
 fn keep_in_tray_is_on_at_first_and_then_stays_as_the_player_left_it() {
     let folder = empty_folder("window-remembers-tray").join("ACE DualSense Feedback");
-    let open = || {
-        let mut window = Window::open_in(&folder, 1.0);
-        window.remote.set_has_tray_icon(true);
-        window.click(SETTINGS);
-        window
-    };
+    let open = || Window::open_settings_with_tray_in(&folder, 1.0);
     let mut window = open();
     assert!(window.is_ticked(KEEP_IN_TRAY));
     window.click(KEEP_IN_TRAY);
@@ -568,9 +567,7 @@ fn a_settings_file_from_an_older_version_still_loads() {
         "{\n  \"recordADrive\": true\n}",
     )
     .unwrap();
-    let mut window = Window::open_in(&folder, 1.0);
-    window.remote.set_has_tray_icon(true);
-    window.click(SETTINGS);
+    let window = Window::open_settings_with_tray_in(&folder, 1.0);
     assert!(window.is_ticked(RECORD));
     assert!(window.is_ticked(KEEP_IN_TRAY));
 }
@@ -581,7 +578,12 @@ fn keep_in_tray_only_shows_while_there_is_a_tray_icon() {
     let mut window = Window::open(1.0);
     window.click(SETTINGS);
     assert_eq!(window.controls(), names(&[DONE, RECORD, SAVE]));
+    assert!(!window.harness.ctx.has_requested_repaint());
     window.remote.set_has_tray_icon(true);
+    assert!(
+        window.harness.ctx.has_requested_repaint(),
+        "it would only show once something else changed"
+    );
     window.harness.run();
     assert_eq!(
         window.controls(),

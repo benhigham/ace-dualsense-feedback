@@ -1,5 +1,5 @@
-//! The small window that shows the status, and a page of app settings, which can also record a drive
-//! for a bug report.
+//! The small window that shows the status, and a page of app settings, which can also record a
+//! drive for a bug report.
 //!
 //! It receives statuses over a channel, and the recorder does its work on other threads, so however
 //! slow the window is, the telemetry never waits for it. The tray gets the statuses from the same
@@ -41,9 +41,9 @@ pub enum Closed {
 }
 
 /// Shows the window until the player quits or the statuses end. On Windows there's a tray icon too,
-/// and closing the window only hides it, unless the player has turned that off. Problems with the icon go in the log. `on_open` gets what
-/// controls the window once it's there. This has to run on the main thread, which some systems need
-/// for windows.
+/// and closing the window only hides it, unless the player has turned that off. Problems with the
+/// icon go in the log. `on_open` gets what controls the window once it's there. This has to run on
+/// the main thread, which some systems need for windows.
 pub fn run(
     statuses: Receiver<AppStatus>,
     recorder: Recorder,
@@ -165,7 +165,15 @@ impl Remote {
 
     /// Says whether there's a tray icon. Closing the window can only hide it while there is.
     pub fn set_has_tray_icon(&self, there: bool) {
-        self.shared.lock().unwrap().has_tray_icon = there;
+        let mut shared = self.shared.lock().unwrap();
+        let changed = mem::replace(&mut shared.has_tray_icon, there) != there;
+        let closing = shared.ended || shared.quit;
+        drop(shared);
+        // The app settings show it. The icon also goes as the window closes, which waits for that,
+        // so it mustn't be woken then.
+        if changed && !closing {
+            self.ctx.request_repaint();
+        }
     }
 }
 
@@ -345,8 +353,8 @@ impl StatusWindow {
     }
 }
 
-fn show_heading(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(Color32::WHITE).strong());
+fn show_heading(ui: &mut Ui, text: &str) -> Response {
+    ui.label(RichText::new(text).color(Color32::WHITE).strong())
 }
 
 /// Shows small text that screen readers announce when it appears or changes.
@@ -409,11 +417,7 @@ impl Message {
     fn show_headline(&self, ui: &mut Ui) {
         let (dot, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
         ui.painter().circle_filled(dot.center(), 4.0, self.colour());
-        let headline = ui.label(
-            RichText::new(self.headline())
-                .color(Color32::WHITE)
-                .strong(),
-        );
+        let headline = show_heading(ui, self.headline());
         // Screen readers announce it when it changes, without the player having to look for it.
         ui.ctx()
             .accesskit_node_builder(headline.id, |node| node.set_live(Live::Polite));
