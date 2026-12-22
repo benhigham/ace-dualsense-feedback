@@ -123,24 +123,11 @@ fn controller() -> Controller<AnyDevice> {
     })
 }
 
-/// Closes the controller when the result is dropped, which most panics do too, or when Ctrl+C or
-/// closing the terminal ends the app.
-fn close_at_end(controller: &Controller<AnyDevice>, log: &Log) -> CloseOnDrop<AnyDevice> {
-    let at_end = || CloseOnDrop {
-        controller: controller.clone(),
-        log: log.clone(),
-    };
-    #[cfg(windows)]
-    {
-        let ended = at_end();
-        if let Err(error) = ace_dualsense_feedback::before_terminal_ends_app(move || ended.close())
-        {
-            let problem = format!("Ctrl+C won't release the controller: {error}");
-            log.write(&problem);
-            let _ = writeln!(io::stderr(), "{problem}");
-        }
-    }
-    at_end()
+/// Closes the controller when Ctrl+C or closing the terminal ends the app.
+#[cfg(windows)]
+fn close_on_ctrl_c(controller: &Controller<AnyDevice>, log: &Log) -> io::Result<()> {
+    let ended = CloseOnDrop::new(controller, log);
+    ace_dualsense_feedback::before_terminal_ends_app(move || ended.close())
 }
 
 /// The connection that a recording is played into.
@@ -173,14 +160,19 @@ impl Connection for PlaybackConnection {
 }
 
 /// Opens the connection. The controller, if there is one, is released when the second value is
-/// dropped.
+/// dropped, which most panics do too, or when Ctrl+C or closing the terminal ends the app.
 fn connect(to: To) -> io::Result<(PlaybackConnection, CloseOnDrop<AnyDevice>)> {
     let controller = controller();
+    let close_on_drop = CloseOnDrop::new(&controller, &Log::default());
     let connection = match to {
         To::Capture => PlaybackConnection::Capture(Capture::default()),
-        To::Usb => PlaybackConnection::Usb(controller.take()?),
+        To::Usb => {
+            #[cfg(windows)]
+            close_on_ctrl_c(&controller, &Log::default())?;
+            PlaybackConnection::Usb(controller.take()?)
+        }
     };
-    Ok((connection, close_at_end(&controller, &Log::default())))
+    Ok((connection, close_on_drop))
 }
 
 /// What follows the telemetry when there's a window.
@@ -263,13 +255,16 @@ enum Stopped {
 #[cfg(windows)]
 fn run_live() -> ExitCode {
     let log = Log::start(&app_settings::folder(), SystemTime::now());
-    // The message box has its own thread, because the one that panicked may have been handling
-    // Windows' messages, and the box would make it handle more.
     let controller = controller();
+    if let Err(error) = close_on_ctrl_c(&controller, &log) {
+        log.write_and_print(&format!("Ctrl+C won't release the controller: {error}"));
+    }
     log.log_panics({
-        let close_on_drop = close_at_end(&controller, &log);
+        let close_on_drop = CloseOnDrop::new(&controller, &log);
         move || {
             close_on_drop.close();
+            // The message box has its own thread, because the one that panicked may have been
+            // handling Windows' messages, and the box would make it handle more.
             let _ = thread::spawn(say_it_panicked).join();
         }
     });
@@ -296,10 +291,7 @@ fn run_live() -> ExitCode {
 
 #[cfg(windows)]
 fn follow_with_window(controller: Controller<AnyDevice>, log: Log) -> Result<(), Stopped> {
-    let close_on_drop = CloseOnDrop {
-        controller: controller.clone(),
-        log: log.clone(),
-    };
+    let close_on_drop = CloseOnDrop::new(&controller, &log);
     let Follower {
         thread,
         statuses,
@@ -469,27 +461,21 @@ impl Report {
 #[cfg(windows)]
 fn follow_ace(watcher: &Watcher, controller: Controller<AnyDevice>, log: Log) {
     // A panic here releases the controller at once, however long the window takes to close.
-    let close_on_drop = CloseOnDrop {
-        controller,
-        log: log.clone(),
-    };
+    let _close_on_drop = CloseOnDrop::new(&controller, &log);
     println!("Reading live telemetry from ACE. Quit from the tray icon to stop.");
     let mut report = Report {
         log,
         ..Report::default()
     };
     let mut sent = None;
-    live::run(&watcher.recorder, &close_on_drop.controller, |step| {
+    live::run(&watcher.recorder, &controller, |step| {
         let was = report.state;
         report.status(step.at, step.status);
         if sent.replace(step.status) != Some(step.status) {
             watcher.show(step.status);
         }
         if let Some(problem) = &step.problem {
-            report.say(&format!(
-                "{}  No feedback until ACE next starts: {problem}",
-                seconds(step.at)
-            ));
+            report.say(&format!("{}  {problem}", seconds(step.at)));
         }
         if step.status.state == State::Idle && was.is_some_and(|was| was != State::Idle) {
             let drive = step.drive;

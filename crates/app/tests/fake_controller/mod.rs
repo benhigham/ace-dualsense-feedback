@@ -3,6 +3,7 @@
 use std::array;
 use std::collections::VecDeque;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -23,6 +24,8 @@ pub struct FakeDevice {
     pub reports: Arc<Mutex<Vec<Report>>>,
     /// How many reports it takes before it's unplugged.
     pub unplugged_after: Option<usize>,
+    /// Whether it refuses every report for now.
+    pub refusing: Arc<AtomicBool>,
     /// How long each report takes to write.
     pub write_takes: Duration,
     /// Its input reports that haven't been read yet, oldest first, and what says that there are
@@ -97,6 +100,9 @@ fn effects(report: &Report) -> Effects {
 impl Device for FakeDevice {
     fn write(&mut self, report: &Report) -> io::Result<()> {
         thread::sleep(self.write_takes);
+        if self.refusing.load(Relaxed) {
+            return Err(io::Error::other("refused"));
+        }
         let mut reports = self.reports.lock().unwrap();
         if self.unplugged_after == Some(reports.len()) {
             return Err(io::Error::other("unplugged"));

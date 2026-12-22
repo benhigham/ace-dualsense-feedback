@@ -13,6 +13,7 @@ use std::io;
 use std::mem;
 use std::ops::ControlFlow;
 use std::path::Path;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -348,7 +349,7 @@ fn a_drive_can_be_saved_while_it_goes_on() {
     );
 }
 
-/// Waits until the controller has been given something, and returns all its reports.
+/// Waits until the controller has been given something.
 fn wait_until(device: &FakeDevice, what: &str, given: impl Fn(&FakeDevice) -> bool) {
     let started = Instant::now();
     while !given(device) {
@@ -459,4 +460,26 @@ fn a_controller_that_is_slow_and_then_fails_never_holds_up_the_telemetry() {
     assert!(pause.len() > 200, "{} steps", pause.len());
     assert!(pause.iter().all(|seen| !seen.problem));
     assert_eq!(device.reports().len(), 2);
+}
+
+#[test]
+fn a_release_that_fails_when_ace_closes_is_tried_again() {
+    let _guard = one_at_a_time();
+    let device = FakeDevice::default();
+    let app = App::start_with_device(&device);
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_until(&device, "driving", |device| {
+        device.effects().last() == Some(&BALANCED)
+    });
+    device.refusing.store(true, Relaxed);
+    ace.kill();
+    app.wait_for("ACE closed", |seen| !seen.ace_running && seen.state == Idle);
+    thread::sleep(Duration::from_millis(100));
+    device.refusing.store(false, Relaxed);
+    wait_until(&device, "let go", |device| {
+        device.reports().last() == Some(&RELEASE)
+    });
 }

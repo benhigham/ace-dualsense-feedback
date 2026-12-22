@@ -70,6 +70,13 @@ impl Log {
         self.write_as_it_is(without_paths(line));
     }
 
+    /// Adds a line and prints it as an error. Unlike `eprintln!`, this doesn't panic if nothing can
+    /// be printed.
+    pub fn write_and_print(&self, line: &str) {
+        self.write(line);
+        let _ = writeln!(io::stderr(), "{line}");
+    }
+
     fn write_as_it_is(&self, mut line: String) {
         line.truncate(line.floor_char_boundary(LINE_LIMIT));
         if let Some(writer) = &self.writer {

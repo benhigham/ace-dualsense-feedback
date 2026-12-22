@@ -70,7 +70,7 @@ fn wait_for_last(controller: &Path, what: &str, wanted: impl Fn(&Report) -> bool
 }
 
 /// Whether both triggers have resistance.
-fn is_stiff(report: &Report) -> bool {
+fn has_resistance(report: &Report) -> bool {
     (report[11], report[22]) == (0x21, 0x21)
 }
 
@@ -305,11 +305,11 @@ fn drives_the_controller_only_while_ace_runs() {
     ace.load();
     wait_for_last(&controller, "loose", is_loose);
     ace.drive();
-    wait_for_last(&controller, "stiff", is_stiff);
+    wait_for_last(&controller, "resisting", has_resistance);
     ace.pause();
     wait_for_last(&controller, "loose when paused", is_loose);
     ace.resume();
-    wait_for_last(&controller, "stiff again", is_stiff);
+    wait_for_last(&controller, "resisting again", has_resistance);
     ace.quit();
     let written = wait_for_last(&controller, "released", |report| *report == RELEASE).len();
 
@@ -337,7 +337,7 @@ fn quitting_mid_drive_releases_the_controller() {
     ace.menu();
     ace.load();
     ace.drive();
-    wait_for_last(&controller, "stiff", is_stiff);
+    wait_for_last(&controller, "resisting", has_resistance);
     writeln!(process.stdin.take().unwrap()).unwrap();
     assert!(wait_for_end(process).status.success());
     wait_for_last(&controller, "released", |report| *report == RELEASE);
@@ -356,14 +356,14 @@ fn a_panic_mid_drive_releases_the_controller() {
     ace.menu();
     ace.load();
     ace.drive();
-    wait_for_last(&controller, "stiff", is_stiff);
+    wait_for_last(&controller, "resisting", has_resistance);
     // It panics when it next prints, which is when the drive ends.
     drop(process.stdout.take());
     ace.pause();
     assert_eq!(wait_for_end(process).status.code(), Some(1));
     let reports = wait_for_last(&controller, "released", |report| *report == RELEASE);
     assert!(
-        is_stiff(&reports[reports.len() - 2]),
+        has_resistance(&reports[reports.len() - 2]),
         "it was already loose"
     );
 }

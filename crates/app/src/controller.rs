@@ -1,7 +1,7 @@
 //! The controller for as long as the app runs. The app only has it some of the time, so that other
 //! games can use it the rest of the time.
 
-use std::io::{self, Write};
+use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::log::Log;
@@ -79,22 +79,29 @@ impl<D: Device> Controller<D> {
     }
 }
 
+/// What to tell the player when the controller couldn't be released.
+pub(crate) fn not_released(error: &io::Error) -> String {
+    format!("Couldn't release the controller, so unplug it if a trigger stays stiff: {error}")
+}
+
 /// Closes the controller when it's dropped, which most panics do too.
 pub struct CloseOnDrop<D: Device> {
-    pub controller: Controller<D>,
-    /// Where to say so if it fails, as well as in the terminal.
-    pub log: Log,
+    controller: Controller<D>,
+    log: Log,
 }
 
 impl<D: Device> CloseOnDrop<D> {
+    /// If closing fails, the log says so, as well as the terminal.
+    pub fn new(controller: &Controller<D>, log: &Log) -> Self {
+        Self {
+            controller: controller.clone(),
+            log: log.clone(),
+        }
+    }
+
     pub fn close(&self) {
         if let Err(error) = self.controller.close() {
-            let problem = format!(
-                "Couldn't release the controller, so unplug it if a trigger stays stiff: {error}"
-            );
-            self.log.write(&problem);
-            // Unlike `eprintln!`, this doesn't panic if nothing can be printed.
-            let _ = writeln!(io::stderr(), "{problem}");
+            self.log.write_and_print(&not_released(&error));
         }
     }
 }
