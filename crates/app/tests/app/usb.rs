@@ -1,7 +1,7 @@
 //! Made-up recordings in, the reports that a controller would get out.
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::io::ErrorKind;
 use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use ace_dualsense_feedback::usb::Usb;
 use feedback_core::usb::RELEASE;
 use feedback_core::{ControllerFrame, Resistance, Trigger};
 
-use crate::fake_controller::{BALANCED, Effect, Effects, FakeDevice, OFF};
+use crate::fake_controller::{BALANCED, Effect, Effects, FakeDevice, FakePorts, OFF};
 use crate::made_up::MadeUp;
 use crate::play_all;
 
@@ -274,10 +274,7 @@ fn a_pulse_never_looks_like_another_program() {
 #[test]
 fn closing_tries_again_if_the_release_fails() {
     let device = FakeDevice::default();
-    let controller = Controller::new({
-        let device = device.clone();
-        move || Ok(device.clone())
-    });
+    let controller = FakePorts::with(&device).controller();
     controller.take().unwrap();
     device.refusing.store(true, Relaxed);
     let accepting = thread::spawn({
@@ -296,12 +293,13 @@ fn closing_tries_again_if_the_release_fails() {
 fn taking_another_controller_releases_the_last_one_if_it_can() {
     for unplugged in [false, true] {
         let [first, second] = [(); 2].map(|()| FakeDevice::default());
-        let found = Mutex::new(vec![second.clone(), first.clone()]);
-        let controller = Controller::new(move || Ok(found.lock().unwrap().pop().unwrap()));
+        let ports = FakePorts::with(&first);
+        let controller = ports.controller();
         controller.take().unwrap();
         first.refusing.store(true, Relaxed);
         assert!(controller.let_go().is_err());
         first.refusing.store(unplugged, Relaxed);
+        *ports.0.lock().unwrap() = vec![(c"another", second.clone())];
 
         controller.take().unwrap();
         assert_eq!(first.reports().len(), usize::from(!unplugged));
@@ -309,4 +307,43 @@ fn taking_another_controller_releases_the_last_one_if_it_can() {
         controller.let_go().unwrap();
         assert_eq!(second.reports(), [RELEASE]);
     }
+}
+
+#[test]
+fn the_first_controller_found_is_kept_for_as_long_as_its_connected() {
+    let [first, second] = [(); 2].map(|()| FakeDevice::default());
+    let ports = FakePorts::with(&first);
+    let controller = ports.controller();
+    assert!(controller.is_connected().unwrap());
+    // Windows lists the new one first.
+    *ports.0.lock().unwrap() = vec![(c"second", second.clone()), (c"only", first.clone())];
+    let release = |controller: &Controller<FakeDevice>| {
+        controller.take().unwrap();
+        controller.let_go().unwrap();
+        [&first, &second].map(|device| device.reports().len())
+    };
+    assert_eq!(release(&controller), [1, 0]);
+    first.unplug();
+    assert_eq!(release(&controller), [1, 1]);
+    first.plug_in();
+    ports.0.lock().unwrap().reverse();
+    assert_eq!(release(&controller), [1, 2], "the second is the one in use");
+}
+
+#[test]
+fn an_unplugged_controller_does_not_need_releasing() {
+    let device = FakeDevice::default();
+    let controller = FakePorts::with(&device).controller();
+    controller.take().unwrap();
+    device.unplug();
+    assert!(controller.let_go().is_err());
+    assert!(!controller.is_connected().unwrap());
+    controller.let_go().unwrap();
+    let error = controller.take().err().unwrap();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert!(
+        error
+            .to_string()
+            .contains("Connect your DualSense via USB.")
+    );
 }

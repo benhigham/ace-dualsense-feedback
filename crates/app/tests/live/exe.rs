@@ -225,7 +225,8 @@ fn runs_and_logs_when_opened_with_nowhere_to_print() {
         .unwrap();
     assert!(wait_for_end(opener).status.success(), "the app ended");
     let log = read_log(&app_data);
-    assert!(log.ends_with("  Idle\n"), "{log}");
+    assert!(log.contains("  Idle\n"), "{log}");
+    assert!(log.ends_with("  Controller not found\n"), "{log}");
 }
 
 /// Succeeds if the app is still running after 2 seconds, and then ends it.
@@ -319,6 +320,45 @@ fn drives_the_controller_only_while_ace_runs() {
     assert!(used < Duration::from_millis(100), "used {used:?}");
     let after = fs::read(&controller).unwrap().len() / size_of::<Report>();
     assert_eq!(after, written, "written after letting go");
+}
+
+#[test]
+fn logs_when_the_controller_is_lost_and_found_but_not_which_one_it_is() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-replug");
+    let controller = connect(&app_data);
+    let unplugged = app_data.with_extension("unplugged");
+    let exe = Exe::start(&app_data);
+    exe.lines.wait_for("Controller found");
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_for_last(&controller, "resisting", has_resistance);
+
+    fs::rename(&controller, &unplugged).unwrap();
+    exe.lines.wait_for("Controller lost");
+    let used = used_in_2_s(&exe);
+    assert!(
+        used < Duration::from_millis(800),
+        "used {used:?} without a controller mid-drive"
+    );
+    let written = fs::read(&unplugged).unwrap().len();
+    fs::rename(&unplugged, &controller).unwrap();
+    exe.lines.wait_for("Controller found");
+    let started = Instant::now();
+    while fs::read(&controller).unwrap().len() < written + 5 * size_of::<Report>() {
+        assert!(started.elapsed() < Duration::from_secs(5), "never eased in");
+        thread::sleep(Duration::from_millis(5));
+    }
+    wait_for_last(&controller, "resisting again", has_resistance);
+
+    thread::sleep(Duration::from_millis(500));
+    let log = read_log(&app_data);
+    let about: Vec<_> = (log.lines())
+        .filter_map(|line| line.split_once("  Controller ").map(|(_, what)| what))
+        .collect();
+    assert_eq!(about, ["found", "lost: unplugged", "found"], "{log}");
 }
 
 /// What happens after the tray's Quit, or closing the window while there's no tray icon. The

@@ -1,12 +1,14 @@
 //! The controller for as long as the app runs. The app only has it some of the time, so that other
 //! games can use it the rest of the time.
 
+use std::ffi::CString;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use crate::log::Log;
+use crate::message::CONNECT_IT;
 use crate::usb::{Device, Usb};
 
 /// How many times to try to release the controller as the app ends, and how far apart. A write can
@@ -14,10 +16,42 @@ use crate::usb::{Device, Usb};
 const CLOSE_TRIES: u32 = 3;
 const CLOSE_EVERY: Duration = Duration::from_millis(100);
 
-/// Finds the controller, and lets go of it. Clones share it, so that any thread can close it.
+/// Tells controllers apart for as long as they're connected. On Windows it's the device's path, which
+/// has a serial number in it, so never show or log it.
+pub type Id = CString;
+
+/// The computer's USB ports.
+pub trait Ports: Send {
+    type Device;
+
+    /// Every controller that's connected via USB, in any order. This only looks: it mustn't open
+    /// them in a way that other programs could notice.
+    fn connected(&mut self) -> io::Result<Vec<Id>>;
+
+    fn open(&mut self, id: &Id) -> io::Result<Self::Device>;
+}
+
+/// Finds the controller, and lets go of it. With more than one, it keeps to the first one it found
+/// for as long as that's connected. Clones share it, so that any thread can close it.
 pub struct Controller<D> {
-    find: Arc<dyn Fn() -> io::Result<D> + Send + Sync>,
+    search: Arc<Mutex<Search<D>>>,
     held: Arc<Mutex<Held<D>>>,
+}
+
+struct Search<D> {
+    ports: Box<dyn Ports<Device = D>>,
+    /// The last one found.
+    chosen: Option<Id>,
+}
+
+impl<D> Search<D> {
+    fn choose(&mut self) -> io::Result<Option<&Id>> {
+        let mut connected = self.ports.connected()?;
+        if !(self.chosen.as_ref()).is_some_and(|chosen| connected.contains(chosen)) {
+            self.chosen = (!connected.is_empty()).then(|| connected.swap_remove(0));
+        }
+        Ok(self.chosen.as_ref())
+    }
 }
 
 struct Held<D> {
@@ -29,17 +63,20 @@ struct Held<D> {
 impl<D> Clone for Controller<D> {
     fn clone(&self) -> Self {
         Self {
-            find: self.find.clone(),
+            search: self.search.clone(),
             held: self.held.clone(),
         }
     }
 }
 
 impl<D: Device> Controller<D> {
-    /// Nothing is looked for until it's taken.
-    pub fn new(find: impl Fn() -> io::Result<D> + Send + Sync + 'static) -> Self {
+    /// This doesn't look for one yet.
+    pub fn new(ports: impl Ports<Device = D> + 'static) -> Self {
         Self {
-            find: Arc::new(find),
+            search: Arc::new(Mutex::new(Search {
+                ports: Box::new(ports),
+                chosen: None,
+            })),
             held: Arc::new(Mutex::new(Held {
                 usb: None,
                 closed: false,
@@ -47,10 +84,31 @@ impl<D: Device> Controller<D> {
         }
     }
 
-    /// Finds the controller and connects to it. Nothing is written to it yet.
+    /// Whether there's a controller to take. This doesn't take it.
+    pub fn is_connected(&self) -> io::Result<bool> {
+        let connected = self.search().choose()?.is_some();
+        if !connected {
+            self.forget();
+        }
+        Ok(connected)
+    }
+
+    /// Finds the controller and connects to it. Nothing is written to it yet. The error is
+    /// `NotFound` if there isn't one.
     pub fn take(&self) -> io::Result<Usb<D>> {
         // Looking can take a while, and closing mustn't wait for it.
-        let usb = Usb::new((self.find)()?);
+        let device = {
+            let mut search = self.search();
+            match search.choose()?.cloned() {
+                Some(id) => search.ports.open(&id)?,
+                None => {
+                    self.forget();
+                    let problem = format!("no controller found. {CONNECT_IT}");
+                    return Err(io::Error::new(io::ErrorKind::NotFound, problem));
+                }
+            }
+        };
+        let usb = Usb::new(device);
         let mut held = self.held();
         if held.closed {
             return Err(io::Error::other("the app is closing"));
@@ -75,12 +133,21 @@ impl<D: Device> Controller<D> {
         Self::release(&mut held)
     }
 
+    /// With no controller connected, there's nothing left to release.
+    fn forget(&self) {
+        self.held().usb = None;
+    }
+
     fn release(held: &mut Held<D>) -> io::Result<()> {
         if let Some(usb) = &held.usb {
             usb.release()?;
             held.usb = None;
         }
         Ok(())
+    }
+
+    fn search(&self) -> MutexGuard<'_, Search<D>> {
+        self.search.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A panic on another thread mustn't stop the controller from being released.

@@ -1,9 +1,9 @@
 //! The DualSense itself, which can only be reached on Windows so far.
 
 #[cfg(not(windows))]
-pub use elsewhere::DualSense;
+pub use elsewhere::{DualSense, UsbPorts};
 #[cfg(windows)]
-pub use on_windows::DualSense;
+pub use on_windows::{DualSense, UsbPorts};
 
 #[cfg(windows)]
 mod on_windows {
@@ -13,6 +13,7 @@ mod on_windows {
     use feedback_core::usb::{INPUT_REPORT_SIZE, InputReport, Report};
     use hidapi::{BusType, HidApi, HidDevice};
 
+    use crate::controller::{Id, Ports};
     use crate::usb::Device;
 
     const SONY: u16 = 0x054C;
@@ -24,23 +25,42 @@ mod on_windows {
     /// A DualSense or DualSense Edge connected via USB.
     pub struct DualSense(HidDevice);
 
-    impl DualSense {
-        /// Opens the first one found. Other programs can still use it.
-        pub fn find() -> io::Result<Self> {
-            let hid = HidApi::new().map_err(io::Error::other)?;
-            let found = hid.device_list().find(|device| {
-                device.vendor_id() == SONY
-                    && PRODUCTS.contains(&device.product_id())
+    /// Where to look for them.
+    #[derive(Default)]
+    pub struct UsbPorts {
+        /// Kept because making it reads the details of every device, not only Sony's.
+        hid: Option<HidApi>,
+    }
+
+    impl UsbPorts {
+        fn hid(&mut self) -> io::Result<&mut HidApi> {
+            match &mut self.hid {
+                Some(hid) => Ok(hid),
+                none => Ok(none.insert(HidApi::new().map_err(io::Error::other)?)),
+            }
+        }
+    }
+
+    impl Ports for UsbPorts {
+        type Device = DualSense;
+
+        fn connected(&mut self) -> io::Result<Vec<Id>> {
+            let hid = self.hid()?;
+            hid.reset_devices().map_err(io::Error::other)?;
+            // 0 is any product.
+            hid.add_devices(SONY, 0).map_err(io::Error::other)?;
+            let found = hid.device_list().filter(|device| {
+                PRODUCTS.contains(&device.product_id())
                     && (device.usage_page(), device.usage()) == GAME_PAD
                     && matches!(device.bus_type(), BusType::Usb)
             });
-            let found = found.ok_or(io::Error::new(
-                io::ErrorKind::NotFound,
-                "no controller found. Connect your DualSense via USB. If it's already connected, \
-                 close DSX or similar apps, which can hide it",
-            ))?;
-            let device = found.open_device(&hid).map_err(io::Error::other)?;
-            Ok(Self(device))
+            Ok(found.map(|device| device.path().to_owned()).collect())
+        }
+
+        /// Other programs can still use it.
+        fn open(&mut self, id: &Id) -> io::Result<DualSense> {
+            let device = self.hid()?.open_path(id).map_err(io::Error::other)?;
+            Ok(DualSense(device))
         }
     }
 
@@ -71,17 +91,27 @@ mod elsewhere {
 
     use feedback_core::usb::{InputReport, Report};
 
+    use crate::controller::{Id, Ports};
     use crate::usb::Device;
 
     /// There can't be one, so none is ever found.
     pub enum DualSense {}
 
-    impl DualSense {
-        pub fn find() -> io::Result<Self> {
+    #[derive(Default)]
+    pub struct UsbPorts;
+
+    impl Ports for UsbPorts {
+        type Device = DualSense;
+
+        fn connected(&mut self) -> io::Result<Vec<Id>> {
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "it only works on Windows",
             ))
+        }
+
+        fn open(&mut self, _: &Id) -> io::Result<DualSense> {
+            Err(io::ErrorKind::Unsupported.into())
         }
     }
 

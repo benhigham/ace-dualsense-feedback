@@ -8,12 +8,12 @@ use std::time::{Duration, Instant};
 
 use ace_dualsense_feedback::app_settings::AppSettings;
 use ace_dualsense_feedback::recorder::Recorder;
+use ace_dualsense_feedback::status::AppStatus;
 use ace_dualsense_feedback::window::{self, Remote, StatusWindow};
 use eframe::egui::accesskit::{Action, Live, Role, Toggled};
 use eframe::egui::{Key, OutputCommand, Rect, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
-use feedback_core::Status;
 
 use crate::made_up::MadeUp;
 use crate::play_all;
@@ -21,7 +21,7 @@ use crate::recorder::{empty_folder, frames, record};
 
 struct Window {
     harness: Harness<'static, StatusWindow>,
-    statuses: Option<Sender<Status>>,
+    statuses: Option<Sender<AppStatus>>,
     /// What the tray has, to tell the window what to do.
     remote: Remote,
     recorder: Recorder,
@@ -56,7 +56,7 @@ impl Window {
     }
 
     /// Sends a status, and waits until the window shows this headline.
-    fn show(&mut self, status: Status, headline: &str) {
+    fn show(&mut self, status: AppStatus, headline: &str) {
         self.statuses.as_ref().unwrap().send(status).unwrap();
         self.wait_for(headline, |harness| {
             harness.query_by_label(headline).is_some()
@@ -145,7 +145,7 @@ fn text(node: &Node) -> Option<String> {
 }
 
 /// The headline a new window shows for a status.
-pub fn headline(status: Status) -> String {
+pub fn headline(status: AppStatus) -> String {
     let mut window = Window::open(1.0);
     window.statuses.take().unwrap().send(status).unwrap();
     // It closes only after the last status has reached it.
@@ -156,6 +156,7 @@ pub fn headline(status: Status) -> String {
         .unwrap()
 }
 
+const NOT_FOUND: &str = "Controller not found";
 const WAITING: &str = "Waiting for ACE";
 const READY: &str = "Ready";
 const DRIVING: &str = "Driving";
@@ -172,9 +173,17 @@ fn names(names: &[&str]) -> Vec<Option<String>> {
 }
 
 /// The status at the end of a made-up recording.
-pub fn status(recording: MadeUp, name: &str) -> Status {
+pub fn status(recording: MadeUp, name: &str) -> AppStatus {
     let (changes, ..) = play_all(&recording.save(name));
-    changes.last().unwrap().1
+    changes.last().unwrap().1.into()
+}
+
+/// The same status, but with no controller.
+pub fn without_controller(status: AppStatus) -> AppStatus {
+    AppStatus {
+        controller_found: false,
+        ..status
+    }
 }
 
 pub fn drive(version: &str) -> MadeUp {
@@ -186,9 +195,13 @@ pub fn drive(version: &str) -> MadeUp {
 
 /// Every status the window can show, with its headline. `test` keeps the files of tests that run at
 /// the same time apart.
-pub fn every_status(test: &str) -> [(Status, &'static str); 5] {
+pub fn every_status(test: &str) -> [(AppStatus, &'static str); 6] {
     let status = |recording, name| status(recording, &format!("window-{test}-{name}"));
     [
+        (
+            without_controller(status(drive("0.10.1"), "not-found")),
+            NOT_FOUND,
+        ),
         (
             status(MadeUp::new().event(9, "game process exited"), "waiting"),
             WAITING,
@@ -216,6 +229,20 @@ fn shows_one_headline_for_each_status() {
                 "{other:?} with {headline:?}"
             );
         }
+    }
+}
+
+#[test]
+fn no_controller_replaces_every_other_status_and_says_what_to_do() {
+    let mut window = Window::open(1.0);
+    for (status, headline) in every_status("no-controller") {
+        window.show(status, headline);
+        window.show(without_controller(status), NOT_FOUND);
+        let detail = "Connect your DualSense via USB. If it's already connected, close DSX or \
+                      similar apps, which can hide it.";
+        assert!(window.harness.query_by_label(detail).is_some());
+        assert_eq!(window.controls(), names(&[RECORD, SAVE]));
+        window.show(status, headline);
     }
 }
 
@@ -418,7 +445,7 @@ fn the_tray_opens_the_window_in_front_with_the_current_status() {
 }
 
 /// Waits until the tray can see a status, without the window's help.
-fn wait_for_status(remote: &Remote, status: Status) {
+fn wait_for_status(remote: &Remote, status: AppStatus) {
     let started = Instant::now();
     while remote.status() != status {
         assert!(

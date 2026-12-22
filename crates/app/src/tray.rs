@@ -1,8 +1,7 @@
 //! The tray icon, which shows the status whether or not the window is hidden.
 
-use feedback_core::Status;
-
 use crate::message::{BACKGROUND, Message, TITLE};
+use crate::status::AppStatus;
 
 #[cfg(windows)]
 mod icon;
@@ -20,8 +19,8 @@ const SAMPLES: u32 = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look(Message);
 
-impl From<Status> for Look {
-    fn from(status: Status) -> Self {
+impl From<AppStatus> for Look {
+    fn from(status: AppStatus) -> Self {
         Self(status.into())
     }
 }
@@ -44,6 +43,7 @@ impl Look {
     /// that nobody has to tell the colours apart.
     pub fn icon(&self) -> Vec<u8> {
         let symbol = match self.0 {
+            Message::ControllerNotFound => question_mark,
             Message::Waiting => ring,
             Message::Ready => disc,
             Message::Driving => play,
@@ -94,6 +94,14 @@ fn play(x: f32, y: f32) -> bool {
 
 fn exclamation_mark(x: f32, y: f32) -> bool {
     x.abs() <= 0.16 && ((-0.72..=0.2).contains(&y) || (0.42..=0.74).contains(&y))
+}
+
+fn question_mark(x: f32, y: f32) -> bool {
+    let from_middle = x.hypot(y + 0.28);
+    let hook = (0.2..=0.48).contains(&from_middle) && (x >= 0.0 || y <= -0.28);
+    let stem = x.abs() <= 0.14 && (0.0..=0.28).contains(&y);
+    let dot = x.abs() <= 0.16 && (0.46..=0.76).contains(&y);
+    hook || stem || dot
 }
 
 fn cross(x: f32, y: f32) -> bool {
