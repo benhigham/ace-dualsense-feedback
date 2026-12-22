@@ -20,7 +20,7 @@ fn play_all(path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
     play_all_into(Capture::default(), path)
 }
 
-/// As for `play_all`, with a connection that can't do everything.
+/// As for `play_all`, with a connection whose capabilities can be changed.
 fn play_all_into(mut capture: Capture, path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
     let mut changes = Vec::new();
     let recording = Recording::open(path).unwrap();

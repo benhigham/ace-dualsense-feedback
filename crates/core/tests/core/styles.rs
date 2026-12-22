@@ -255,7 +255,23 @@ fn an_event_too_weak_for_the_lowest_amplitude_keeps_the_held_curve() {
 /// The throttle trigger at each step for `ms`, with the rpm this far below the redline.
 fn run_below(ace: &mut Ace, below: u16, ms: u32) -> Vec<Trigger> {
     ace.set_rpm(REDLINE - below);
-    Event::Tc.run(ace, ms)
+    (0..ms / 4)
+        .map(|_| {
+            ace.run(4);
+            ace.frame.throttle_trigger
+        })
+        .collect()
+}
+
+/// The throttle trigger at each step of 50 cuts, which start 28 ms apart, as in the AMG.
+fn run_cuts(ace: &mut Ace, cut_ms: u32) -> Vec<Trigger> {
+    (0..50)
+        .flat_map(|_| {
+            let mut triggers = run_below(ace, 0, cut_ms);
+            triggers.extend(run_below(ace, 35, 28 - cut_ms));
+            triggers
+        })
+        .collect()
 }
 
 /// Whether each run of vibration in a row lasts this many steps, with the held curve in between.
@@ -278,17 +294,33 @@ fn a_limiter_burst_lasts_at_least_15_ms_however_short_the_cut() {
     for cut_ms in [4, 8, 12] {
         let mut ace = driving(all_burst);
         ace.set_throttle(1.0, false);
-        let triggers: Vec<_> = (0..50)
-            .flat_map(|_| {
-                let mut triggers = run_below(&mut ace, 0, cut_ms);
-                triggers.extend(run_below(&mut ace, 35, 28 - cut_ms));
-                triggers
-            })
-            .collect();
+        let triggers = run_cuts(&mut ace, cut_ms);
         check_limiter_bursts(&triggers, 50, 4);
         assert_eq!(triggers.last(), Some(&FULL.throttle_trigger));
         assert!(triggers.contains(&FULL_BURST));
     }
+}
+
+#[test]
+fn a_limiter_burst_lasts_at_least_15_ms_from_when_it_is_strong_enough_to_feel() {
+    // Between cuts, the limiter fades until it's too weak for the lowest amplitude.
+    let mut ace = driving(all_burst);
+    ace.set_throttle(1.0, false);
+    run_below(&mut ace, 0, 40);
+    run_below(&mut ace, 172, 120);
+    let mut triggers = run_below(&mut ace, 0, 12);
+    triggers.extend(run_below(&mut ace, 35, 40));
+    check_limiter_bursts(&triggers, 1, 4);
+
+    // A weak burst takes longer to get there.
+    let mut ace = driving(|settings| {
+        all_burst(settings);
+        settings.limiter.burst.amplitude = 30;
+    });
+    ace.set_throttle(1.0, false);
+    let mut triggers = run_below(&mut ace, 0, 12);
+    triggers.extend(run_below(&mut ace, 35, 40));
+    check_limiter_bursts(&triggers, 1, 4);
 }
 
 #[test]
@@ -331,22 +363,21 @@ fn a_resistance_drop_follows_slip_up_to_its_set_share() {
 
 #[test]
 fn resistance_fades_back_in_as_grip_returns() {
-    let mut ace = driving(all_drop);
-    Event::WheelLock.start(&mut ace);
-    ace.run(200);
-    Event::WheelLock.slip(&mut ace, 0.0);
-    let triggers = Event::WheelLock.run(&mut ace, 144);
-    let mut forces: Vec<_> = (triggers.iter())
-        .map_while(|trigger| match trigger {
-            Trigger::Force(force) => Some(*force),
-            _ => None,
-        })
-        .collect();
-    assert!(forces.is_sorted(), "{forces:?}");
-    // It takes 135 ms.
-    assert!((33..=35).contains(&forces.len()), "{}", forces.len());
-    assert!(forces.pop().unwrap() > 150);
-    assert_eq!(triggers.last(), Some(&Event::WheelLock.held()));
+    // Wheel lock takes 135 ms, and wheelspin 100. The step that notices the grip makes one more.
+    for (event, steps) in [(Event::WheelLock, 34), (Event::Wheelspin, 25)] {
+        let [switched_off, _] = without_force_mode(all_drop);
+        for mut ace in [driving(all_drop), switched_off] {
+            event.start(&mut ace);
+            ace.run(200);
+            event.slip(&mut ace, 0.0);
+            let triggers = event.run(&mut ace, 144);
+            let forces: Vec<_> = triggers.iter().map(|t| t.force_at(0.6)).collect();
+            assert!(forces.is_sorted(), "{event:?}: {forces:?}");
+            assert_eq!(forces[0], 0.0, "{event:?}");
+            let fading = triggers.iter().filter(|t| **t != event.held()).count();
+            assert!(fading.abs_diff(steps) <= 1, "{event:?}: {fading} steps");
+        }
+    }
 }
 
 /// Both ways to be without the force mode.
@@ -407,13 +438,7 @@ fn without_the_force_mode_wheel_lock_and_wheelspin_pulses_play_as_vibration() {
 fn without_the_force_mode_the_limiters_pulses_play_as_bursts() {
     for mut ace in without_force_mode(|_| {}) {
         ace.set_throttle(1.0, false);
-        let triggers: Vec<_> = (0..50)
-            .flat_map(|_| {
-                let mut triggers = run_below(&mut ace, 0, 12);
-                triggers.extend(run_below(&mut ace, 35, 16));
-                triggers
-            })
-            .collect();
+        let triggers = run_cuts(&mut ace, 12);
         check_limiter_bursts(&triggers, 50, 4);
         assert!(triggers.contains(&FULL_BURST));
     }
@@ -428,24 +453,33 @@ fn a_fallback_ignores_the_settings_of_the_style_it_borrows() {
 
 #[test]
 fn pulses_come_back_with_the_force_mode_without_a_jump_in_the_beat() {
+    for event in STEADY {
+        let mut switched = driving(|settings| settings.force_mode = false);
+        let mut always = driving(|_| {});
+        for ace in [&mut switched, &mut always] {
+            event.start(ace);
+            ace.run(210);
+        }
+        assert!(!matches!(event.trigger(&switched.frame), Trigger::Force(_)));
+        switched.settings.force_mode = true;
+        let triggers = event.run(&mut switched, 400);
+        assert_eq!(triggers, event.run(&mut always, 400), "{event:?}");
+        assert!(triggers.iter().all(|t| matches!(t, Trigger::Force(_))));
+    }
+}
+
+#[test]
+fn the_limiters_pulses_come_back_with_the_force_mode() {
     let mut switched = driving(|settings| settings.force_mode = false);
     let mut always = driving(|_| {});
     for ace in [&mut switched, &mut always] {
-        ace.set_braking(1.0, true);
-        ace.set_throttle(1.0, true);
-        ace.run(210);
-        assert_eq!(
-            [ace.brake_force(), ace.throttle_force()].map(|f| f.is_some()),
-            [ace.settings.force_mode; 2]
-        );
+        ace.set_throttle(1.0, false);
+        run_cuts(ace, 12);
     }
     switched.settings.force_mode = true;
-    for _ in 0..100 {
-        switched.run(4);
-        always.run(4);
-        assert_eq!(switched.frame, always.frame);
-        assert!(switched.brake_force().is_some() && switched.throttle_force().is_some());
-    }
+    let triggers = run_cuts(&mut switched, 12);
+    assert_eq!(triggers, run_cuts(&mut always, 12));
+    assert!(triggers.iter().all(|t| matches!(t, Trigger::Force(_))));
 }
 
 #[test]

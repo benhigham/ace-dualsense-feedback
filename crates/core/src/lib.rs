@@ -22,7 +22,7 @@ use effect::{EffectNow, FeltEvent};
 use events::Events;
 use limiter::Limiter;
 use state::StateTracker;
-use styles::FALLBACK_VIBRATION;
+use styles::VIBRATION_AMPLITUDE;
 
 pub use checks::{Implausible, PageKind, Unrecognised};
 pub use frame::{Colour, ControllerFrame, Resistance, Rumble, Trigger, TriggerPositions};
@@ -30,7 +30,7 @@ pub use pages::{Pages, Version};
 pub use state::State;
 pub use styles::{
     AidEffect, AidStyle, Burst, Fade, LimiterEffect, LimiterStyle, Pulse, SlipEffect, SlipStyle,
-    Steady,
+    SteadySettings,
 };
 
 /// How long TC is still felt for after ACE's `tc` goes off, because it flickers.
@@ -53,7 +53,7 @@ pub struct Settings {
     /// What the throttle trigger does on the limiter.
     pub limiter: LimiterEffect,
     /// Whether the player lets the app use the force mode. Without it, pulses stay chosen, but
-    /// something else plays instead.
+    /// something else plays instead, and a resistance drop changes the held curve.
     pub force_mode: bool,
 }
 
@@ -74,7 +74,7 @@ impl Default for Settings {
             },
             abs: AidEffect {
                 style: AidStyle::Pulse,
-                steady: Steady {
+                steady: SteadySettings {
                     fade: Fade {
                         attack: Duration::from_millis(30),
                         release: Duration::from_millis(100),
@@ -86,12 +86,12 @@ impl Default for Settings {
                     },
                     duty_cycle: 40,
                     burst: Burst::IN_EACH_BEAT,
-                    vibration_amplitude: FALLBACK_VIBRATION,
+                    vibration_amplitude: VIBRATION_AMPLITUDE,
                 },
             },
             wheel_lock: SlipEffect {
                 style: SlipStyle::Pulse,
-                steady: Steady {
+                steady: SteadySettings {
                     fade: Fade {
                         attack: Duration::from_millis(50),
                         release: Duration::from_millis(135),
@@ -103,13 +103,13 @@ impl Default for Settings {
                     },
                     duty_cycle: 40,
                     burst: Burst::IN_EACH_BEAT,
-                    vibration_amplitude: FALLBACK_VIBRATION,
+                    vibration_amplitude: VIBRATION_AMPLITUDE,
                 },
                 drop_depth: 100,
             },
             tc: AidEffect {
                 style: AidStyle::Pulse,
-                steady: Steady {
+                steady: SteadySettings {
                     fade: Fade {
                         attack: Duration::from_millis(10),
                         release: Duration::from_millis(60),
@@ -121,12 +121,12 @@ impl Default for Settings {
                     },
                     duty_cycle: 50,
                     burst: Burst::IN_EACH_BEAT,
-                    vibration_amplitude: FALLBACK_VIBRATION,
+                    vibration_amplitude: VIBRATION_AMPLITUDE,
                 },
             },
             wheelspin: SlipEffect {
                 style: SlipStyle::Pulse,
-                steady: Steady {
+                steady: SteadySettings {
                     fade: Fade {
                         attack: Duration::from_millis(18),
                         release: Duration::from_millis(100),
@@ -138,7 +138,7 @@ impl Default for Settings {
                     },
                     duty_cycle: 40,
                     burst: Burst::IN_EACH_BEAT,
-                    vibration_amplitude: FALLBACK_VIBRATION,
+                    vibration_amplitude: VIBRATION_AMPLITUDE,
                 },
                 drop_depth: 100,
             },

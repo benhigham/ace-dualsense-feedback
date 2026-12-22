@@ -145,8 +145,8 @@ fn check_frames(capture: &Capture, states: &[(u128, State)]) {
     }
 }
 
-/// Checks that a controller would get a report only when a strength changes or while a trigger pulses, and
-/// then a release. Returns what the reports before the release had the triggers do.
+/// Checks that a controller would get a report only when what a trigger does changes or while it
+/// pulses, and then a release. Returns what the reports before the release had the triggers do.
 fn check_reports(capture: &Capture) -> Vec<Effects> {
     let device = FakeDevice::default();
     let mut usb = Usb::new(device.clone());

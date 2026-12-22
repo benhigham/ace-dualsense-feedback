@@ -65,9 +65,10 @@ impl FeltEvent {
         };
     }
 
-    /// Whether it can be felt at all.
-    pub(crate) fn is_felt(&self) -> bool {
-        self.level > 0.0
+    /// The amplitude, from 0 to 8, of a vibration that has this one at full strength, as a
+    /// percentage. At 0, the event is too weak to be felt.
+    pub(crate) fn amplitude(&self, full: u8) -> u8 {
+        amplitude_at(self.level, full)
     }
 
     /// How far it is into its current beat, if a beat lasts this long. The first one starts when
@@ -143,7 +144,7 @@ impl EffectNow {
             Doing::Vibrating {
                 amplitude,
                 frequency,
-            } => match (share(amplitude) * self.level * 8.0).round() as u8 {
+            } => match amplitude_at(self.level, amplitude) {
                 // It would make the trigger go loose without being felt.
                 0 => without,
                 amplitude => Trigger::Vibration {
@@ -158,6 +159,11 @@ impl EffectNow {
     fn left_without(&self, depth: u8) -> f32 {
         1.0 - share(depth) * self.level
     }
+}
+
+/// The nearest amplitude that the controller has, from 0 to 8.
+fn amplitude_at(level: f32, full: u8) -> u8 {
+    (share(full) * level * 8.0).round() as u8
 }
 
 fn share(percent: u8) -> f32 {

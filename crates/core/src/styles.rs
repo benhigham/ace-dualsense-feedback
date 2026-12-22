@@ -35,7 +35,7 @@ pub enum LimiterStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AidEffect {
     pub style: AidStyle,
-    pub steady: Steady,
+    pub steady: SteadySettings,
 }
 
 /// What a trigger does while a wheel locks or spins. It keeps the settings of the styles that aren't
@@ -43,7 +43,7 @@ pub struct AidEffect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlipEffect {
     pub style: SlipStyle,
-    pub steady: Steady,
+    pub steady: SteadySettings,
     /// How much of the resistance a resistance drop takes away in full, as a percentage.
     pub drop_depth: u8,
 }
@@ -55,20 +55,20 @@ pub struct LimiterEffect {
     pub fade: Fade,
     /// It pushes back while the engine cuts and lets go between cuts.
     pub pulse: Pulse,
-    /// It vibrates while the engine cuts, for at least the burst's duration.
+    /// It vibrates while the engine cuts, for at least the burst's duration each time.
     pub burst: Burst,
 }
 
 /// The settings that events with their own frequency have in common.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Steady {
+pub struct SteadySettings {
     pub fade: Fade,
     /// Beats a second, or the frequency of the vibration in Hz.
     pub frequency: u8,
     pub pulse: Pulse,
     /// How much of each beat a pulse spends pushing back, as a percentage.
     pub duty_cycle: u8,
-    /// Each beat starts with one.
+    /// It vibrates at the start of each beat.
     pub burst: Burst,
     /// The amplitude of the vibration style, as a percentage.
     pub vibration_amplitude: u8,
@@ -92,31 +92,33 @@ pub struct Pulse {
     pub depth: u8,
 }
 
-/// A short vibration, with the trigger's resistance back as soon as it ends.
+/// How a burst feels: short vibrations, with the trigger's resistance back between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Burst {
     /// As a percentage.
     pub amplitude: u8,
+    /// How long each vibration lasts.
     pub duration: Duration,
     /// In Hz.
     pub frequency: u8,
 }
 
 impl Burst {
-    /// What ABS and TC play instead of a pulse without the force mode.
+    /// Balanced's burst for events with their own frequency. It's also what ABS and TC play instead
+    /// of a pulse without the force mode, whatever the settings are.
     pub(crate) const IN_EACH_BEAT: Self = Self {
         amplitude: 100,
         duration: Duration::from_millis(20),
         frequency: 60,
     };
-    /// What the limiter plays instead of a pulse without the force mode.
+    /// The same for the limiter.
     pub(crate) const ON_EACH_CUT: Self = Self {
         duration: Duration::from_millis(15),
         ..Self::IN_EACH_BEAT
     };
 
-    fn doing(&self, bursting: bool) -> Doing {
-        match bursting {
+    pub(crate) fn doing(&self, vibrating: bool) -> Doing {
+        match vibrating {
             true => Doing::Vibrating {
                 amplitude: self.amplitude,
                 frequency: self.frequency,
@@ -126,12 +128,12 @@ impl Burst {
     }
 }
 
-/// The amplitude that wheel lock and wheelspin vibrate with instead of a pulse without the force
-/// mode.
-pub(crate) const FALLBACK_VIBRATION: u8 = 90;
+/// Balanced's amplitude for the vibration style. It's also what wheel lock and wheelspin vibrate
+/// with instead of a pulse without the force mode, whatever the settings are.
+pub(crate) const VIBRATION_AMPLITUDE: u8 = 90;
 
 impl Pulse {
-    fn doing(&self, pushing_back: bool) -> Doing {
+    pub(crate) fn doing(&self, pushing_back: bool) -> Doing {
         match pushing_back {
             true => Doing::PushingBack { force: self.force },
             false => Doing::LettingGo { depth: self.depth },
@@ -139,7 +141,7 @@ impl Pulse {
     }
 }
 
-impl Steady {
+impl SteadySettings {
     /// How long each beat lasts. Slower than once a second isn't possible.
     fn beat(&self) -> Duration {
         Duration::from_secs(1) / u32::from(self.frequency.max(1))
@@ -180,30 +182,12 @@ impl SlipEffect {
         let depth = self.drop_depth;
         event.effect(match self.style {
             SlipStyle::Pulse if force_mode => steady.pulse(event),
-            SlipStyle::Pulse => steady.vibration(FALLBACK_VIBRATION),
+            SlipStyle::Pulse => steady.vibration(VIBRATION_AMPLITUDE),
             SlipStyle::Burst => steady.burst(event, &steady.burst),
             SlipStyle::Vibration => steady.vibration(steady.vibration_amplitude),
             // A finger that keeps still can't feel the held curve change, so it's the second choice.
             SlipStyle::ResistanceDrop if force_mode => Doing::LettingGo { depth },
             SlipStyle::ResistanceDrop => Doing::WeakeningCurve { depth },
-        })
-    }
-}
-
-impl LimiterEffect {
-    /// `since_cut` is how long ago the last engine cut began, while it could be felt.
-    pub(crate) fn now(
-        &self,
-        event: &FeltEvent,
-        engine_cut: bool,
-        since_cut: Duration,
-        force_mode: bool,
-    ) -> EffectNow {
-        let burst = |burst: &Burst| burst.doing(engine_cut || since_cut < burst.duration);
-        event.effect(match self.style {
-            LimiterStyle::Pulse if force_mode => self.pulse.doing(engine_cut),
-            LimiterStyle::Pulse => burst(&Burst::ON_EACH_CUT),
-            LimiterStyle::Burst => burst(&self.burst),
         })
     }
 }
