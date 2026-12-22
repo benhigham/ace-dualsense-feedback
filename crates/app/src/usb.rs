@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use feedback_core::usb::{self, InputReport, RELEASE, Report};
-use feedback_core::{ControllerFrame, TriggerPositions};
+use feedback_core::{Capabilities, ControllerFrame, TriggerPositions};
 
 use crate::connection::Connection;
 
@@ -69,6 +69,11 @@ impl<D: Device> Usb<D> {
 }
 
 impl<D: Device> Connection for Usb<D> {
+    /// The controller can't say whether it has the force mode, so the player's setting has to.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::ALL
+    }
+
     fn trigger_positions(&mut self) -> io::Result<Option<TriggerPositions>> {
         self.with(|shared| {
             // Once it's released, unplugging it isn't a problem any more.

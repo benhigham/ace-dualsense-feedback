@@ -17,8 +17,12 @@ use feedback_core::{State, Status};
 
 /// Plays a recording at full speed. Returns each change of status, in milliseconds, and the frames.
 fn play_all(path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
+    play_all_into(Capture::default(), path)
+}
+
+/// As for `play_all`, with a connection that can't do everything.
+fn play_all_into(mut capture: Capture, path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
     let mut changes = Vec::new();
-    let mut capture = Capture::default();
     let recording = Recording::open(path).unwrap();
     let played = play(recording, Speed::Max, &mut capture, None, |at, status| {
         changes.push((at.as_millis(), status));

@@ -28,6 +28,28 @@ fn zones_match_the_research_test_vectors() {
 }
 
 #[test]
+fn vibration_matches_the_research_test_vector_with_its_frequency_in_byte_9() {
+    let effect = TriggerEffect::vibration([0, 0, 4, 4, 4, 4, 4, 4, 4, 4], 15);
+    assert_eq!(hex(effect.bytes()), "26 FC 03 C0 B6 6D 1B 00 00 0F 00");
+    assert_eq!(effect.bytes()[9], 15);
+}
+
+#[test]
+fn a_vibration_is_the_same_along_the_whole_travel() {
+    for (amplitude, frequency, expected) in [
+        (1, 8, "26 FF 03 00 00 00 00 00 00 08 00"),
+        (8, 60, "26 FF 03 FF FF FF 3F 00 00 3C 00"),
+        (0, 60, "05 00 00 00 00 00 00 00 00 00 00"),
+    ] {
+        let effect = TriggerEffect::from(Trigger::Vibration {
+            amplitude,
+            frequency,
+        });
+        assert_eq!(hex(effect.bytes()), expected);
+    }
+}
+
+#[test]
 fn balanced_brake_resistance_becomes_the_prototypes_zones() {
     let expected = TriggerEffect::zones([3, 3, 4, 4, 4, 5, 5, 6, 7, 8]);
     let effect = TriggerEffect::from(FULL.brake_trigger);

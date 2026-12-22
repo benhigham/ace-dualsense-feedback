@@ -42,8 +42,12 @@ const THROTTLE_TRIGGER: usize = 11;
 const BRAKE_TRIGGER: usize = 22;
 const EFFECT_SIZE: usize = 11;
 
+/// Where an effect has its vibration frequency.
+const VIBRATION_FREQUENCY: usize = 9;
+
 const MODE_OFF: u8 = 0x05;
 const MODE_ZONES: u8 = 0x21;
+const MODE_VIBRATION: u8 = 0x26;
 /// The force mode, which Sony doesn't document.
 const MODE_FORCE: u8 = 0x01;
 
@@ -67,8 +71,8 @@ pub fn report(frame: &ControllerFrame) -> Report {
 
 /// What has to be written for a report to take effect after `last`, if anything.
 ///
-/// The controller holds a trigger's resistance by itself, so that's only written when it changes. A
-/// force is written every time.
+/// The controller keeps up a trigger's resistance or vibration by itself, so that's only written when
+/// it changes. A force is written every time.
 pub fn changes(report: &Report, last: &Report) -> Option<Report> {
     let mut changes = *report;
     for (start, flag) in [
@@ -105,6 +109,20 @@ impl TriggerEffect {
     /// Resistance that the controller holds by itself, with a strength from 0 to 8 for each tenth
     /// of the travel. Without any strength it's `OFF`.
     pub fn zones(strengths: [u8; 10]) -> Self {
+        Self::in_zones(MODE_ZONES, strengths)
+    }
+
+    /// Vibration that the controller keeps up by itself, with an amplitude from 0 to 8 for each
+    /// tenth of the travel, and a frequency in Hz. Without any amplitude it's `OFF`.
+    pub fn vibration(amplitudes: [u8; 10], frequency: u8) -> Self {
+        let mut effect = Self::in_zones(MODE_VIBRATION, amplitudes);
+        if effect != Self::OFF {
+            effect.0[VIBRATION_FREQUENCY] = frequency;
+        }
+        effect
+    }
+
+    fn in_zones(mode: u8, strengths: [u8; 10]) -> Self {
         let mut active = 0_u16;
         let mut packed = 0_u32;
         for (zone, strength) in strengths.into_iter().enumerate() {
@@ -117,7 +135,7 @@ impl TriggerEffect {
             return Self::OFF;
         }
         let mut effect = [0; EFFECT_SIZE];
-        effect[0] = MODE_ZONES;
+        effect[0] = mode;
         effect[1..3].copy_from_slice(&active.to_le_bytes());
         effect[3..7].copy_from_slice(&packed.to_le_bytes());
         Self(effect)
@@ -138,6 +156,10 @@ impl From<Trigger> for TriggerEffect {
         match trigger {
             Trigger::Off => Self::OFF,
             Trigger::Force(force) => Self::force(force),
+            Trigger::Vibration {
+                amplitude,
+                frequency,
+            } => Self::vibration([amplitude; 10], frequency),
             // The first zone is the trigger at rest and the last is fully pressed.
             Trigger::Resistance(resistance) => Self::zones(array::from_fn(|zone| {
                 (resistance.force_at(zone as f32 / 9.0) * 8.0).round() as u8

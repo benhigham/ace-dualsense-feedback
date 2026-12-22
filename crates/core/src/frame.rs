@@ -17,16 +17,23 @@ pub enum Trigger {
     Off,
     /// Pushes back by an amount that depends only on how far it's pressed.
     Resistance(Resistance),
-    /// Pushes back this hard, out of 255, wherever it is in its travel. It's for a pulse, which
-    /// works out the force again for every frame.
+    /// Pushes back this hard, out of 255, wherever it is in its travel. It takes the force mode, and
+    /// is worked out again for every frame.
     Force(u8),
+    /// Vibrates, and is otherwise loose.
+    Vibration {
+        /// From 1 to 8, which is as finely as the controller can tell them apart.
+        amplitude: u8,
+        /// In Hz.
+        frequency: u8,
+    },
 }
 
 impl Trigger {
-    /// The force at a point in the travel, both from 0 to 1.
+    /// The force at a point in the travel, both from 0 to 1. Vibration isn't counted as a force.
     pub fn force_at(&self, travel: f32) -> f32 {
         match self {
-            Self::Off => 0.0,
+            Self::Off | Self::Vibration { .. } => 0.0,
             Self::Resistance(resistance) => resistance.force_at(travel),
             Self::Force(force) => f32::from(*force) / 255.0,
         }

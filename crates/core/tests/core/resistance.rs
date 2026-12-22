@@ -12,7 +12,7 @@ fn full_press_forces(ace: &Ace) -> [u8; 2] {
     [ace.frame.brake_trigger, ace.frame.throttle_trigger].map(|trigger| match trigger {
         Trigger::Off => 0,
         Trigger::Resistance(resistance) => resistance.end,
-        Trigger::Force(_) => panic!("a pulse without an event"),
+        Trigger::Force(_) | Trigger::Vibration { .. } => panic!("a pulse without an event"),
     })
 }
 
