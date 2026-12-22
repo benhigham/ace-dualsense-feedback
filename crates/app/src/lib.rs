@@ -12,6 +12,7 @@ mod message;
 pub mod playback;
 pub mod recorder;
 pub mod recording;
+pub mod status;
 mod telemetry;
 pub mod test_controller;
 pub mod tray;

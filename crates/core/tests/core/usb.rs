@@ -77,14 +77,14 @@ fn resistance_too_weak_for_any_zone_is_the_same_as_off() {
 }
 
 #[test]
-fn a_report_has_both_triggers_and_silent_rumble() {
+fn a_report_has_both_triggers_silent_rumble_and_the_apps_tag() {
     let report = usb::report(&FULL);
     assert_eq!(
         hex(&report),
         "02 0E 40 00 00 00 00 00 00 00 00 \
          21 FF 03 49 22 49 23 00 00 00 00 \
          21 FF 03 D2 36 B2 3E 00 00 00 00 \
-         00 00 00 00 00 00 04 00 00 00 00 00 00 00 00"
+         E5 D5 E0 AC 00 00 04 00 00 00 00 00 00 00 00"
     );
 }
 
@@ -122,4 +122,15 @@ fn an_input_report_has_both_trigger_positions() {
     assert_eq!(usb::trigger_positions(&input), Some(expected));
     input[0] = 0x31;
     assert_eq!(usb::trigger_positions(&input), None, "another report");
+}
+
+#[test]
+fn an_input_report_says_whether_the_app_was_the_last_to_write() {
+    let mut input = [0; usb::INPUT_REPORT_SIZE];
+    input[0] = 0x01;
+    assert_eq!(usb::is_ours(&input), Some(false));
+    input[44..48].copy_from_slice(&[0xE5, 0xD5, 0xE0, 0xAC]);
+    assert_eq!(usb::is_ours(&input), Some(true));
+    input[0] = 0x31;
+    assert_eq!(usb::is_ours(&input), None, "another report");
 }

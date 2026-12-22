@@ -13,12 +13,12 @@ use eframe::egui::{
     CentralPanel, Color32, Context, FontId, Frame, Response, RichText, ScrollArea, Sense,
     TextStyle, Theme, Ui, ViewportBuilder, ViewportCommand, accesskit::Live, vec2,
 };
-use feedback_core::Status;
 
 use crate::app_settings::AppSettings;
 use crate::log::Log;
 use crate::message::{AMBER, BACKGROUND, BLUE, Message, TITLE};
 use crate::recorder::Recorder;
+use crate::status::AppStatus;
 #[cfg(windows)]
 use crate::tray::Tray;
 
@@ -42,7 +42,7 @@ pub enum Closed {
 /// and closing the window only hides it. Problems with the icon go in the log. This has to run on
 /// the main thread, which some systems need for windows.
 pub fn run(
-    statuses: Receiver<Status>,
+    statuses: Receiver<AppStatus>,
     recorder: Recorder,
     settings: AppSettings,
     log: Log,
@@ -82,7 +82,7 @@ pub fn run(
 /// Where the window finds the latest status, and what else it needs to know.
 #[derive(Default)]
 struct Shared {
-    status: Status,
+    status: AppStatus,
     ended: bool,
     /// Whether there's a tray icon to bring the window back with.
     has_tray_icon: bool,
@@ -132,7 +132,7 @@ pub struct Remote {
 }
 
 impl Remote {
-    pub fn status(&self) -> Status {
+    pub fn status(&self) -> AppStatus {
         self.shared.lock().unwrap().status
     }
 
@@ -168,7 +168,7 @@ impl StatusWindow {
     /// starts as the settings say.
     pub fn new(
         ctx: &Context,
-        statuses: Receiver<Status>,
+        statuses: Receiver<AppStatus>,
         recorder: Recorder,
         settings: AppSettings,
     ) -> Self {
@@ -177,7 +177,7 @@ impl StatusWindow {
 
     fn with_shared(
         ctx: &Context,
-        statuses: Receiver<Status>,
+        statuses: Receiver<AppStatus>,
         recorder: Recorder,
         settings: AppSettings,
         shared: Arc<Mutex<Shared>>,

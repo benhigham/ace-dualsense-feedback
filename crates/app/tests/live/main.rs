@@ -9,7 +9,6 @@ mod fake_controller;
 mod lines;
 
 use std::fs;
-use std::io;
 use std::mem;
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -26,7 +25,7 @@ use feedback_core::State::{self, Driving, Idle, Resuming};
 use feedback_core::usb::RELEASE;
 
 use fake_ace::{FakeAce, LIVE, OFF, PAUSED, pages_that_exist};
-use fake_controller::{BALANCED, FakeDevice, OFF as LOOSE};
+use fake_controller::{BALANCED, FakeDevice, FakePorts, OFF as LOOSE};
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -50,8 +49,7 @@ struct Seen {
     whole: bool,
     state: State,
     drive: DriveTiming,
-    /// Whether something had just gone wrong with the controller.
-    problem: bool,
+    controller_found: bool,
 }
 
 /// The app's live telemetry, running on its own thread while a test tells the fake ACE what to do.
@@ -70,13 +68,11 @@ impl App {
 
     /// Without a controller.
     fn start_with(recorder: Recorder) -> Self {
-        let nothing = || Err::<FakeDevice, _>(io::Error::from(io::ErrorKind::NotFound));
-        Self::start_with_controller(recorder, Controller::new(nothing))
+        Self::start_with_controller(recorder, FakePorts::default().controller())
     }
 
     fn start_with_device(device: &FakeDevice) -> Self {
-        let device = device.clone();
-        let controller = Controller::new(move || Ok(device.clone()));
+        let controller = FakePorts::with(device).controller();
         Self::start_with_controller(Recorder::new("not used".into()), controller)
     }
 
@@ -99,9 +95,9 @@ impl App {
                         graphics_counter: step.pages.graphics.map(|page| int(page, 0)),
                         whole: (step.pages.physics)
                             .is_none_or(|page| int(page, page.len() - 4) <= int(page, 0)),
-                        state: step.status.state,
+                        state: step.status.core.state,
                         drive: step.drive,
-                        problem: step.problem.is_some(),
+                        controller_found: step.status.controller_found,
                     });
                     thread::sleep(mem::take(&mut *hold_up.lock().unwrap()));
                     match *stop.lock().unwrap() {
@@ -446,8 +442,10 @@ fn a_controller_that_is_slow_and_then_fails_never_holds_up_the_telemetry() {
     ace.menu();
     ace.load();
     app.wait_for("a loaded session", |seen| seen.counter.is_some());
+    // Otherwise the resistance could ease all the way in during this write, and need only one more.
+    wait_until(&device, "off", |device| device.effects() == [LOOSE]);
     let before = ace.drive();
-    app.wait_for("the failure", |seen| seen.problem);
+    app.wait_for("the failure", |seen| !seen.controller_found);
     thread::sleep(Duration::from_secs(1));
     let written = u64::try_from(ace.pause() - before).unwrap();
     let pause = app.wait_for("the pause", |seen| seen.status == Some(PAUSED));
@@ -456,9 +454,9 @@ fn a_controller_that_is_slow_and_then_fails_never_holds_up_the_telemetry() {
     assert!(drive.longest_gap >= Duration::from_millis(300), "{drive:?}");
     let read = drive.physics_frames;
     assert!(read * 100 >= written * 98, "{read} of {written}");
-    // The timer has taken over, and the failure is only reported once.
+    // The timer has taken over.
     assert!(pause.len() > 200, "{} steps", pause.len());
-    assert!(pause.iter().all(|seen| !seen.problem));
+    assert!(pause.iter().all(|seen| !seen.controller_found));
     assert_eq!(device.reports().len(), 2);
 }
 
@@ -482,4 +480,108 @@ fn a_release_that_fails_when_ace_closes_is_tried_again() {
     wait_until(&device, "let go", |device| {
         device.reports().last() == Some(&RELEASE)
     });
+}
+
+#[test]
+fn a_controller_replugged_mid_drive_gets_its_resistance_back() {
+    let _guard = one_at_a_time();
+    let device = FakeDevice::default();
+    let app = App::start_with_device(&device);
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    for _ in 0..2 {
+        wait_until(&device, "driving", |device| {
+            device.effects().last() == Some(&BALANCED)
+        });
+        app.wait_for("Driving with it", |seen| {
+            seen.state == Driving && seen.controller_found
+        });
+        device.unplug();
+        app.wait_for("it lost", |seen| !seen.controller_found);
+        let before = device.reports().len();
+        thread::sleep(Duration::from_millis(1500));
+
+        device.plug_in();
+        let gone = app.wait_for("it found", |seen| seen.controller_found);
+        let (last, gone) = gone.split_last().unwrap();
+        assert!(gone.iter().all(|seen| seen.state == Driving));
+        assert_eq!(last.state, Driving);
+        let frames = last.drive.physics_frames - gone[0].drive.physics_frames;
+        // ACE writes about 500 in 1.5 s.
+        assert!(frames > 400, "only {frames} physics frames");
+
+        wait_until(&device, "driving again", |device| {
+            let effects = &device.effects()[before..];
+            effects.last() == Some(&BALANCED)
+        });
+        let effects = &device.effects()[before..];
+        assert_eq!(effects[0], LOOSE, "it should ease in");
+        for pair in effects.windows(2) {
+            assert_ne!(pair[1], LOOSE);
+        }
+        assert!(effects.len() > 5, "it should ease in: {effects:?}");
+    }
+}
+
+/// Sends input reports for as long as this takes.
+fn press_for(device: &FakeDevice, time: Duration) {
+    let started = Instant::now();
+    while started.elapsed() < time {
+        device.press(0, 0);
+        thread::sleep(Duration::from_millis(4));
+    }
+}
+
+#[test]
+fn the_triggers_are_only_taken_back_while_ace_runs() {
+    let _guard = one_at_a_time();
+    let device = FakeDevice::default();
+    let app = App::start_with_device(&device);
+    app.wait_for("ACE closed", |seen| !seen.ace_running);
+    device.written_by_another([0; 4]);
+    press_for(&device, Duration::from_millis(300));
+    assert!(device.reports().is_empty(), "taken back before ACE started");
+
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    press_for(&device, Duration::from_secs(2));
+    assert_eq!(device.effects().last(), Some(&BALANCED));
+    let settled = device.reports().len();
+    press_for(&device, Duration::from_millis(500));
+    assert_eq!(device.reports().len(), settled, "its own writes set it off");
+
+    device.written_by_another([0; 4]);
+    press_for(&device, Duration::from_millis(500));
+    assert_eq!(device.reports().len(), settled + 1);
+    assert_eq!(device.reports()[settled][1] & 0x0C, 0x0C, "both triggers");
+    assert_eq!(device.effects()[settled], BALANCED);
+
+    ace.kill();
+    app.wait_for("ACE closed", |seen| !seen.ace_running && seen.state == Idle);
+    wait_until(&device, "let go", |device| {
+        device.reports().last() == Some(&RELEASE)
+    });
+    let written = device.reports().len();
+    device.written_by_another([0; 4]);
+    press_for(&device, Duration::from_millis(500));
+    assert_eq!(device.reports().len(), written, "taken back afterwards");
+}
+
+#[test]
+fn a_missing_controller_is_noticed_without_ace_and_never_written_to() {
+    let _guard = one_at_a_time();
+    let device = FakeDevice::default();
+    device.unplug();
+    let app = App::start_with_device(&device);
+    for _ in 0..2 {
+        app.wait_for("it missing", |seen| !seen.controller_found);
+        device.plug_in();
+        app.wait_for("it found", |seen| seen.controller_found);
+        device.unplug();
+    }
+    assert!(device.reports().is_empty());
 }

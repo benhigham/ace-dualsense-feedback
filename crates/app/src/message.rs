@@ -3,9 +3,15 @@
 use std::borrow::Cow;
 
 use eframe::egui::Color32;
-use feedback_core::{State, Status, Version};
+use feedback_core::{State, Version};
+
+use crate::status::AppStatus;
 
 pub const TITLE: &str = "ACE DualSense Feedback";
+
+/// What to do when there's no controller.
+pub const CONNECT_IT: &str = "Connect your DualSense via USB. If it's already connected, close DSX \
+     or similar apps, which can hide it.";
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(20, 22, 27);
 const GREY: Color32 = Color32::from_rgb(130, 138, 152);
@@ -17,6 +23,7 @@ const RED: Color32 = Color32::from_rgb(240, 90, 80);
 /// One of the things the app can say about a status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
+    ControllerNotFound,
     Waiting,
     Ready,
     ReadyUntested(Version),
@@ -25,9 +32,11 @@ pub enum Message {
     Unrecognised,
 }
 
-impl From<Status> for Message {
-    fn from(status: Status) -> Self {
+impl From<AppStatus> for Message {
+    fn from(app: AppStatus) -> Self {
+        let status = app.core;
         match (status.state, status.untested_version) {
+            _ if !app.controller_found => Self::ControllerNotFound,
             _ if status.unrecognised.is_some() => Self::Unrecognised,
             _ if !status.ace_running => Self::Waiting,
             (State::Idle, None) => Self::Ready,
@@ -41,6 +50,7 @@ impl From<Status> for Message {
 impl Message {
     pub fn headline(&self) -> &'static str {
         match self {
+            Self::ControllerNotFound => "Controller not found",
             Self::Waiting => "Waiting for ACE",
             Self::Ready | Self::ReadyUntested(_) => "Ready",
             Self::Driving => "Driving",
@@ -51,6 +61,7 @@ impl Message {
 
     pub fn detail(&self) -> Cow<'static, str> {
         match self {
+            Self::ControllerNotFound => CONNECT_IT.into(),
             Self::Waiting => "Start Assetto Corsa EVO and this app will connect by itself.".into(),
             Self::Ready => "ACE is running. Its driving data starts once you're on track.".into(),
             Self::Driving => "Reading the car's driving data from ACE.".into(),
@@ -72,15 +83,15 @@ impl Message {
             Self::Waiting => GREY,
             Self::Ready => BLUE,
             Self::Driving => GREEN,
-            Self::ReadyUntested(_) | Self::DrivingUntested(_) => AMBER,
+            Self::ControllerNotFound | Self::ReadyUntested(_) | Self::DrivingUntested(_) => AMBER,
             Self::Unrecognised => RED,
         }
     }
 
-    /// Whether something may be wrong, so the player might want to report it.
+    /// Whether something may be wrong that the player might want to report.
     pub fn needs_attention(&self) -> bool {
         match self {
-            Self::Waiting | Self::Ready | Self::Driving => false,
+            Self::ControllerNotFound | Self::Waiting | Self::Ready | Self::Driving => false,
             Self::ReadyUntested(_) | Self::DrivingUntested(_) | Self::Unrecognised => true,
         }
     }

@@ -405,7 +405,7 @@ fn the_window_shows_ready_during_a_pause() {
         (65_200, "Ready"),
     ] {
         let (_, status) = changes.iter().rfind(|(changed, _)| *changed <= at).unwrap();
-        assert_eq!(headline(*status), expected, "at {at} ms");
+        assert_eq!(headline((*status).into()), expected, "at {at} ms");
     }
 }
 

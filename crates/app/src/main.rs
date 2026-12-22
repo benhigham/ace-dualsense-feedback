@@ -21,8 +21,8 @@ use std::time::SystemTime;
 use ace_dualsense_feedback::app_settings::{self, AppSettings};
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::connection::Connection;
-use ace_dualsense_feedback::controller::{CloseOnDrop, Controller};
-use ace_dualsense_feedback::dualsense::DualSense;
+use ace_dualsense_feedback::controller::{CloseOnDrop, Controller, Id, Ports};
+use ace_dualsense_feedback::dualsense::UsbPorts;
 #[cfg(windows)]
 use ace_dualsense_feedback::live;
 #[cfg(windows)]
@@ -31,7 +31,8 @@ use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::recording::Recording;
-use ace_dualsense_feedback::test_controller::TestController;
+use ace_dualsense_feedback::status::AppStatus;
+use ace_dualsense_feedback::test_controller::TestPort;
 use ace_dualsense_feedback::usb::{Device, Usb};
 use ace_dualsense_feedback::window::{self, Closed};
 use feedback_core::{Capabilities, ControllerFrame, State, Status, TriggerPositions, Version};
@@ -111,16 +112,28 @@ fn cannot_play(path: &Path, error: &io::Error) -> ExitCode {
 /// The controller, or what a test has in place of it.
 type AnyDevice = Box<dyn Device + Send>;
 
+/// Ports whose controllers can be any device.
+struct AnyPorts<P>(P);
+
+impl<P: Ports<Device: Device + Send + 'static>> Ports for AnyPorts<P> {
+    type Device = AnyDevice;
+
+    fn connected(&mut self) -> io::Result<Vec<Id>> {
+        self.0.connected()
+    }
+
+    fn open(&mut self, id: &Id) -> io::Result<AnyDevice> {
+        Ok(Box::new(self.0.open(id)?))
+    }
+}
+
 /// Finds the controller when it's needed. For the tests, `ACE_FEEDBACK_TEST_CONTROLLER` is the file
 /// that stands in for it, so that they never touch a real one.
 fn controller() -> Controller<AnyDevice> {
-    Controller::new(|| {
-        let found: AnyDevice = match env::var_os("ACE_FEEDBACK_TEST_CONTROLLER") {
-            Some(path) => Box::new(TestController::find(Path::new(&path))?),
-            None => Box::new(DualSense::find()?),
-        };
-        Ok(found)
-    })
+    match env::var_os("ACE_FEEDBACK_TEST_CONTROLLER") {
+        Some(path) => Controller::new(AnyPorts(TestPort(path.into()))),
+        None => Controller::new(AnyPorts(UsbPorts::default())),
+    }
 }
 
 /// Closes the controller when Ctrl+C or closing the terminal ends the app.
@@ -177,12 +190,12 @@ fn connect(to: To) -> io::Result<(PlaybackConnection, CloseOnDrop<AnyDevice>)> {
 
 /// What follows the telemetry when there's a window.
 struct Watcher {
-    statuses: Sender<Status>,
+    statuses: Sender<AppStatus>,
     recorder: Recorder,
 }
 
 impl Watcher {
-    fn show(&self, status: Status) {
+    fn show(&self, status: AppStatus) {
         // It fails once the window has closed or couldn't open, and then nobody is looking.
         let _ = self.statuses.send(status);
     }
@@ -192,7 +205,7 @@ impl Watcher {
 /// window needs to show it.
 struct Follower<T> {
     thread: JoinHandle<T>,
-    statuses: Receiver<Status>,
+    statuses: Receiver<AppStatus>,
     recorder: Recorder,
     settings: AppSettings,
 }
@@ -394,7 +407,7 @@ fn play_recording(
     let played = play(recording, speed, &mut connection, recorder, |at, status| {
         report.status(at, status);
         if let Some(watcher) = watcher {
-            watcher.show(status);
+            watcher.show(status.into());
         }
     })?;
     let end = seconds(played.lasted);
@@ -470,14 +483,14 @@ fn follow_ace(watcher: &Watcher, controller: Controller<AnyDevice>, log: Log) {
     let mut sent = None;
     live::run(&watcher.recorder, &controller, |step| {
         let was = report.state;
-        report.status(step.at, step.status);
+        report.status(step.at, step.status.core);
         if sent.replace(step.status) != Some(step.status) {
             watcher.show(step.status);
         }
-        if let Some(problem) = &step.problem {
-            report.say(&format!("{}  {problem}", seconds(step.at)));
+        for news in &step.news {
+            report.say(&format!("{}  {news}", seconds(step.at)));
         }
-        if step.status.state == State::Idle && was.is_some_and(|was| was != State::Idle) {
+        if step.status.core.state == State::Idle && was.is_some_and(|was| was != State::Idle) {
             let drive = step.drive;
             report.say(&format!(
                 "Drive lasted {:.1} s: {} steps, longest gap {:.1} ms, {} late, \

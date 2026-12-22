@@ -10,6 +10,10 @@ use feedback_core::{Capabilities, ControllerFrame, TriggerPositions};
 
 use crate::connection::Connection;
 
+/// How many input reports can go by before one of them has to say that the app's last full report
+/// arrived. It takes up to about 16 ms, and they're 4 ms apart, so this is twice that.
+const ECHO_WITHIN: u32 = 8;
+
 /// What the reports go to and come from: a DualSense, or a fake one in the tests.
 pub trait Device {
     /// Writes a report, padded with zeros to the length the device asks for.
@@ -47,8 +51,13 @@ struct Shared<D> {
 
 struct Driven<D> {
     device: D,
-    /// The last report in full, even if only its changes were written.
+    /// The last report in full, even if only its changes were written. It's `None` if the
+    /// controller may be doing something else, because nothing has been written yet or another
+    /// program has written since.
     last_sent: Option<Report>,
+    /// How many more input reports can come from before the last full report arrived. Until then,
+    /// they can still show another program's write that it has already replaced.
+    echo_within: u32,
     /// From the last input report. Until the first one arrives, neither trigger is pressed.
     positions: TriggerPositions,
 }
@@ -66,6 +75,7 @@ impl<D: Device> Usb<D> {
             driven: Mutex::new(Driven {
                 device,
                 last_sent: None,
+                echo_within: 0,
                 positions: TriggerPositions::default(),
             }),
         }))
@@ -114,8 +124,30 @@ impl<D: Device> Driven<D> {
         let input = self.device.read(wait)?;
         if let Some(input) = &input {
             self.positions = usb::trigger_positions(input).unwrap_or(self.positions);
+            match usb::is_ours(input) {
+                Some(true) => self.echo_within = 0,
+                Some(false) if self.echo_within > 0 => self.echo_within -= 1,
+                // Another program has written, so the next frame is written in full.
+                Some(false) => self.last_sent = None,
+                None => {}
+            }
         }
         Ok(input.is_some())
+    }
+
+    fn send(&mut self, report: Report) -> io::Result<()> {
+        let changes = match &self.last_sent {
+            Some(last) => usb::changes(&report, last),
+            None => {
+                self.echo_within = ECHO_WITHIN;
+                Some(report)
+            }
+        };
+        if let Some(changes) = changes {
+            self.device.write(&changes)?;
+            self.last_sent = Some(report);
+        }
+        Ok(())
     }
 }
 
@@ -132,21 +164,10 @@ impl<D: Device> Connection for Usb<D> {
     }
 
     /// The controller holds what it was last told, so only changes are written, except that a force
-    /// is written every time.
+    /// is written every time. If another program has written since, everything is.
     fn send(&mut self, _at: Duration, frame: ControllerFrame) -> io::Result<()> {
         let report = usb::report(&frame);
-        let sent = self.unless_releasing(|driven| {
-            let changes = match &driven.last_sent {
-                Some(last) => usb::changes(&report, last),
-                None => Some(report),
-            };
-            let Some(changes) = changes else {
-                return Ok(());
-            };
-            driven.device.write(&changes)?;
-            driven.last_sent = Some(report);
-            Ok(())
-        });
+        let sent = self.unless_releasing(|driven| driven.send(report));
         sent.unwrap_or(Ok(()))
     }
 }

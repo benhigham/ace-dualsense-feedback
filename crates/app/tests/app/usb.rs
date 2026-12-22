@@ -1,20 +1,21 @@
 //! Made-up recordings in, the reports that a controller would get out.
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::io::ErrorKind;
 use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::connection::Connection;
 use ace_dualsense_feedback::controller::{CloseOnDrop, Controller};
 use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Speed, play};
 use ace_dualsense_feedback::recording::Recording;
 use ace_dualsense_feedback::usb::Usb;
-use feedback_core::Trigger;
 use feedback_core::usb::RELEASE;
+use feedback_core::{ControllerFrame, Resistance, Trigger};
 
-use crate::fake_controller::{BALANCED, Effect, Effects, FakeDevice, OFF};
+use crate::fake_controller::{BALANCED, Effect, Effects, FakeDevice, FakePorts, OFF};
 use crate::made_up::MadeUp;
 use crate::play_all;
 
@@ -189,13 +190,91 @@ fn abs_is_written_at_every_step_and_leaves_held_resistance_alone() {
     }
 }
 
+/// Steps the connection with this frame as each input report comes.
+fn hold(device: &FakeDevice, usb: &mut Usb<FakeDevice>, frame: ControllerFrame, steps: u32) {
+    for _ in 0..steps {
+        device.press(0, 0);
+        usb.trigger_positions().unwrap();
+        usb.send(Duration::ZERO, frame).unwrap();
+    }
+}
+
+fn resisting() -> ControllerFrame {
+    let resistance = Trigger::Resistance(Resistance {
+        initial: 35,
+        at_wall: 75,
+        end: 100,
+        wall: 85,
+    });
+    ControllerFrame {
+        brake_trigger: resistance,
+        throttle_trigger: resistance,
+        ..ControllerFrame::default()
+    }
+}
+
+#[test]
+fn the_triggers_are_taken_back_each_time_another_program_writes() {
+    let device = FakeDevice::default();
+    let mut usb = Usb::new(device.clone());
+    // Another program had it first.
+    device.written_by_another([1, 2, 3, 4]);
+    hold(&device, &mut usb, resisting(), 200);
+    assert_eq!(device.reports().len(), 1, "its own write set it off");
+
+    // The last one has the app's own prefix from the prototypes, but it's still another program.
+    for (tag, written) in [([0; 4], 2), ([0; 4], 3), ([0, 0, 0xE0, 0xAC], 4)] {
+        device.written_by_another(tag);
+        hold(&device, &mut usb, resisting(), 6);
+        assert_eq!(device.reports().len(), written, "not taken back at once");
+        hold(&device, &mut usb, resisting(), 200);
+        let reports = device.reports();
+        assert_eq!(reports.len(), written, "taken back more than once");
+        assert_eq!(reports[written - 1], reports[0], "it should be in full");
+    }
+}
+
+#[test]
+fn a_write_that_hides_the_apps_own_is_noticed_too() {
+    let device = FakeDevice::default();
+    let mut usb = Usb::new(device.clone());
+    hold(&device, &mut usb, resisting(), 20);
+    device.written_by_another([0; 4]);
+    hold(&device, &mut usb, resisting(), 5);
+    assert_eq!(device.reports().len(), 2);
+    // The controller never says that it got the second report, because this comes just after.
+    device.written_by_another([0; 4]);
+    hold(&device, &mut usb, resisting(), 20);
+    assert_eq!(device.reports().len(), 3);
+}
+
+#[test]
+fn a_pulse_never_looks_like_another_program() {
+    let device = FakeDevice::default();
+    let mut usb = Usb::new(device.clone());
+    let pulsing = ControllerFrame {
+        brake_trigger: Trigger::Force(200),
+        ..resisting()
+    };
+    hold(&device, &mut usb, pulsing, 200);
+    let reports = device.reports();
+    assert_eq!(reports.len(), 200);
+    // The throttle trigger's resistance would be written again if it did.
+    assert!(reports[1..].iter().all(|report| report[1] & 0x0C == 0x08));
+
+    device.written_by_another([0; 4]);
+    hold(&device, &mut usb, pulsing, 200);
+    let reports = device.reports();
+    let in_full = reports[200..]
+        .iter()
+        .filter(|report| **report == reports[0]);
+    assert_eq!(in_full.count(), 1);
+}
+
 #[test]
 fn closing_tries_again_if_the_release_fails() {
     let device = FakeDevice::default();
-    let controller = Controller::new({
-        let device = device.clone();
-        move || Ok(device.clone())
-    });
+    let controller = FakePorts::with(&device).controller();
     controller.take().unwrap();
     device.refusing.store(true, Relaxed);
     let accepting = thread::spawn({
@@ -214,12 +293,13 @@ fn closing_tries_again_if_the_release_fails() {
 fn taking_another_controller_releases_the_last_one_if_it_can() {
     for unplugged in [false, true] {
         let [first, second] = [(); 2].map(|()| FakeDevice::default());
-        let found = Mutex::new(vec![second.clone(), first.clone()]);
-        let controller = Controller::new(move || Ok(found.lock().unwrap().pop().unwrap()));
+        let ports = FakePorts::with(&first);
+        let controller = ports.controller();
         controller.take().unwrap();
         first.refusing.store(true, Relaxed);
         assert!(controller.let_go().is_err());
         first.refusing.store(unplugged, Relaxed);
+        *ports.0.lock().unwrap() = vec![(c"another", second.clone())];
 
         controller.take().unwrap();
         assert_eq!(first.reports().len(), usize::from(!unplugged));
@@ -227,4 +307,43 @@ fn taking_another_controller_releases_the_last_one_if_it_can() {
         controller.let_go().unwrap();
         assert_eq!(second.reports(), [RELEASE]);
     }
+}
+
+#[test]
+fn the_first_controller_found_is_kept_for_as_long_as_its_connected() {
+    let [first, second] = [(); 2].map(|()| FakeDevice::default());
+    let ports = FakePorts::with(&first);
+    let controller = ports.controller();
+    assert!(controller.is_connected().unwrap());
+    // Windows lists the new one first.
+    *ports.0.lock().unwrap() = vec![(c"second", second.clone()), (c"only", first.clone())];
+    let release = |controller: &Controller<FakeDevice>| {
+        controller.take().unwrap();
+        controller.let_go().unwrap();
+        [&first, &second].map(|device| device.reports().len())
+    };
+    assert_eq!(release(&controller), [1, 0]);
+    first.unplug();
+    assert_eq!(release(&controller), [1, 1]);
+    first.plug_in();
+    ports.0.lock().unwrap().reverse();
+    assert_eq!(release(&controller), [1, 2], "the second is the one in use");
+}
+
+#[test]
+fn an_unplugged_controller_does_not_need_releasing() {
+    let device = FakeDevice::default();
+    let controller = FakePorts::with(&device).controller();
+    controller.take().unwrap();
+    device.unplug();
+    assert!(controller.let_go().is_err());
+    assert!(!controller.is_connected().unwrap());
+    controller.let_go().unwrap();
+    let error = controller.take().err().unwrap();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert!(
+        error
+            .to_string()
+            .contains("Connect your DualSense via USB.")
+    );
 }

@@ -4,6 +4,8 @@
 //! controller never holds up reading. They share the latest pages and a count of the physics frames
 //! read.
 
+mod search;
+
 use std::io;
 use std::mem;
 use std::ops::ControlFlow;
@@ -13,15 +15,18 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use feedback_core::{
-    Capabilities, ControllerFrame, Core, Pages, Settings, State, Status, TriggerPositions,
+    Capabilities, ControllerFrame, Core, Pages, Settings, State, TriggerPositions,
 };
 
 use crate::connection::Connection;
 use crate::controller::{Controller, not_released};
 use crate::recorder::{Recorder, Tap};
+use crate::status::AppStatus;
 use crate::telemetry::{Latest, STEP};
 use crate::usb::{Device, Usb};
 use crate::windows::{self, Process, SharedPage};
+
+use search::{Look, Saw, Search};
 
 const ACE: &str = "AssettoCorsaEVO.exe";
 
@@ -48,11 +53,11 @@ pub struct Step<'a> {
     /// The time since the app started.
     pub at: Duration,
     pub pages: Pages<'a>,
-    pub status: Status,
+    pub status: AppStatus,
     /// The drive so far, or the last one while Idle.
     pub drive: DriveTiming,
-    /// What has just gone wrong with the controller, in words for the player.
-    pub problem: Option<String>,
+    /// What has just happened to the controller, in words for the log.
+    pub news: Vec<String>,
 }
 
 /// How well the loop kept time over one drive. Here a drive runs from leaving Idle until it's Idle
@@ -72,9 +77,9 @@ pub struct DriveTiming {
 /// Follows ACE, calling `on_step` after each step of the core until it says to stop. The recorder
 /// gets everything that's read, because steps are too far apart to see every physics frame.
 ///
-/// The app has the controller for as long as ACE is running. It may still have it when this returns
-/// or panics, so close it afterwards.
-pub fn run<D: Device>(
+/// The app has the controller for as long as ACE is running, whenever it's connected. It may still
+/// have it when this returns or panics, so close it afterwards.
+pub fn run<D: Device + Send + 'static>(
     recorder: &Recorder,
     controller: &Controller<D>,
     mut on_step: impl FnMut(&Step) -> ControlFlow<()>,
@@ -91,16 +96,22 @@ pub fn run<D: Device>(
         let (latest, physics_frames) = reader.latest();
         let at = started.elapsed();
         let pages = latest.pages();
-        let (positions, capabilities) = live.ready(pages.ace_running);
+        if live.follow(pages.ace_running) {
+            core.controller_connected();
+        }
+        let (positions, capabilities) = live.ready();
         let (status, frame) = core.step(at, &pages, positions, capabilities, &settings);
         live.send(at, frame);
         recorder.follow(&status);
         let step = Step {
             at,
             pages,
-            status,
+            status: AppStatus {
+                core: status,
+                controller_found: live.is_found(),
+            },
             drive: timer.step(at, status.state, physics_frames),
-            problem: live.problem.take(),
+            news: mem::take(&mut live.news),
         };
         if on_step(&step).is_break() {
             return;
@@ -112,6 +123,9 @@ pub fn run<D: Device>(
 /// The controller while ACE is running, if there is one. It sets the pace too.
 struct LiveController<'a, D> {
     controller: &'a Controller<D>,
+    search: Search<D>,
+    /// Whether there's a controller that works, once the app knows.
+    found: Option<bool>,
     usb: Option<Usb<D>>,
     ace_running: bool,
     /// Whether the controller's reports set the pace. The timer does when they stop.
@@ -120,50 +134,103 @@ struct LiveController<'a, D> {
     /// How many more times to try to release it, and when to try next.
     release_tries: u32,
     next_release: Instant,
-    /// What has gone wrong since the last step.
-    problem: Option<String>,
+    /// What has happened since the last step.
+    news: Vec<String>,
 }
 
-impl<'a, D: Device> LiveController<'a, D> {
+impl<'a, D: Device + Send + 'static> LiveController<'a, D> {
     fn new(controller: &'a Controller<D>) -> Self {
         Self {
             controller,
+            search: Search::start(controller.clone()),
+            found: None,
             usb: None,
             ace_running: false,
             reporting: false,
             timer: Pace::new(STEP),
             release_tries: 0,
             next_release: Instant::now(),
-            problem: None,
+            news: Vec::new(),
         }
     }
 
-    /// Takes the controller when ACE starts, and lets go of it when ACE closes. Returns what the
-    /// next step needs to know about it.
-    fn ready(&mut self, ace_running: bool) -> (TriggerPositions, Capabilities) {
+    /// Has the controller only while ACE is running. Returns whether it has just been connected to.
+    fn follow(&mut self, ace_running: bool) -> bool {
         if ace_running != mem::replace(&mut self.ace_running, ace_running) {
             if ace_running {
-                match self.controller.take() {
-                    Ok(usb) => {
-                        self.usb = Some(usb);
-                        self.release_tries = 0;
-                    }
-                    Err(error) => self.no_feedback(&error),
-                }
-                self.reporting = self.usb.is_some();
+                // Taking it releases it first if that's still to do.
+                self.release_tries = 0;
+                self.search.look_for(Look::ToTake, Duration::ZERO);
             } else {
                 self.let_go();
+                self.search.look_for(Look::Only, Duration::ZERO);
             }
         } else if self.release_tries > 0 && Instant::now() >= self.next_release {
             self.try_release();
         }
+        let mut connected = false;
+        while let Some(saw) = self.search.saw() {
+            match saw {
+                Saw::Taken(usb) if ace_running => {
+                    self.usb = Some(usb);
+                    self.reporting = true;
+                    connected = true;
+                }
+                // ACE closed while it was being taken.
+                Saw::Taken(_) => self.let_go(),
+                Saw::NotTaken(error) if ace_running => self.not_found(&error),
+                Saw::Connected if !ace_running => self.is_working(),
+                Saw::NotConnected(error) if !ace_running => self.not_found(&error),
+                // From before ACE started or closed.
+                Saw::NotTaken(_) | Saw::Connected | Saw::NotConnected(_) => {}
+            }
+        }
+        connected
+    }
+
+    /// What the next step needs to know about the controller.
+    fn ready(&mut self) -> (TriggerPositions, Capabilities) {
         let positions = self.with_usb(|usb| usb.trigger_positions()).flatten();
         let capabilities = (self.usb.as_ref()).map_or(Capabilities::ALL, Usb::capabilities);
         (positions.unwrap_or_default(), capabilities)
     }
 
     fn send(&mut self, at: Duration, frame: ControllerFrame) {
-        self.with_usb(|usb| usb.send(at, frame));
+        // One that's connected but can't be written to doesn't count.
+        if self.with_usb(|usb| usb.send(at, frame)).is_some() {
+            self.is_working();
+        }
+    }
+
+    /// Until the app has looked, there's no reason to say that anything is wrong.
+    fn is_found(&self) -> bool {
+        self.found.unwrap_or(true)
+    }
+
+    fn is_working(&mut self) {
+        if self.found.replace(true) != Some(true) {
+            self.news.push("Controller found".into());
+        }
+    }
+
+    fn not_found(&mut self, error: &io::Error) {
+        if self.found.replace(false) != Some(false) {
+            self.news.push(match error.kind() {
+                io::ErrorKind::NotFound => "Controller not found".into(),
+                _ => format!("Controller not found: {error}"),
+            });
+        }
+    }
+
+    fn lost(&mut self, error: &io::Error) {
+        if self.found.replace(false) != Some(false) {
+            self.news.push(format!("Controller lost: {error}"));
+        }
+        self.usb = None;
+        // It has probably been unplugged, but if it hasn't, a trigger could be stiff. If this fails
+        // and there's still a controller, it's tried again when that's taken or ACE closes.
+        let _ = self.controller.let_go();
+        self.search.look_for(Look::ToTake, search::EVERY);
     }
 
     /// Waits until the next step is due.
@@ -182,21 +249,16 @@ impl<'a, D: Device> LiveController<'a, D> {
         }
     }
 
-    /// Does nothing without a controller. If this fails, the app carries on without it.
+    /// Does nothing without a controller. If this fails, the app carries on without it and looks
+    /// for it again.
     fn with_usb<T>(&mut self, act: impl FnOnce(&mut Usb<D>) -> io::Result<T>) -> Option<T> {
         match act(self.usb.as_mut()?) {
             Ok(done) => Some(done),
             Err(error) => {
-                self.no_feedback(&error);
-                // It has probably been unplugged, but if it hasn't, a trigger could be stiff.
-                self.let_go();
+                self.lost(&error);
                 None
             }
         }
-    }
-
-    fn no_feedback(&mut self, error: &io::Error) {
-        self.problem = Some(format!("No feedback until ACE next starts: {error}"));
     }
 
     fn let_go(&mut self) {
@@ -205,13 +267,13 @@ impl<'a, D: Device> LiveController<'a, D> {
         self.try_release();
     }
 
-    /// Only the last failure is a problem.
+    /// Only the last failure is news.
     fn try_release(&mut self) {
         self.release_tries -= 1;
         if let Err(error) = self.controller.let_go() {
             self.next_release = Instant::now() + RELEASE_EVERY;
             if self.release_tries == 0 {
-                self.problem = Some(not_released(&error));
+                self.news.push(not_released(&error));
             }
         } else {
             self.release_tries = 0;
