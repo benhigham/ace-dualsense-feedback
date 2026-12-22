@@ -2,7 +2,7 @@
 
 DualSense adaptive triggers and telemetry-driven haptic feedback for Assetto Corsa Evo.
 
-It's at an early stage: it reads live telemetry from ACE, or plays recordings of real drives, and shows the status in a small window and a tray icon. Only recordings can drive a controller so far, and only the resistance of both triggers.
+It's at an early stage: it reads live telemetry from ACE, or plays recordings of real drives, and shows the status in a small window and a tray icon. Only recordings can drive a controller so far, and only its triggers: their resistance, ABS, wheel lock, TC and wheelspin.
 
 ## Development
 
@@ -71,6 +71,6 @@ This prints each change of state with its time. `--to capture` keeps the control
 cargo run -- --play recordings/amg-collision-light-20261214-183145.acetrec --to usb
 ```
 
-Both triggers have resistance for as long as the recording is Driving or Resuming. It eases in and off over 0.3 s. When ABS works, the brake trigger pulses, following how far you press it rather than the recording. If there are several controllers, it uses the first one it finds. The app releases the triggers when the recording ends, when you quit, and on Ctrl+C. Closing the window only hides it if there's a tray icon, so quit from the icon's menu to stop early. If a crash ever leaves a trigger stiff, unplug the controller and plug it back in.
+Both triggers have resistance for as long as the recording is Driving or Resuming. It eases in and off over 0.3 s. The brake trigger pulses when ABS works or a wheel locks, and the throttle trigger when TC works or the wheels spin, each with its own rhythm. Pulses follow how far you press the trigger rather than the recording. If there are several controllers, it uses the first one it finds. The app releases the triggers when the recording ends, when you quit, and on Ctrl+C. Closing the window only hides it if there's a tray icon, so quit from the icon's menu to stop early. If a crash ever leaves a trigger stiff, unplug the controller and plug it back in.
 
 Each [CI run](https://github.com/benhigham/ace-dualsense-feedback/actions/workflows/ci.yml) keeps a Windows build of the app as a download.

@@ -5,6 +5,7 @@
 
 mod checks;
 mod easing;
+mod events;
 mod frame;
 mod pages;
 mod pulse;
@@ -15,6 +16,7 @@ use std::time::Duration;
 
 use checks::Checks;
 use easing::Easing;
+use events::Events;
 use pulse::PulsingEvent;
 use state::StateTracker;
 
@@ -24,8 +26,8 @@ pub use pages::{Pages, Version};
 pub use pulse::Pulse;
 pub use state::State;
 
-/// How far ACE's brake has to be pressed, from 0 to 1, for the car to count as braking.
-const BRAKING: f32 = 0.02;
+/// How long TC is still felt for after ACE's `tc` goes off, because it flickers.
+const TC_HOLD: Duration = Duration::from_millis(100);
 
 /// How the feedback feels. The default is the Balanced preset, which is the only one so far.
 #[derive(Clone, Debug)]
@@ -34,6 +36,12 @@ pub struct Settings {
     pub throttle_resistance: Resistance,
     /// What the brake trigger does while ABS works.
     pub abs: Pulse,
+    /// What the brake trigger does while a wheel is locked, or nearly.
+    pub wheel_lock: Pulse,
+    /// What the throttle trigger does while TC works.
+    pub tc: Pulse,
+    /// What the throttle trigger does while a wheel spins.
+    pub wheelspin: Pulse,
 }
 
 impl Default for Settings {
@@ -59,6 +67,30 @@ impl Default for Settings {
                 attack: Duration::from_millis(30),
                 release: Duration::from_millis(100),
             },
+            wheel_lock: Pulse {
+                force: 80,
+                depth: 85,
+                frequency: 8,
+                duty_cycle: 40,
+                attack: Duration::from_millis(50),
+                release: Duration::from_millis(135),
+            },
+            tc: Pulse {
+                force: 55,
+                depth: 60,
+                frequency: 25,
+                duty_cycle: 50,
+                attack: Duration::from_millis(10),
+                release: Duration::from_millis(60),
+            },
+            wheelspin: Pulse {
+                force: 60,
+                depth: 70,
+                frequency: 20,
+                duty_cycle: 40,
+                attack: Duration::from_millis(18),
+                release: Duration::from_millis(100),
+            },
         }
     }
 }
@@ -81,14 +113,32 @@ pub struct Status {
 }
 
 /// The whole app between its telemetry source and its connection.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Core {
     checks: Checks,
     state: StateTracker,
     easing: Easing,
-    /// Whether ABS was working in the last physics frame that could be used.
-    abs_works: bool,
+    /// What was happening in the last physics frame that could be used.
+    events: Events,
     abs: PulsingEvent,
+    wheel_lock: PulsingEvent,
+    tc: PulsingEvent,
+    wheelspin: PulsingEvent,
+}
+
+impl Default for Core {
+    fn default() -> Self {
+        Self {
+            checks: Checks::default(),
+            state: StateTracker::default(),
+            easing: Easing::default(),
+            events: Events::default(),
+            abs: PulsingEvent::default(),
+            wheel_lock: PulsingEvent::default(),
+            tc: PulsingEvent::with_hold(TC_HOLD),
+            wheelspin: PulsingEvent::default(),
+        }
+    }
 }
 
 impl Core {
@@ -116,16 +166,37 @@ impl Core {
         };
         self.easing.update(now, status.state != State::Idle);
         if verdict.frame_is_plausible {
-            self.abs_works =
-                (pages.values()).is_some_and(|values| values.abs > 0.0 && values.brake > BRAKING);
+            self.events =
+                (pages.values()).map_or_else(Events::default, |values| Events::of(&values));
         }
-        let driving = status.state == State::Driving;
-        self.abs
-            .update(now, &settings.abs, driving && self.abs_works);
+        let events = match status.state {
+            State::Driving => self.events,
+            State::Idle | State::Resuming => Events::default(),
+        };
+        self.abs.update(now, &settings.abs, events.abs);
+        self.wheel_lock
+            .update(now, &settings.wheel_lock, events.wheel_lock);
+        self.tc.update(now, &settings.tc, events.tc);
+        self.wheelspin
+            .update(now, &settings.wheelspin, events.wheelspin);
         let brake_resistance = self.easing.trigger(settings.brake_resistance);
         let frame = ControllerFrame {
-            brake_trigger: (self.abs).trigger(&settings.abs, brake_resistance, positions.brake),
-            throttle_trigger: self.easing.trigger(settings.throttle_resistance),
+            brake_trigger: PulsingEvent::strongest(
+                &[
+                    (&self.abs, &settings.abs),
+                    (&self.wheel_lock, &settings.wheel_lock),
+                ],
+                brake_resistance,
+                positions.brake,
+            ),
+            throttle_trigger: PulsingEvent::strongest(
+                &[
+                    (&self.tc, &settings.tc),
+                    (&self.wheelspin, &settings.wheelspin),
+                ],
+                self.easing.trigger(settings.throttle_resistance),
+                positions.throttle,
+            ),
             ..ControllerFrame::default()
         };
         (status, frame)
