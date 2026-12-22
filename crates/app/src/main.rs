@@ -189,8 +189,8 @@ fn ports() -> AnyPorts {
     }
 }
 
-/// Makes sure that no other copy of the app uses the controller. If one is, it opens its window, and
-/// this one has to end with the code that this returns.
+/// Makes sure that no other copy of the app uses the controller. If one does, it opens its
+/// window, and this one has to end with the code that this returns.
 #[cfg(windows)]
 fn claim_only_copy() -> Result<OnlyCopy, ExitCode> {
     // Tests with a controller each can run beside each other, and beside a player's copy.
@@ -365,11 +365,13 @@ fn with_window(
         recorder,
         settings,
     } = Follower::start(follow);
-    let on_open = |_remote: Remote| {
+    let on_open = |remote: Remote| {
         #[cfg(windows)]
         if let Some(only_copy) = &only_copy {
-            open_again_with(only_copy, _remote);
+            only_copy.when_opened_again(move || remote.open());
         }
+        #[cfg(not(windows))]
+        drop(remote);
     };
     let closed = window::run(
         statuses,
@@ -471,7 +473,10 @@ fn follow_with_window(
     });
     let test_window = test_window();
     if test_window.is_some() {
-        only_copy.when_opened_again(|| println!("Opening the window"));
+        only_copy.when_opened_again(|| {
+            println!("Opening the window");
+            true
+        });
     }
     let closed = match test_window.as_deref() {
         Some("broken") => Err(eframe::Error::AppCreation("broken for a test".into())),
@@ -481,7 +486,7 @@ fn follow_with_window(
         }
         Some(_) => Ok(Closed::StatusesEnded),
         None => window::run(statuses, recorder.clone(), settings, log, |remote| {
-            open_again_with(only_copy, remote);
+            only_copy.when_opened_again(move || remote.open());
         }),
     };
     let result = match closed {
@@ -495,12 +500,6 @@ fn follow_with_window(
     only_copy.release();
     recorder.finish_saving();
     result
-}
-
-/// Opens the window each time the player opens the app again.
-#[cfg(windows)]
-fn open_again_with(only_copy: &OnlyCopy, window: Remote) {
-    only_copy.when_opened_again(move || window.open());
 }
 
 /// What the tests have in place of the window: `none`, one that's `broken`, or one that `quits` when

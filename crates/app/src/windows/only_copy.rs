@@ -2,8 +2,9 @@
 //! of the copy that's already running.
 //!
 //! The running copy holds a mutex, which Windows frees however the copy ends. A second copy asks it
-//! to open its window through one event, and another event says whether it can. A copy that's still
-//! starting or already quitting can't, so the second one waits, and takes over if the first ends.
+//! to open its window through one Windows event, and it answers through another if it can. A copy
+//! that's still starting or already quitting doesn't answer, so the second one keeps asking, and
+//! takes over if the first ends.
 //!
 //! The names are only shared within a Windows session, and each signed-in user has their own.
 
@@ -16,15 +17,17 @@ use std::thread;
 
 use windows_sys::Win32::Foundation::{HANDLE, WAIT_ABANDONED_0, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, INFINITE, ReleaseMutex, ResetEvent, SetEvent,
-    WaitForMultipleObjects,
+    CreateEventW, CreateMutexW, INFINITE, ReleaseMutex, SetEvent, WaitForMultipleObjects,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 use super::to_wide;
 use crate::message::TITLE;
 
-/// Proof that no other copy of the app is using the controller.
+/// How often a copy that's waiting asks for the window, in milliseconds.
+const ASK_EVERY_MS: u32 = 100;
+
+/// Until this is released, no other copy of the app can use the controller.
 pub struct OnlyCopy(Arc<Shared>);
 
 struct Shared {
@@ -32,8 +35,8 @@ struct Shared {
     running: OwnedHandle,
     /// Asks the running copy to open its window.
     open: OwnedHandle,
-    /// Whether the running copy opens its window when it's asked.
-    answering: OwnedHandle,
+    /// Says that the running copy is opening its window.
+    answered: OwnedHandle,
     /// Tells this copy's own threads to stop. Other copies don't share it.
     released: OwnedHandle,
 }
@@ -48,7 +51,7 @@ impl OnlyCopy {
         let shared = Arc::new(Shared {
             running: mutex(&name("running"))?,
             open: event(Some(&name("open")), Reset::ByWaiting)?,
-            answering: event(Some(&name("answering")), Reset::ByHand)?,
+            answered: event(Some(&name("answered")), Reset::ByWaiting)?,
             released: event(None, Reset::ByHand)?,
         });
         let (sender, claimed) = mpsc::channel();
@@ -61,7 +64,6 @@ impl OnlyCopy {
                 let _ = sender.send(claimed);
                 if is_ours {
                     let _ = wait_for_any(&[&shared.released], INFINITE);
-                    reset(&shared.answering);
                     // SAFETY: the handle is open, and this thread has the mutex.
                     unsafe { ReleaseMutex(shared.running.as_raw_handle()) };
                 }
@@ -71,15 +73,17 @@ impl OnlyCopy {
         Ok(is_ours.then_some(Self(shared)))
     }
 
-    /// Calls `open` on another thread each time the player opens the app again.
-    pub fn when_opened_again(&self, open: impl Fn() + Send + 'static) {
+    /// Calls `open` on another thread when the player opens the app again. It returns whether the
+    /// window is opening. If not, the other copy waits for this one to end.
+    pub fn when_opened_again(&self, open: impl Fn() -> bool + Send + 'static) {
         let shared = self.0.clone();
         thread::spawn(move || {
             while let Ok(Some(1)) = wait_for_any(&[&shared.released, &shared.open], INFINITE) {
-                open();
+                if open() {
+                    set(&shared.answered);
+                }
             }
         });
-        set(&self.0.answering);
     }
 
     /// Lets another copy run from now on. Call this once this one has let go of the controller, if
@@ -98,24 +102,22 @@ impl Drop for OnlyCopy {
 impl Shared {
     /// Whether this copy is now the only one. If not, the other one is opening its window.
     fn claim(&self) -> io::Result<bool> {
-        let is_ours = match wait_for_any(&[&self.running], 0)? {
-            Some(_) => true,
-            None => {
-                // The player has just started this copy, so Windows lets it bring a window to the
-                // front. This passes that on. If it fails, the window may only flash.
-                // SAFETY: it takes no pointers.
-                unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-                set(&self.open);
-                // The mutex comes first, because it counts if the other copy ended while answering.
-                wait_for_any(&[&self.running, &self.answering], INFINITE)? == Some(0)
-            }
-        };
-        if is_ours {
-            // They can be left over from a copy that crashed, if others are waiting too.
-            reset(&self.open);
-            reset(&self.answering);
+        if wait_for_any(&[&self.running], 0)?.is_some() {
+            return Ok(true);
         }
-        Ok(is_ours)
+        // The player has just started this copy, so Windows lets it bring a window to the front.
+        // This passes that on. If it fails, the window may only flash.
+        // SAFETY: it takes no pointers.
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        loop {
+            // Asked again each time, because one answer is only enough for one copy, and several
+            // can be waiting.
+            set(&self.open);
+            // The mutex comes first, because it counts if the other copy ended after answering.
+            if let Some(ready) = wait_for_any(&[&self.running, &self.answered], ASK_EVERY_MS)? {
+                return Ok(ready == 0);
+            }
+        }
     }
 }
 
@@ -151,11 +153,6 @@ fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
 fn set(event: &OwnedHandle) {
     // SAFETY: the handle is open.
     unsafe { SetEvent(event.as_raw_handle()) };
-}
-
-fn reset(event: &OwnedHandle) {
-    // SAFETY: the handle is open.
-    unsafe { ResetEvent(event.as_raw_handle()) };
 }
 
 /// Waits for this many milliseconds, and returns the first of these that's ready, if any. A mutex

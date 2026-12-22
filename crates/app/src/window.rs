@@ -2,7 +2,7 @@
 //!
 //! It receives statuses over a channel, and the recorder does its work on other threads, so however
 //! slow the window is, the telemetry never waits for it. The tray gets the statuses from the same
-//! place, through a `Remote`, without waiting for the window.
+//! place, through a `Remote`, without waiting for the window. Opening the app again uses one too.
 
 use std::mem;
 use std::sync::mpsc::Receiver;
@@ -89,8 +89,10 @@ struct Shared {
     ended: bool,
     /// Whether there's a tray icon to bring the window back with.
     has_tray_icon: bool,
-    /// Whether the player has asked for the window, from the tray or by opening the app again, until it has opened.
+    /// Whether the player has asked for the window, from the tray or by opening the app again. It
+    /// lasts until the window has opened.
     open: bool,
+    /// Whether the player has quit, from the tray or by closing the window without a tray icon.
     quit: bool,
     note: Note,
 }
@@ -139,10 +141,17 @@ impl Remote {
         self.shared.lock().unwrap().status
     }
 
-    /// Brings the window back, in front of any others.
-    pub fn open(&self) {
-        self.shared.lock().unwrap().open = true;
+    /// Brings the window back, in front of any others. Returns false if it can't, because the app
+    /// is ending.
+    pub fn open(&self) -> bool {
+        let mut shared = self.shared.lock().unwrap();
+        if shared.ended || shared.quit {
+            return false;
+        }
+        shared.open = true;
+        drop(shared);
         self.ctx.request_repaint();
+        true
     }
 
     /// Ends the app, whether or not the window is hidden.
@@ -283,12 +292,19 @@ fn keep_in_view(control: &Response) {
 impl eframe::App for StatusWindow {
     /// Unlike `ui`, this also runs while the window is hidden.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        let close_requested = ctx.input(|input| input.viewport().close_requested());
         let mut shared = self.remote.shared.lock().unwrap();
         if shared.ended || shared.quit {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
-        } else if shared.has_tray_icon && ctx.input(|input| input.viewport().close_requested()) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            if !close_requested {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        } else if close_requested {
+            if shared.has_tray_icon {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            } else {
+                shared.quit = true;
+            }
         } else if mem::take(&mut shared.open) {
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));

@@ -752,6 +752,8 @@ fn only_playback_that_uses_the_controller_counts_as_another_copy() {
 fn a_copy_opened_while_another_is_quitting_runs_once_it_has_let_go() {
     let claim = || OnlyCopy::claim(" in test quitting").unwrap();
     let quitting = claim().unwrap();
+    // Its window has closed, so it can't open it.
+    quitting.when_opened_again(|| false);
     let (sender, claimed) = mpsc::channel();
     let next = thread::spawn(move || sender.send(claim()).unwrap());
     let waited = claimed.recv_timeout(Duration::from_millis(300));

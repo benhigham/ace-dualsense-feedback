@@ -95,7 +95,9 @@ impl Shown {
         MenuEvent::set_event_handler(Some(Arc::new({
             let remote = remote.clone();
             move |event: MenuEvent| match event.id().as_ref() {
-                OPEN => remote.open(),
+                OPEN => {
+                    remote.open();
+                }
                 QUIT => remote.quit(),
                 _ => {}
             }

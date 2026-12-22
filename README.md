@@ -31,7 +31,7 @@ cargo run
 
 This runs the same program that players open, so it has no terminal of its own, but it prints in yours. Start it before or after ACE. A small window shows the status. Closing it hides it, and the app keeps running: the tray icon shows the status, and its menu opens the window again or quits. If there's no tray icon, closing the window quits. The terminal also shows each change of state with its time. If the window can't open, a message box says why and the app ends.
 
-Only one copy runs for each signed-in Windows user, so that two never fight over the controller. Opening the app again brings up the window of the copy that's running, even from the tray, and the new copy ends. The same goes for playback with `--to usb`. Playback with `--to capture` can run beside another copy, because it never uses a controller.
+Only one copy runs for each signed-in Windows user, so that two never fight over the controller. Opening the app again brings up the window of the copy that's running, even from the tray, and the new copy ends. The same goes for playback with `--to usb`. Playback with `--to capture` can run beside another copy, because it never uses a controller. Playback with `--to usb --speed max` has no window to bring up, so a copy opened meanwhile starts once it ends.
 
 The app has the controller only while ACE runs. The triggers follow the car while you drive, and are off when you pause. When ACE closes, the app turns them off and then leaves the controller alone, so other games can use it. It lets go when you quit too, on Ctrl+C, and when Windows sleeps, shuts down or signs you out. After waking, it carries on by itself. You can connect or unplug it at any time. Without a controller, the status still works.
 
