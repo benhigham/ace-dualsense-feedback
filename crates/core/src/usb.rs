@@ -65,8 +65,7 @@ impl TriggerEffect {
     pub const OFF: Self = Self([MODE_OFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
     /// Resistance that the controller holds by itself, with a strength from 0 to 8 for each tenth
-    /// of the travel. Without any strength it's `OFF`, so that easing never sends a report that
-    /// changes nothing.
+    /// of the travel. Without any strength it's `OFF`.
     pub fn zones(strengths: [u8; 10]) -> Self {
         let mut active = 0_u16;
         let mut packed = 0_u32;

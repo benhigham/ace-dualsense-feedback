@@ -8,7 +8,7 @@ use feedback_core::{ControllerFrame, Resistance, Trigger};
 use crate::ace::{Ace, FULL, LIVE, PAUSED};
 
 /// The force of each trigger when it's fully pressed, brake then throttle, in percent.
-fn ends(ace: &Ace) -> [u8; 2] {
+fn full_press_forces(ace: &Ace) -> [u8; 2] {
     [ace.frame.brake_trigger, ace.frame.throttle_trigger].map(|trigger| match trigger {
         Trigger::Off => 0,
         Trigger::Resistance(resistance) => resistance.end,
@@ -19,9 +19,9 @@ fn ends(ace: &Ace) -> [u8; 2] {
 /// Easing in or off over 0.3 s takes at least 1.3% a step for the brake.
 fn run_smoothly(ace: &mut Ace, ms: u32) {
     for _ in 0..ms / 4 {
-        let before = ends(ace);
+        let before = full_press_forces(ace);
         ace.run(4);
-        let after = ends(ace);
+        let after = full_press_forces(ace);
         for (before, after) in before.into_iter().zip(after) {
             assert!(before.abs_diff(after) <= 2, "{before} to {after}");
         }
@@ -40,7 +40,7 @@ fn resistance_eases_in_over_300_ms() {
     ace.step();
     assert_eq!(ace.frame, ControllerFrame::default());
     run_smoothly(&mut ace, 152);
-    let [brake, throttle] = ends(&ace);
+    let [brake, throttle] = full_press_forces(&ace);
     assert!((48..=53).contains(&brake), "{brake}");
     assert!((28..=32).contains(&throttle), "{throttle}");
     run_smoothly(&mut ace, 152);
@@ -66,7 +66,7 @@ fn resistance_eases_off_over_300_ms_in_a_pause() {
     let mut ace = Ace::driving();
     ace.status = PAUSED;
     run_smoothly(&mut ace, 152);
-    let [brake, throttle] = ends(&ace);
+    let [brake, throttle] = full_press_forces(&ace);
     assert!((48..=53).contains(&brake), "{brake}");
     assert!((28..=32).contains(&throttle), "{throttle}");
     run_smoothly(&mut ace, 152);
@@ -78,10 +78,10 @@ fn easing_turns_round_from_wherever_it_has_got_to() {
     let mut ace = Ace::driving();
     ace.status = PAUSED;
     run_smoothly(&mut ace, 100);
-    let eased_off = ends(&ace);
+    let eased_off = full_press_forces(&ace);
     ace.status = LIVE;
     run_smoothly(&mut ace, 40);
-    assert!(ends(&ace)[0] > eased_off[0]);
+    assert!(full_press_forces(&ace)[0] > eased_off[0]);
     ace.status = PAUSED;
     run_smoothly(&mut ace, 400);
     assert_eq!(ace.frame, ControllerFrame::default());

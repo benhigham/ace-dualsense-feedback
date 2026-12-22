@@ -49,8 +49,9 @@ pub struct Ace {
     pub settings: Settings,
     /// What came out of the last step.
     pub frame: ControllerFrame,
-    /// When the state last became Idle or stopped being Idle, and whether it's Idle.
-    idle_changed: (Duration, bool),
+    idle: bool,
+    /// When the state last became Idle or stopped being Idle.
+    idle_changed: Duration,
     pub now: Duration,
     pub running: bool,
     /// Written to the graphics page at each step.
@@ -69,7 +70,8 @@ impl Ace {
             core: Core::default(),
             settings: Settings::default(),
             frame: ControllerFrame::default(),
-            idle_changed: (Duration::ZERO, true),
+            idle: true,
+            idle_changed: Duration::ZERO,
             now: Duration::ZERO,
             running: true,
             status,
@@ -169,10 +171,11 @@ impl Ace {
         let (status, frame) = self.core.step(self.now, &pages, &self.settings);
         self.frame = frame;
         let idle = status.state == Idle;
-        if idle != self.idle_changed.1 {
-            self.idle_changed = (self.now, idle);
+        if idle != self.idle {
+            self.idle = idle;
+            self.idle_changed = self.now;
         }
-        if self.now - self.idle_changed.0 >= EASE {
+        if self.now - self.idle_changed >= EASE {
             let settled = match idle {
                 true => ControllerFrame::default(),
                 false => ControllerFrame {

@@ -62,7 +62,7 @@ const FULL: ControllerFrame = ControllerFrame {
 };
 
 /// The force of each trigger when it's fully pressed, brake then throttle, in percent.
-fn ends(frame: &ControllerFrame) -> [u8; 2] {
+fn full_press_forces(frame: &ControllerFrame) -> [u8; 2] {
     [frame.brake_trigger, frame.throttle_trigger].map(|trigger| match trigger {
         Trigger::Off => 0,
         Trigger::Resistance(resistance) => resistance.end,
@@ -83,7 +83,10 @@ fn check_frames(capture: &Capture, states: &[(u128, State)]) {
             idle = !idle;
             idle_changed = *at;
         }
-        for (before, after) in ends(&last).into_iter().zip(ends(frame)) {
+        for (before, after) in full_press_forces(&last)
+            .into_iter()
+            .zip(full_press_forces(frame))
+        {
             let (from, to) = if idle {
                 (after, before)
             } else {
