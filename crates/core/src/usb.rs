@@ -37,9 +37,10 @@ const STRENGTH_REDUCTION: u8 = 0x40;
 /// Flag for byte 39, which goes with `RUMBLE` on current firmware.
 const IMPROVED_RUMBLE: u8 = 0x04;
 
-/// Where each trigger's effect starts, in 11 bytes.
+/// Where each trigger's effect starts.
 const THROTTLE_TRIGGER: usize = 11;
 const BRAKE_TRIGGER: usize = 22;
+const EFFECT_SIZE: usize = 11;
 
 const MODE_OFF: u8 = 0x05;
 const MODE_ZONES: u8 = 0x21;
@@ -59,7 +60,7 @@ pub fn report(frame: &ControllerFrame) -> Report {
         (BRAKE_TRIGGER, frame.brake_trigger),
     ] {
         let effect = TriggerEffect::from(trigger).0;
-        report[start..start + effect.len()].copy_from_slice(&effect);
+        report[start..start + EFFECT_SIZE].copy_from_slice(&effect);
     }
     report
 }
@@ -74,7 +75,7 @@ pub fn changes(report: &Report, last: &Report) -> Option<Report> {
         (THROTTLE_TRIGGER, CHANGES_THROTTLE_TRIGGER),
         (BRAKE_TRIGGER, CHANGES_BRAKE_TRIGGER),
     ] {
-        let effect = start..start + 11;
+        let effect = start..start + EFFECT_SIZE;
         if report[start] != MODE_FORCE && report[effect.clone()] == last[effect] {
             changes[1] &= !flag;
         }
@@ -96,7 +97,7 @@ pub fn trigger_positions(input: &InputReport) -> Option<TriggerPositions> {
 /// It can only be made in ways that are safe to send. Modes `0xFC` to `0xFE` leave the trigger
 /// broken until the controller is reset, so nothing here may ever take a mode from outside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TriggerEffect([u8; 11]);
+pub struct TriggerEffect([u8; EFFECT_SIZE]);
 
 impl TriggerEffect {
     pub const OFF: Self = Self([MODE_OFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -115,7 +116,7 @@ impl TriggerEffect {
         if active == 0 {
             return Self::OFF;
         }
-        let mut effect = [0; 11];
+        let mut effect = [0; EFFECT_SIZE];
         effect[0] = MODE_ZONES;
         effect[1..3].copy_from_slice(&active.to_le_bytes());
         effect[3..7].copy_from_slice(&packed.to_le_bytes());
@@ -127,7 +128,7 @@ impl TriggerEffect {
         Self([MODE_FORCE, 0, force, 0, 0, 0, 0, 0, 0, 0, 0])
     }
 
-    pub fn bytes(&self) -> &[u8; 11] {
+    pub fn bytes(&self) -> &[u8; EFFECT_SIZE] {
         &self.0
     }
 }

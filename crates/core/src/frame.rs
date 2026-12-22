@@ -33,8 +33,8 @@ impl Trigger {
     }
 }
 
-/// How far each trigger is pressed, from 0 to 1, as the controller itself measures it. ACE's pedal
-/// values are different, because ACE applies a curve and a dead zone.
+/// How far each trigger is pressed, from 0 to 1. The controller measures it, and ACE's own pedal
+/// values only stand in when there isn't one, because ACE applies a curve and a dead zone.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TriggerPositions {
     pub brake: f32,

@@ -5,6 +5,10 @@ use crate::frame::TriggerPositions;
 /// ACE's graphics status while the player is in the car and not paused.
 pub(crate) const LIVE: i32 = 2;
 
+/// Where the pedals are in the physics page.
+const GAS: usize = 4;
+const BRAKE: usize = 8;
+
 /// ACE's shared-memory pages as they are now, exactly as ACE wrote them.
 ///
 /// A page is `None` while it isn't open. The physics and graphics pages each start with their
@@ -38,8 +42,8 @@ impl Pages<'_> {
     pub fn pedals(&self) -> Option<TriggerPositions> {
         let physics = self.physics?;
         Some(TriggerPositions {
-            brake: float(physics, 8)?.clamp(0.0, 1.0),
-            throttle: float(physics, 4)?.clamp(0.0, 1.0),
+            brake: float(physics, BRAKE)?.clamp(0.0, 1.0),
+            throttle: float(physics, GAS)?.clamp(0.0, 1.0),
         })
     }
 
@@ -59,8 +63,8 @@ impl Pages<'_> {
             ])
         };
         Some(Values {
-            gas: float(physics, 4)?,
-            brake: float(physics, 8)?,
+            gas: float(physics, GAS)?,
+            brake: float(physics, BRAKE)?,
             gear: int(physics, 16)?,
             rpm: int(physics, 20)?,
             speed_kmh: float(physics, 28)?,

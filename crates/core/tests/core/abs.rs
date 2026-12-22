@@ -1,7 +1,6 @@
 //! ABS pulsing the brake trigger, from made-up pages.
 
 use std::collections::BTreeSet;
-
 use std::time::Duration;
 
 use feedback_core::State::{Driving, Idle, Resuming};
@@ -12,7 +11,7 @@ use crate::ace::{ABS_RELEASE, Ace, FULL, LIVE, PAUSED};
 /// Balanced's forces with the brake trigger 60% pressed: letting go, then pushing back.
 const AT_60: [u8; 2] = [32, 204];
 /// Its resistance there without ABS.
-const RESISTANCE_AT_60: u8 = 162;
+const RESISTANCE_AT_60: u8 = 161;
 
 /// The force the brake trigger is told to push back with, out of 255.
 fn force(ace: &Ace) -> u8 {
@@ -90,6 +89,26 @@ fn it_starts_by_pushing_back_and_fades_in_over_30_ms() {
     // By the next beat it's all there.
     ace.run(48);
     assert_eq!(force(&ace), AT_60[1]);
+}
+
+#[test]
+fn the_fade_in_follows_the_time_however_late_the_steps_are() {
+    // From 161 without ABS towards 204, 40% and then 80% of the way through 30 ms.
+    for (ms, expected) in [(12, 178), (24, 195)] {
+        for late in [false, true] {
+            let mut ace = Ace::driving();
+            ace.positions.brake = 0.6;
+            ace.set_braking(0.4, true);
+            ace.run(4);
+            if late {
+                ace.now += Duration::from_millis(u64::from(ms) - 4);
+                ace.run(4);
+            } else {
+                ace.run(ms);
+            }
+            assert_eq!(force(&ace), expected, "after {ms} ms, late: {late}");
+        }
+    }
 }
 
 #[test]

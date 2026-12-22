@@ -25,8 +25,8 @@ struct Shared<D> {
     device: D,
     /// The last report in full, even if only its changes were written.
     last_sent: Option<Report>,
-    /// From the last input report. There's none until the first one arrives.
-    positions: Option<TriggerPositions>,
+    /// From the last input report. Until the first one arrives, neither trigger is pressed.
+    positions: TriggerPositions,
     /// Whether it has been asked to release the controller, even if that failed.
     releasing: bool,
 }
@@ -42,7 +42,7 @@ impl<D: Device> Usb<D> {
         Self(Arc::new(Mutex::new(Shared {
             device,
             last_sent: None,
-            positions: None,
+            positions: TriggerPositions::default(),
             releasing: false,
         })))
     }
@@ -75,10 +75,10 @@ impl<D: Device> Connection for Usb<D> {
             if !shared.releasing {
                 // Several can be waiting if the last step was late, and only the latest counts.
                 while let Some(input) = shared.device.read()? {
-                    shared.positions = usb::trigger_positions(&input).or(shared.positions);
+                    shared.positions = usb::trigger_positions(&input).unwrap_or(shared.positions);
                 }
             }
-            Ok(shared.positions)
+            Ok(Some(shared.positions))
         })
     }
 

@@ -55,8 +55,9 @@ impl PulsingEvent {
         }
         let share = |percent: u8| f32::from(percent) / 100.0;
         let resistance = without.force_at(position);
-        let beat = (self.felt_for.as_secs_f64() * f64::from(pulse.frequency)).fract() as f32;
-        let force = if beat < share(pulse.duty_cycle) {
+        let through_beat =
+            (self.felt_for.as_secs_f64() * f64::from(pulse.frequency)).fract() as f32;
+        let force = if through_beat < share(pulse.duty_cycle) {
             resistance + (share(pulse.force) - resistance).max(0.0) * self.level
         } else {
             resistance * (1.0 - share(pulse.depth) * self.level)
