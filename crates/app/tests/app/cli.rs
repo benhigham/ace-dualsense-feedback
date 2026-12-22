@@ -90,6 +90,25 @@ fn plays_on_without_a_window_when_there_is_no_display() {
     );
 }
 
+/// A connected controller would make it play instead, so on Windows this tests less then.
+#[test]
+fn says_why_it_cannot_play_to_a_controller() {
+    let path = MadeUp::new().status(1, 3).save("cli-usb");
+    let args = ["--play", path.to_str().unwrap(), "--to", "usb"];
+    let output = app(&[&args[..], &["--speed", "max"]].concat());
+    if cfg!(windows) && output.status.success() {
+        assert!(text(&output.stdout).contains("End"), "{output:?}");
+        return;
+    }
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(text(&output.stdout), "");
+    let expected = match cfg!(windows) {
+        true => "Connect your DualSense via USB",
+        false => "only works on Windows",
+    };
+    assert!(text(&output.stderr).contains(expected), "{output:?}");
+}
+
 #[test]
 fn says_when_a_recording_is_cut_off() {
     let bytes = made_up::gzip(&MadeUp::new().status(1, 2).status(9, 3).uncompressed());
@@ -137,7 +156,7 @@ fn explains_itself_when_the_arguments_are_wrong() {
     let mut bad: Vec<&[&str]> = vec![
         &["--play"],
         &["--to", "capture"],
-        &["--play", "x", "--to", "usb"],
+        &["--play", "x", "--to", "dsx"],
         &["--play", "x", "--speed", "2"],
         &["--wat"],
     ];

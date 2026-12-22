@@ -5,6 +5,7 @@ mod playback;
 mod recorder;
 mod recordings;
 mod tray;
+mod usb;
 mod window;
 
 use std::path::Path;
@@ -19,11 +20,11 @@ fn play_all(path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
     let mut changes = Vec::new();
     let mut capture = Capture::default();
     let recording = Recording::open(path).unwrap();
-    let ending = play(recording, Speed::Max, &mut capture, None, |at, status| {
+    let played = play(recording, Speed::Max, &mut capture, None, |at, status| {
         changes.push((at.as_millis(), status));
     })
     .unwrap();
-    (changes, capture, ending)
+    (changes, capture, played.ending)
 }
 
 /// The changes of state among changes of status.

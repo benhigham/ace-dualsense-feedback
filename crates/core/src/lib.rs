@@ -7,6 +7,7 @@ mod checks;
 mod frame;
 mod pages;
 mod state;
+pub mod usb;
 
 use std::time::Duration;
 
@@ -14,9 +15,17 @@ use checks::Checks;
 use state::StateTracker;
 
 pub use checks::{Implausible, PageKind, Unrecognised};
-pub use frame::{Colour, ControllerFrame, Rumble, Trigger};
+pub use frame::{Colour, ControllerFrame, Resistance, Rumble, Trigger};
 pub use pages::{Pages, Version};
 pub use state::State;
+
+/// The brake trigger's resistance in the Balanced preset, which is the only one so far.
+const BALANCED_BRAKE: Resistance = Resistance {
+    initial: 35,
+    at_wall: 75,
+    end: 100,
+    wall: 85,
+};
 
 /// What the player has chosen. There's nothing to choose yet.
 #[derive(Clone, Debug, Default)]
@@ -68,6 +77,13 @@ impl Core {
             layout_checked: verdict.layout_checked,
             untested_version: verdict.untested_version,
         };
-        (status, ControllerFrame::default())
+        let frame = ControllerFrame {
+            brake_trigger: match status.state {
+                State::Driving | State::Resuming => Trigger::Resistance(BALANCED_BRAKE),
+                State::Idle => Trigger::Off,
+            },
+            ..ControllerFrame::default()
+        };
+        (status, frame)
     }
 }

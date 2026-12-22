@@ -3,9 +3,7 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::io;
-#[cfg(windows)]
-use std::io::Write;
+use std::io::{self, Write};
 #[cfg(windows)]
 use std::ops::ControlFlow;
 #[cfg(windows)]
@@ -20,6 +18,8 @@ use std::time::SystemTime;
 
 use ace_dualsense_feedback::app_settings::{self, AppSettings};
 use ace_dualsense_feedback::capture::Capture;
+use ace_dualsense_feedback::connection::Connection;
+use ace_dualsense_feedback::dualsense::DualSense;
 #[cfg(windows)]
 use ace_dualsense_feedback::live;
 #[cfg(windows)]
@@ -28,16 +28,18 @@ use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::recording::Recording;
+use ace_dualsense_feedback::usb::Usb;
 use ace_dualsense_feedback::window::{self, Closed};
-use feedback_core::{State, Status, Version};
+use feedback_core::{ControllerFrame, State, Status, Version};
 
 const USAGE: &str = "\
-Usage: ace-dualsense-feedback [--play <file> [--to capture] [--speed 1|max]]
+Usage: ace-dualsense-feedback [--play <file> [--to capture|usb] [--speed 1|max]]
 
 Without options, it reads live telemetry from ACE, which only works on Windows.
 
   --play <file>    Play a recording as if ACE were running
   --to capture     Send the controller frames to the capture connection (the default)
+  --to usb         Send them to the first DualSense connected via USB (Windows only)
   --speed 1|max    Play in real time with the window (the default), or as fast as possible without";
 
 enum Args {
@@ -45,8 +47,16 @@ enum Args {
     Live,
     Play {
         path: PathBuf,
+        to: To,
         speed: Speed,
     },
+}
+
+/// Which connection to play into.
+#[derive(Clone, Copy)]
+enum To {
+    Capture,
+    Usb,
 }
 
 fn main() -> ExitCode {
@@ -62,19 +72,27 @@ fn main() -> ExitCode {
     match args {
         #[cfg(windows)]
         Args::Live => run_live(),
-        Args::Play { path, speed } => {
+        Args::Play { path, to, speed } => {
             // Opened before the window, so that nothing flashes up for a file that can't be played.
             let recording = match Recording::open(&path) {
                 Ok(recording) => recording,
                 Err(error) => return cannot_play(&path, &error),
             };
-            let play =
-                move |watcher: Option<&Watcher>| match play_recording(recording, speed, watcher) {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(error) => cannot_play(&path, &error),
-                };
+            let (connection, release_on_drop) = match connect(to) {
+                Ok(connected) => connected,
+                Err(error) => {
+                    eprintln!("Can't use --to usb: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let play = move |watcher: Option<&Watcher>| match play_recording(
+                recording, speed, connection, watcher,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => cannot_play(&path, &error),
+            };
             match speed {
-                Speed::Real => with_window(move |watcher| play(Some(&watcher))),
+                Speed::Real => with_window(move |watcher| play(Some(&watcher)), release_on_drop),
                 Speed::Max => play(None),
             }
         }
@@ -84,6 +102,65 @@ fn main() -> ExitCode {
 fn cannot_play(path: &Path, error: &io::Error) -> ExitCode {
     eprintln!("Can't play {}: {error}", path.display());
     ExitCode::FAILURE
+}
+
+/// The connection that a recording is played into.
+enum PlaybackConnection {
+    Capture(Capture),
+    Usb(Usb<DualSense>),
+}
+
+impl Connection for PlaybackConnection {
+    fn send(&mut self, at: Duration, frame: ControllerFrame) -> io::Result<()> {
+        match self {
+            Self::Capture(capture) => capture.send(at, frame),
+            Self::Usb(usb) => usb.send(at, frame),
+        }
+    }
+}
+
+/// Opens the connection. The controller, if there is one, is released when the second value is
+/// dropped, which most panics do too, or when Ctrl+C or closing the terminal ends the app.
+fn connect(to: To) -> io::Result<(PlaybackConnection, ReleaseOnDrop)> {
+    match to {
+        To::Capture => Ok((
+            PlaybackConnection::Capture(Capture::default()),
+            ReleaseOnDrop(None),
+        )),
+        To::Usb => {
+            let usb = Usb::new(DualSense::find()?);
+            #[cfg(windows)]
+            ace_dualsense_feedback::before_terminal_ends_app({
+                let usb = usb.clone();
+                move || release(&usb)
+            })?;
+            Ok((
+                PlaybackConnection::Usb(usb.clone()),
+                ReleaseOnDrop(Some(usb)),
+            ))
+        }
+    }
+}
+
+/// Releases the controller when it's dropped.
+struct ReleaseOnDrop(Option<Usb<DualSense>>);
+
+impl Drop for ReleaseOnDrop {
+    fn drop(&mut self) {
+        if let Some(usb) = &self.0 {
+            release(usb);
+        }
+    }
+}
+
+fn release(usb: &Usb<DualSense>) {
+    if let Err(error) = usb.release() {
+        // Unlike `eprintln!`, this doesn't panic if nothing can be printed.
+        let _ = writeln!(
+            io::stderr(),
+            "Couldn't release the controller, so unplug it if a trigger stays stiff: {error}"
+        );
+    }
 }
 
 /// What follows the telemetry when there's a window.
@@ -128,8 +205,11 @@ impl<T: Send + 'static> Follower<T> {
 }
 
 /// Shows a recording's statuses in the window. The app ends when the player quits or `follow`
-/// returns, once any recording has been saved.
-fn with_window(follow: impl FnOnce(Watcher) -> ExitCode + Send + 'static) -> ExitCode {
+/// returns, once the controller has been released and any recording has been saved.
+fn with_window(
+    follow: impl FnOnce(Watcher) -> ExitCode + Send + 'static,
+    release_on_drop: ReleaseOnDrop,
+) -> ExitCode {
     let Follower {
         thread,
         statuses,
@@ -145,6 +225,8 @@ fn with_window(follow: impl FnOnce(Watcher) -> ExitCode + Send + 'static) -> Exi
         // A panic has already been printed.
         Ok(Closed::StatusesEnded) | Err(_) => thread.join().unwrap_or(ExitCode::FAILURE),
     };
+    // Saving can take a while, and the trigger shouldn't stay stiff for that long.
+    drop(release_on_drop);
     recorder.finish_saving();
     ending
 }
@@ -245,16 +327,20 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         return Ok(Args::Live);
     }
     let mut play = None;
+    let mut to = To::Capture;
     let mut speed = Speed::Real;
     while let Some(flag) = args.next() {
         let flag = flag.to_string_lossy();
         let mut value = || args.next().ok_or(format!("{flag} needs a value"));
         match &*flag {
             "--play" => play = Some(PathBuf::from(value()?)),
-            "--to" => match value()?.to_str() {
-                Some("capture") => {}
-                _ => return Err("--to can only be capture so far".into()),
-            },
+            "--to" => {
+                to = match value()?.to_str() {
+                    Some("capture") => To::Capture,
+                    Some("usb") => To::Usb,
+                    _ => return Err("--to can only be capture or usb".into()),
+                }
+            }
             "--speed" => {
                 speed = match value()?.to_str() {
                     Some("1") => Speed::Real,
@@ -266,29 +352,34 @@ fn parse(args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         }
     }
     let path = play.ok_or("--play is missing")?;
-    Ok(Args::Play { path, speed })
+    Ok(Args::Play { path, to, speed })
 }
 
-fn play_recording(recording: Recording, speed: Speed, watcher: Option<&Watcher>) -> io::Result<()> {
-    let mut capture = Capture::default();
+fn play_recording(
+    recording: Recording,
+    speed: Speed,
+    mut connection: PlaybackConnection,
+    watcher: Option<&Watcher>,
+) -> io::Result<()> {
     let mut report = Report::default();
     let recorder = watcher.map(|watcher| &watcher.recorder);
-    let ending = play(recording, speed, &mut capture, recorder, |at, status| {
+    let played = play(recording, speed, &mut connection, recorder, |at, status| {
         report.status(at, status);
         if let Some(watcher) = watcher {
             watcher.show(status);
         }
     })?;
-    let end = capture.frames.last().map_or(Duration::ZERO, |(at, _)| *at);
-    println!(
-        "{}  End, {} frames captured",
-        seconds(end),
-        capture.frames.len()
-    );
-    if ending == Ending::CutOff {
+    let end = seconds(played.lasted);
+    match connection {
+        PlaybackConnection::Capture(capture) => {
+            println!("{end}  End, {} frames captured", capture.frames.len())
+        }
+        PlaybackConnection::Usb(_) => println!("{end}  End"),
+    }
+    if played.ending == Ending::CutOff {
         eprintln!(
             "The recording is cut off at {}, so the drive ended early",
-            seconds(end).trim()
+            end.trim()
         );
     }
     Ok(())

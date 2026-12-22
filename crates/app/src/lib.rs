@@ -2,6 +2,8 @@
 
 pub mod app_settings;
 pub mod capture;
+pub mod connection;
+pub mod dualsense;
 #[cfg(windows)]
 pub mod live;
 pub mod log;
@@ -11,9 +13,10 @@ pub mod recorder;
 pub mod recording;
 mod telemetry;
 pub mod tray;
+pub mod usb;
 pub mod window;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(windows)]
-pub use windows::{print_in_terminal, show_message};
+pub use windows::{before_terminal_ends_app, print_in_terminal, show_message};

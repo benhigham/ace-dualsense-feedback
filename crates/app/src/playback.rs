@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use feedback_core::{Core, Settings, Status};
 
-use crate::capture::Capture;
+use crate::connection::Connection;
 use crate::recorder::Recorder;
 use crate::recording::Recording;
 use crate::telemetry::{Latest, STEP};
@@ -26,15 +26,25 @@ pub enum Ending {
     CutOff,
 }
 
-/// Plays a whole recording into `capture`, calling `on_change` with the first status and then
+/// How a playback went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Played {
+    pub ending: Ending,
+    /// The time of the last step.
+    pub lasted: Duration,
+}
+
+/// Plays a whole recording into `connection`, calling `on_change` with the first status and then
 /// whenever it changes. A `recorder` records it as if ACE were running.
+///
+/// The controller is left as the last frame has it, so release it afterwards.
 pub fn play(
     mut recording: Recording,
     speed: Speed,
-    capture: &mut Capture,
+    connection: &mut impl Connection,
     recorder: Option<&Recorder>,
     mut on_change: impl FnMut(Duration, Status),
-) -> io::Result<Ending> {
+) -> io::Result<Played> {
     let started = Instant::now();
     let settings = Settings::default();
     let mut core = Core::default();
@@ -63,7 +73,7 @@ pub fn play(
             thread::sleep((started + now).saturating_duration_since(Instant::now()));
         }
         let (status, frame) = core.step(now, &latest.pages(), &settings);
-        capture.send(now, frame);
+        connection.send(now, frame)?;
         if let Some(recorder) = recorder {
             recorder.follow(&status);
         }
@@ -72,7 +82,10 @@ pub fn play(
             on_change(now, status);
         }
         if next.is_none() {
-            return Ok(ending);
+            return Ok(Played {
+                ending,
+                lasted: now,
+            });
         }
         now += STEP;
     }
