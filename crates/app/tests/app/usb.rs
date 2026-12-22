@@ -54,10 +54,12 @@ pub enum Effect {
     Held([u8; 10]),
     /// How hard it pushes back everywhere, out of 255.
     Force(u8),
+    /// Its amplitude everywhere, from 1 to 8, and its frequency.
+    Vibration(u8, u8),
 }
 
 /// Reads the effects back out of a report, which mustn't have any trigger mode other than off,
-/// resistance and force.
+/// resistance, force and vibration.
 fn effects(report: &Report) -> Effects {
     [22, 11].map(|start| {
         let effect = &report[start..start + 11];
@@ -67,16 +69,22 @@ fn effects(report: &Report) -> Effects {
         }
         let active = u16::from_le_bytes([effect[1], effect[2]]);
         let packed = u32::from_le_bytes(effect[3..7].try_into().unwrap());
+        let zones: [u8; 10] = array::from_fn(|zone| match active >> zone & 1 {
+            1 => (packed >> (3 * zone) & 7) as u8 + 1,
+            _ => 0,
+        });
+        if effect[0] == 0x26 {
+            assert!(zones[0] > 0 && zones == [zones[0]; 10], "{report:02X?}");
+            assert_eq!([effect[7], effect[8], effect[10]], [0; 3], "{report:02X?}");
+            return Effect::Vibration(zones[0], effect[9]);
+        }
         assert_eq!(effect[7..], [0; 4], "{report:02X?}");
         match effect[0] {
             0x05 => assert_eq!((active, packed), (0, 0), "{report:02X?}"),
             0x21 => assert_ne!(active, 0, "{report:02X?}"),
             _ => panic!("another mode in {report:02X?}"),
         }
-        Effect::Held(array::from_fn(|zone| match active >> zone & 1 {
-            1 => (packed >> (3 * zone) & 7) as u8 + 1,
-            _ => 0,
-        }))
+        Effect::Held(zones)
     })
 }
 
@@ -212,7 +220,7 @@ fn brake_forces(effects: &[Effects]) -> Vec<u8> {
     (effects.iter())
         .filter_map(|[brake, _]| match brake {
             Effect::Force(force) => Some(*force),
-            Effect::Held(_) => None,
+            Effect::Held(_) | Effect::Vibration(..) => None,
         })
         .collect()
 }

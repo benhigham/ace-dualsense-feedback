@@ -1,10 +1,13 @@
 use std::io;
 use std::time::Duration;
 
-use feedback_core::{ControllerFrame, TriggerPositions};
+use feedback_core::{Capabilities, ControllerFrame, TriggerPositions};
 
 /// How the app reaches the controller.
 pub trait Connection {
+    /// What it can do, so that the core never asks for anything else.
+    fn capabilities(&self) -> Capabilities;
+
     /// Where the controller's triggers are now, or `None` if there's no controller to ask. It never
     /// waits for the controller.
     fn trigger_positions(&mut self) -> io::Result<Option<TriggerPositions>>;

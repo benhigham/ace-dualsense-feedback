@@ -78,7 +78,8 @@ pub fn play(
         let positions = (connection.trigger_positions()?)
             .or(pages.pedals())
             .unwrap_or_default();
-        let (status, frame) = core.step(now, &pages, positions, &settings);
+        let (status, frame) =
+            core.step(now, &pages, positions, connection.capabilities(), &settings);
         connection.send(now, frame)?;
         if let Some(recorder) = recorder {
             recorder.follow(&status);

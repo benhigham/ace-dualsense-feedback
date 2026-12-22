@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use feedback_core::State::{self, Driving, Idle, Resuming};
 use feedback_core::{
-    Colour, ControllerFrame, Core, Pages, Resistance, Rumble, Settings, Status, Trigger,
-    TriggerPositions,
+    Capabilities, Colour, ControllerFrame, Core, Pages, Resistance, Rumble, Settings, Status,
+    Trigger, TriggerPositions,
 };
 
 /// Balanced's resistance, on both triggers.
@@ -69,6 +69,8 @@ pub struct Ace {
     pub settings: Settings,
     /// Where the player's fingers have the triggers.
     pub positions: TriggerPositions,
+    /// What the connection can do.
+    pub capabilities: Capabilities,
     /// Until when the brake trigger and then the throttle trigger can pulse, because of what the
     /// pages have said so far.
     can_pulse_until: [Duration; 2],
@@ -95,6 +97,7 @@ impl Ace {
             core: Core::default(),
             settings: Settings::default(),
             positions: TriggerPositions::default(),
+            capabilities: Capabilities::ALL,
             can_pulse_until: [Duration::ZERO; 2],
             frame: ControllerFrame::default(),
             idle: true,
@@ -230,7 +233,13 @@ impl Ace {
             graphics,
             static_page: self.static_page.as_deref(),
         };
-        let (status, frame) = (self.core).step(self.now, &pages, self.positions, &self.settings);
+        let (status, frame) = (self.core).step(
+            self.now,
+            &pages,
+            self.positions,
+            self.capabilities,
+            &self.settings,
+        );
         self.frame = frame;
         if let Some(page) = physics {
             let set =
@@ -331,7 +340,7 @@ pub fn settled_forces(ace: &mut Ace, force: impl Fn(&Ace) -> Option<u8>) -> BTre
 fn force(trigger: Trigger) -> Option<u8> {
     match trigger {
         Trigger::Force(force) => Some(force),
-        Trigger::Off | Trigger::Resistance(_) => None,
+        Trigger::Off | Trigger::Resistance(_) | Trigger::Vibration { .. } => None,
     }
 }
 

@@ -1,5 +1,6 @@
 //! All 24 real recordings, fetched by `scripts/fetch-recordings.sh`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,12 +11,12 @@ use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
 use ace_dualsense_feedback::usb::Usb;
 use feedback_core::State::{self, Driving, Idle, Resuming};
 use feedback_core::usb::RELEASE;
-use feedback_core::{Colour, ControllerFrame, Resistance, Rumble, Trigger};
+use feedback_core::{Capabilities, Colour, ControllerFrame, Resistance, Rumble, Trigger};
 
 use crate::recorder::{empty_folder, record, recorder, save};
-use crate::usb::{FakeDevice, check_smooth};
+use crate::usb::{Effect, Effects, FakeDevice, check_smooth};
 use crate::window::headline;
-use crate::{play_all, states};
+use crate::{play_all, play_all_into, states};
 
 /// Idle and Resuming lasting no longer than this are ignored. They show for a few steps when ACE is
 /// first seen or goes live, before the counter has had time to move.
@@ -67,7 +68,7 @@ fn full_press_forces(frame: &ControllerFrame) -> [Option<u8>; 2] {
     [frame.brake_trigger, frame.throttle_trigger].map(|trigger| match trigger {
         Trigger::Off => Some(0),
         Trigger::Resistance(resistance) => Some(resistance.end),
-        Trigger::Force(_) => None,
+        Trigger::Force(_) | Trigger::Vibration { .. } => None,
     })
 }
 
@@ -144,9 +145,9 @@ fn check_frames(capture: &Capture, states: &[(u128, State)]) {
     }
 }
 
-/// Checks that a controller would get a report only when a strength changes or while a trigger pulses, and
-/// then a release.
-fn check_reports(capture: &Capture) {
+/// Checks that a controller would get a report only when what a trigger does changes or while it
+/// pulses, and then a release. Returns what the reports before the release had the triggers do.
+fn check_reports(capture: &Capture) -> Vec<Effects> {
     let device = FakeDevice::default();
     let mut usb = Usb::new(device.clone());
     for (at, frame) in &capture.frames {
@@ -158,6 +159,45 @@ fn check_reports(capture: &Capture) {
     let mut effects = device.effects();
     effects.pop();
     check_smooth(&effects);
+    effects
+}
+
+/// Plays a recording again without the force mode. Checks that no report uses it, and that the
+/// frames only change where a trigger would have pulsed. Returns the frequencies that the brake
+/// trigger and then the throttle trigger vibrate at.
+fn check_without_force_mode(name: &str, with: &Capture) -> [BTreeSet<u8>; 2] {
+    let without = Capture {
+        capabilities: Capabilities { force_mode: false },
+        ..Capture::default()
+    };
+    let (_, without, _) = play_all_into(without, &recording(name));
+
+    assert_eq!(with.frames.len(), without.frames.len());
+    for ((at, with), (_, without)) in with.frames.iter().zip(&without.frames) {
+        for (with, without) in [
+            (with.brake_trigger, without.brake_trigger),
+            (with.throttle_trigger, without.throttle_trigger),
+        ] {
+            match with {
+                Trigger::Force(_) => assert!(!matches!(without, Trigger::Force(_)), "at {at:?}"),
+                _ => assert_eq!(with, without, "at {at:?}"),
+            }
+        }
+    }
+
+    let mut frequencies = [BTreeSet::new(), BTreeSet::new()];
+    for effects in check_reports(&without) {
+        for (effect, frequencies) in effects.iter().zip(&mut frequencies) {
+            match effect {
+                Effect::Force(_) => panic!("a report uses the force mode"),
+                Effect::Vibration(_, frequency) => {
+                    frequencies.insert(*frequency);
+                }
+                Effect::Held(_) => {}
+            }
+        }
+    }
+    frequencies
 }
 
 /// Plays a recording, and checks what the controller would do, that the telemetry passes every
@@ -173,6 +213,7 @@ fn check_timeline(name: &str, expected: &[(f64, State)]) {
     let changes = states(&changes);
     check_frames(&capture, &changes);
     check_reports(&capture);
+    check_without_force_mode(name, &capture);
     check_throttle_pulses(&steps_of(name, &capture));
 
     let end = capture.frames.last().unwrap().0.as_millis();
@@ -282,6 +323,20 @@ timelines! {
         (101.4, Resuming),
         (104.3, Idle),
     ];
+}
+
+#[test]
+fn without_the_force_mode_each_event_plays_its_own_fallback() {
+    // Bursts are at 60 Hz. Wheel lock vibrates at 8 Hz, and wheelspin at 20.
+    for (name, expected) in [
+        ("amg-abs-off-20261214-162127", [&[8][..], &[20, 60]]),
+        ("rs3-20261214-190948", [&[8, 60], &[20, 60]]),
+    ] {
+        let (_, capture, _) = play_all(&recording(name));
+        let frequencies = check_without_force_mode(name, &capture);
+        let expected = expected.map(|expected| BTreeSet::from_iter(expected.iter().copied()));
+        assert_eq!(frequencies, expected, "{name}");
+    }
 }
 
 /// Fields that read 0 until a resume ends, with their offsets in the physics page.

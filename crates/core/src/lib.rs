@@ -5,48 +5,56 @@
 
 mod checks;
 mod easing;
+mod effect;
 mod events;
 mod frame;
 mod limiter;
 mod pages;
-mod pulse;
 mod state;
+mod styles;
 pub mod usb;
 
 use std::time::Duration;
 
 use checks::Checks;
 use easing::Easing;
+use effect::{EffectNow, FeltEvent};
 use events::Events;
 use limiter::Limiter;
-use pulse::{PulseNow, PulsingEvent};
 use state::StateTracker;
+use styles::VIBRATION_AMPLITUDE;
 
 pub use checks::{Implausible, PageKind, Unrecognised};
 pub use frame::{Colour, ControllerFrame, Resistance, Rumble, Trigger, TriggerPositions};
 pub use pages::{Pages, Version};
-pub use pulse::{Pulse, SteadyPulse};
 pub use state::State;
+pub use styles::{
+    AidEffect, AidStyle, Burst, Fade, LimiterEffect, LimiterStyle, Pulse, SlipEffect, SlipStyle,
+    SteadySettings,
+};
 
 /// How long TC is still felt for after ACE's `tc` goes off, because it flickers.
 const TC_HOLD: Duration = Duration::from_millis(100);
 
-/// How the feedback feels. The default is the Balanced preset, which is the only one so far.
+/// How the feedback feels, and the app settings that affect it. The default is the Balanced preset,
+/// which is the only one so far, with the force mode on.
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub brake_resistance: Resistance,
     pub throttle_resistance: Resistance,
     /// What the brake trigger does while ABS works.
-    pub abs: SteadyPulse,
+    pub abs: AidEffect,
     /// What the brake trigger does while a wheel is locked, or nearly.
-    pub wheel_lock: SteadyPulse,
+    pub wheel_lock: SlipEffect,
     /// What the throttle trigger does while TC works.
-    pub tc: SteadyPulse,
+    pub tc: AidEffect,
     /// What the throttle trigger does while a wheel spins.
-    pub wheelspin: SteadyPulse,
-    /// What the throttle trigger does on the limiter. It pushes back each time the engine cuts, so
-    /// the rhythm is the car's own.
-    pub limiter: Pulse,
+    pub wheelspin: SlipEffect,
+    /// What the throttle trigger does on the limiter.
+    pub limiter: LimiterEffect,
+    /// Whether the player lets the app use the force mode. Without it, pulses stay chosen, but
+    /// something else plays instead, and a resistance drop changes the held curve.
+    pub force_mode: bool,
 }
 
 impl Default for Settings {
@@ -64,54 +72,102 @@ impl Default for Settings {
                 end: 60,
                 wall: 90,
             },
-            abs: SteadyPulse {
-                pulse: Pulse {
-                    force: 80,
-                    depth: 80,
+            abs: AidEffect {
+                style: AidStyle::Pulse,
+                steady: SteadySettings {
+                    fade: Fade {
+                        attack: Duration::from_millis(30),
+                        release: Duration::from_millis(100),
+                    },
+                    frequency: 16,
+                    pulse: Pulse {
+                        force: 80,
+                        depth: 80,
+                    },
+                    duty_cycle: 40,
+                    burst: Burst::IN_EACH_BEAT,
+                    vibration_amplitude: VIBRATION_AMPLITUDE,
+                },
+            },
+            wheel_lock: SlipEffect {
+                style: SlipStyle::Pulse,
+                steady: SteadySettings {
+                    fade: Fade {
+                        attack: Duration::from_millis(50),
+                        release: Duration::from_millis(135),
+                    },
+                    frequency: 8,
+                    pulse: Pulse {
+                        force: 80,
+                        depth: 85,
+                    },
+                    duty_cycle: 40,
+                    burst: Burst::IN_EACH_BEAT,
+                    vibration_amplitude: VIBRATION_AMPLITUDE,
+                },
+                drop_depth: 100,
+            },
+            tc: AidEffect {
+                style: AidStyle::Pulse,
+                steady: SteadySettings {
+                    fade: Fade {
+                        attack: Duration::from_millis(10),
+                        release: Duration::from_millis(60),
+                    },
+                    frequency: 25,
+                    pulse: Pulse {
+                        force: 55,
+                        depth: 60,
+                    },
+                    duty_cycle: 50,
+                    burst: Burst::IN_EACH_BEAT,
+                    vibration_amplitude: VIBRATION_AMPLITUDE,
+                },
+            },
+            wheelspin: SlipEffect {
+                style: SlipStyle::Pulse,
+                steady: SteadySettings {
+                    fade: Fade {
+                        attack: Duration::from_millis(18),
+                        release: Duration::from_millis(100),
+                    },
+                    frequency: 20,
+                    pulse: Pulse {
+                        force: 60,
+                        depth: 70,
+                    },
+                    duty_cycle: 40,
+                    burst: Burst::IN_EACH_BEAT,
+                    vibration_amplitude: VIBRATION_AMPLITUDE,
+                },
+                drop_depth: 100,
+            },
+            limiter: LimiterEffect {
+                style: LimiterStyle::Pulse,
+                fade: Fade {
                     attack: Duration::from_millis(30),
                     release: Duration::from_millis(100),
                 },
-                frequency: 16,
-                duty_cycle: 40,
-            },
-            wheel_lock: SteadyPulse {
                 pulse: Pulse {
-                    force: 80,
-                    depth: 85,
-                    attack: Duration::from_millis(50),
-                    release: Duration::from_millis(135),
+                    force: 78,
+                    depth: 80,
                 },
-                frequency: 8,
-                duty_cycle: 40,
+                burst: Burst::ON_EACH_CUT,
             },
-            tc: SteadyPulse {
-                pulse: Pulse {
-                    force: 55,
-                    depth: 60,
-                    attack: Duration::from_millis(10),
-                    release: Duration::from_millis(60),
-                },
-                frequency: 25,
-                duty_cycle: 50,
-            },
-            wheelspin: SteadyPulse {
-                pulse: Pulse {
-                    force: 60,
-                    depth: 70,
-                    attack: Duration::from_millis(18),
-                    release: Duration::from_millis(100),
-                },
-                frequency: 20,
-                duty_cycle: 40,
-            },
-            limiter: Pulse {
-                force: 78,
-                depth: 80,
-                attack: Duration::from_millis(30),
-                release: Duration::from_millis(100),
-            },
+            force_mode: true,
         }
     }
+}
+
+/// What a connection can do. The core plays something else in place of what it can't.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Whether it can send `Trigger::Force`.
+    pub force_mode: bool,
+}
+
+impl Capabilities {
+    pub const ALL: Self = Self { force_mode: true };
 }
 
 /// What the window shows about the app.
@@ -139,10 +195,10 @@ pub struct Core {
     easing: Easing,
     /// What was happening in the last physics frame that could be used.
     events: Events,
-    abs: PulsingEvent,
-    wheel_lock: PulsingEvent,
-    tc: PulsingEvent,
-    wheelspin: PulsingEvent,
+    abs: FeltEvent,
+    wheel_lock: FeltEvent,
+    tc: FeltEvent,
+    wheelspin: FeltEvent,
     limiter: Limiter,
 }
 
@@ -153,10 +209,10 @@ impl Default for Core {
             state: StateTracker::default(),
             easing: Easing::default(),
             events: Events::default(),
-            abs: PulsingEvent::default(),
-            wheel_lock: PulsingEvent::default(),
-            tc: PulsingEvent::with_hold(TC_HOLD),
-            wheelspin: PulsingEvent::default(),
+            abs: FeltEvent::default(),
+            wheel_lock: FeltEvent::default(),
+            tc: FeltEvent::with_hold(TC_HOLD),
+            wheelspin: FeltEvent::default(),
             limiter: Limiter::default(),
         }
     }
@@ -165,12 +221,14 @@ impl Default for Core {
 impl Core {
     /// Works out what the controller should do at `now`, the time since the source started.
     ///
-    /// Call it about every 4 ms with the latest pages and trigger positions.
+    /// Call it about every 4 ms with the latest pages and trigger positions. The frame only has a
+    /// `Trigger::Force` if both the capabilities and the settings allow the force mode.
     pub fn step(
         &mut self,
         now: Duration,
         pages: &Pages,
         positions: TriggerPositions,
+        capabilities: Capabilities,
         settings: &Settings,
     ) -> (Status, ControllerFrame) {
         let verdict = self.checks.check(now, pages);
@@ -194,28 +252,29 @@ impl Core {
             State::Driving => self.events,
             State::Idle | State::Resuming => Events::default(),
         };
-        self.abs.update(now, &settings.abs.pulse, events.abs);
+        self.abs.update(now, &settings.abs.steady.fade, events.abs);
         self.wheel_lock
-            .update(now, &settings.wheel_lock.pulse, events.wheel_lock);
-        self.tc.update(now, &settings.tc.pulse, events.tc);
+            .update(now, &settings.wheel_lock.steady.fade, events.wheel_lock);
+        self.tc.update(now, &settings.tc.steady.fade, events.tc);
         self.wheelspin
-            .update(now, &settings.wheelspin.pulse, events.wheelspin);
+            .update(now, &settings.wheelspin.steady.fade, events.wheelspin);
         self.limiter.update(now, &settings.limiter, &events);
+        let force_mode = capabilities.force_mode && settings.force_mode;
         let brake_resistance = self.easing.trigger(settings.brake_resistance);
         let frame = ControllerFrame {
-            brake_trigger: PulseNow::strongest(
+            brake_trigger: EffectNow::strongest(
                 &[
-                    self.abs.beating(&settings.abs),
-                    self.wheel_lock.beating(&settings.wheel_lock),
+                    settings.abs.now(&self.abs, force_mode),
+                    settings.wheel_lock.now(&self.wheel_lock, force_mode),
                 ],
                 brake_resistance,
                 positions.brake,
             ),
-            throttle_trigger: PulseNow::strongest(
+            throttle_trigger: EffectNow::strongest(
                 &[
-                    self.tc.beating(&settings.tc),
-                    self.wheelspin.beating(&settings.wheelspin),
-                    self.limiter.pulse(&settings.limiter),
+                    settings.tc.now(&self.tc, force_mode),
+                    settings.wheelspin.now(&self.wheelspin, force_mode),
+                    self.limiter.effect(&settings.limiter, force_mode),
                 ],
                 self.easing.trigger(settings.throttle_resistance),
                 positions.throttle,
