@@ -12,7 +12,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use super::{ICON_SIZE, Look};
 use crate::log::Log;
-use crate::window::Remote;
+use crate::window::{Remote, TrayIconState};
 use crate::windows::handle_messages;
 
 /// How often to look for a new status.
@@ -26,7 +26,7 @@ const QUIT: &str = "quit";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-/// The tray icon and its menu. The icon goes when this is dropped.
+/// The tray icon and its menu, while the player wants them. The icon goes when this is dropped.
 pub struct Tray {
     stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -44,7 +44,7 @@ impl Tray {
                     log.write(&problem);
                     eprintln!("{problem}");
                 }
-                remote.set_has_tray_icon(false);
+                remote.set_tray_icon(TrayIconState::Unavailable);
             }
         });
         Self {
@@ -78,13 +78,13 @@ fn run(remote: &Remote, stopping: Arc<AtomicBool>) -> Result<()> {
     Ok(())
 }
 
-/// The icon as it is in the tray.
+/// The icon as it is in the tray, or as it was before the player turned it off.
 struct Shown {
     remote: Remote,
     menu: Menu,
     /// The first line of the menu.
     status: MenuItem,
-    icon: TrayIcon,
+    icon: Option<TrayIcon>,
     look: Look,
     /// When the app last checked that the icon is really there, if it has.
     checked: Option<Instant>,
@@ -111,7 +111,10 @@ impl Shown {
             &MenuItem::with_id(OPEN, "&Open", true, None),
             &MenuItem::with_id(QUIT, "&Quit", true, None),
         ])?;
-        let icon = add(&menu, &look)?;
+        let icon = match remote.wants_tray_icon() {
+            true => Some(add(&menu, &look)?),
+            false => None,
+        };
         Ok(Self {
             remote,
             menu,
@@ -122,11 +125,18 @@ impl Shown {
         })
     }
 
-    /// Shows the latest status, and adds the icon again if it's gone.
+    /// Shows the latest status, and adds the icon again if it's gone. If the player doesn't want
+    /// one, it takes the icon away.
     ///
     /// Adding an icon seems to work even if Windows turned it down, for example because the taskbar
     /// isn't there. Changing it does fail then, so that's how the app knows.
     fn update(&mut self) {
+        if !self.remote.wants_tray_icon() {
+            self.icon = None;
+            self.checked = None;
+            self.remote.set_tray_icon(TrayIconState::Off);
+            return;
+        }
         let look = Look::from(self.remote.status());
         let changed = look != self.look;
         let checked_lately = (self.checked).is_some_and(|at| at.elapsed() < CHECK_EVERY);
@@ -138,20 +148,24 @@ impl Shown {
             self.status.set_text(look.words());
         }
         let there = self.show(changed).is_ok() || self.add_again().is_ok();
-        self.remote.set_has_tray_icon(there);
+        self.remote.set_tray_icon(match there {
+            true => TrayIconState::Shown,
+            false => TrayIconState::Unavailable,
+        });
         self.checked = Some(Instant::now());
     }
 
     fn show(&self, changed: bool) -> Result<()> {
+        let icon = self.icon.as_ref().ok_or("there's no icon yet")?;
         if changed {
-            self.icon.set_icon(Some(picture(&self.look)?))?;
+            icon.set_icon(Some(picture(&self.look)?))?;
         }
-        self.icon.set_tooltip(Some(self.look.tooltip()))?;
+        icon.set_tooltip(Some(self.look.tooltip()))?;
         Ok(())
     }
 
     fn add_again(&mut self) -> Result<()> {
-        self.icon = add(&self.menu, &self.look)?;
+        self.icon = Some(add(&self.menu, &self.look)?);
         self.show(false)
     }
 }

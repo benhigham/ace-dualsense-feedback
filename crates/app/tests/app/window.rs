@@ -9,9 +9,11 @@ use std::time::{Duration, Instant};
 use ace_dualsense_feedback::app_settings::AppSettings;
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::status::AppStatus;
-use ace_dualsense_feedback::window::{self, Remote, StatusWindow};
+use ace_dualsense_feedback::window::{self, Remote, StatusWindow, TrayIconState};
 use eframe::egui::accesskit::{Action, Live, Role, Toggled};
-use eframe::egui::{Key, OutputCommand, Rect, ViewportCommand, ViewportEvent, ViewportId};
+use eframe::egui::{
+    Key, Modifiers, OutputCommand, Rect, ViewportCommand, ViewportEvent, ViewportId,
+};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 
@@ -113,6 +115,38 @@ impl Window {
         })
     }
 
+    fn is_ticked(&self, checkbox: &str) -> bool {
+        let checkbox = self.harness.get_by_label(checkbox);
+        checkbox.accesskit_node().toggled() == Some(Toggled::True)
+    }
+
+    /// The name of the control that the keyboard would use.
+    fn focused(&self) -> Option<String> {
+        text(&self.nodes().into_iter().find(Node::is_focused)?)
+    }
+
+    /// Presses Shift+Tab until the keyboard reaches this control.
+    fn tab_back_to(&mut self, control: &str) {
+        for _ in 0..10 {
+            self.harness.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+            self.harness.run();
+            if self.focused().as_deref() == Some(control) {
+                return;
+            }
+        }
+        panic!("Shift+Tab never reached {control:?}");
+    }
+
+    fn press_enter(&mut self) {
+        self.harness.key_down(Key::Enter);
+        self.harness.step();
+    }
+
+    fn release_enter(&mut self) {
+        self.harness.key_up(Key::Enter);
+        self.harness.run();
+    }
+
     fn wait_for_note(&mut self, note: &str) {
         self.wait_for(note, |harness| {
             harness.query_by_label_contains(note).is_some()
@@ -122,6 +156,21 @@ impl Window {
     fn click(&mut self, control: &str) {
         self.harness.get_by_label(control).click();
         self.harness.run();
+    }
+
+    /// Opens the window as `open_in` does, and then the app settings.
+    fn open_settings_in(folder: &Path, scale: f32) -> Self {
+        let mut window = Self::open_in(folder, scale);
+        window.click(SETTINGS);
+        window
+    }
+
+    /// The same, but with a tray icon.
+    fn open_settings_with_tray_in(folder: &Path, scale: f32) -> Self {
+        let mut window = Self::open_in(folder, scale);
+        window.remote.set_tray_icon(TrayIconState::Shown);
+        window.click(SETTINGS);
+        window
     }
 
     fn wait_for(&mut self, what: &str, wanted: impl Fn(&Harness<StatusWindow>) -> bool) {
@@ -163,6 +212,9 @@ const DRIVING: &str = "Driving";
 const NEW_VERSION: &str = "Driving (new ACE version)";
 const NOT_SUPPORTED: &str = "This version of ACE isn't supported yet";
 
+const SETTINGS: &str = "App settings";
+const DONE: &str = "Done";
+const KEEP_IN_TRAY: &str = "Keep running in the tray when I close the window";
 const RECORD: &str = "Record a drive";
 const SAVE: &str = "Save recording";
 const REPORT: &str = "Report a problem";
@@ -241,7 +293,7 @@ fn no_controller_replaces_every_other_status_and_says_what_to_do() {
         let detail = "Connect your DualSense via USB. If it's already connected, close DSX or \
                       similar apps, which can hide it.";
         assert!(window.harness.query_by_label(detail).is_some());
-        assert_eq!(window.controls(), names(&[RECORD, SAVE]));
+        assert_eq!(window.controls(), names(&[SETTINGS]));
         window.show(status, headline);
     }
 }
@@ -263,7 +315,7 @@ fn a_new_version_can_still_be_reported_while_paused() {
         status(drive("0.11").status(100, 3), "window-new-paused"),
         READY,
     );
-    assert_eq!(window.controls(), names(&[REPORT, RECORD, SAVE]));
+    assert_eq!(window.controls(), names(&[SETTINGS, REPORT]));
     let note = window
         .harness
         .query_by_label_contains("hasn't been tested with ACE 0.11");
@@ -271,37 +323,90 @@ fn a_new_version_can_still_be_reported_while_paused() {
 
     let exited = drive("0.11").event(100, "game process exited");
     window.show(status(exited, "window-new-exited"), WAITING);
-    assert_eq!(window.controls(), names(&[RECORD, SAVE]));
+    assert_eq!(window.controls(), names(&[SETTINGS]));
+}
+
+#[test]
+fn the_gear_opens_the_app_settings_and_done_goes_back() {
+    let mut window = Window::open(1.0);
+    for (status, headline) in every_status("settings") {
+        window.show(status, headline);
+        assert!(window.harness.query_by_label(RECORD).is_none());
+        window.click(SETTINGS);
+        assert!(window.harness.query_by_label(headline).is_some());
+        assert!(window.harness.query_by_label(RECORD).is_some());
+        assert!(window.harness.query_by_label(SETTINGS).is_none());
+        window.click(DONE);
+        assert!(window.harness.query_by_label(headline).is_some());
+        assert!(window.harness.query_by_label(RECORD).is_none());
+    }
+}
+
+#[test]
+fn the_status_changes_while_the_app_settings_are_open() {
+    let mut window = Window::open(1.0);
+    window.click(SETTINGS);
+    for (status, headline) in every_status("settings-change") {
+        window.show(status, headline);
+        assert!(window.harness.query_by_label(DONE).is_some());
+    }
 }
 
 #[test]
 fn every_control_has_a_name_and_works_from_the_keyboard() {
     let folder = empty_folder("window-keyboard");
-    let mut window = Window::open_in(&folder, 1.0);
     for (status, headline) in every_status("keyboard") {
+        let mut window = Window::open_in(&folder, 1.0);
+        window.remote.set_tray_icon(TrayIconState::Shown);
         window.show(status, headline);
-        let expected = match headline {
-            NEW_VERSION | NOT_SUPPORTED => &[REPORT, RECORD, SAVE][..],
-            _ => &[RECORD, SAVE],
+        let report = match headline {
+            NEW_VERSION | NOT_SUPPORTED => &[REPORT][..],
+            _ => &[],
         };
-        assert_eq!(window.controls(), names(expected), "with {headline:?}");
+        assert_eq!(window.controls(), names(&[&[SETTINGS], report].concat()));
+        for control in report.iter().rev().chain([&SETTINGS]) {
+            window.tab_back_to(control);
+            window.press_enter();
+            if *control == REPORT {
+                assert_eq!(window.opened(), Some(REPORT_URL), "with {headline:?}");
+            }
+            window.release_enter();
+        }
 
-        for control in expected {
+        let after_done = [report, &[KEEP_IN_TRAY, RECORD, SAVE]].concat();
+        let expected = [&[DONE], &after_done[..]].concat();
+        assert_eq!(window.controls(), names(&expected), "with {headline:?}");
+        assert_eq!(window.focused().as_deref(), Some(DONE), "it stays there");
+        for control in after_done {
             window.harness.key_press(Key::Tab);
             window.harness.run();
-            let focused = window.nodes().into_iter().find(Node::is_focused);
-            assert_eq!(text(&focused.unwrap()).as_deref(), Some(*control));
+            assert_eq!(window.focused().as_deref(), Some(control));
+            let was_kept = window.is_ticked(KEEP_IN_TRAY);
             let was_on = window.recorder.is_on();
-            window.harness.key_down(Key::Enter);
-            window.harness.step();
-            match *control {
+            window.press_enter();
+            match control {
                 REPORT => assert_eq!(window.opened(), Some(REPORT_URL), "with {headline:?}"),
+                KEEP_IN_TRAY => {
+                    assert_ne!(
+                        window.is_ticked(KEEP_IN_TRAY),
+                        was_kept,
+                        "with {headline:?}"
+                    );
+                }
                 RECORD => assert_ne!(window.recorder.is_on(), was_on, "with {headline:?}"),
                 _ => window.wait_for_note("Nothing to save yet"),
             }
-            window.harness.key_up(Key::Enter);
-            window.harness.run();
+            window.release_enter();
         }
+
+        window.tab_back_to(DONE);
+        window.press_enter();
+        window.release_enter();
+        assert_eq!(
+            window.focused().as_deref(),
+            Some(SETTINGS),
+            "it stays there"
+        );
     }
 }
 
@@ -332,10 +437,7 @@ fn screen_readers_can_read_the_status_and_announce_changes() {
         let texts = (window.nodes().into_iter())
             .filter(|node| node.accesskit_node().role() == Role::Label)
             .count();
-        assert_eq!(
-            texts, 3,
-            "the headline, what it means and what recording does"
-        );
+        assert_eq!(texts, 2, "the headline and what it means");
     }
 }
 
@@ -346,7 +448,10 @@ fn nothing_is_cut_off_at_any_scale() {
         let in_the_way = empty_folder(&format!("window-cut-off-{scale}")).join("file");
         fs::write(&in_the_way, "").unwrap();
         let folder = in_the_way.join("a long name ".repeat(10).trim_end());
-        let mut window = Window::open_in(&folder, scale);
+        let mut window = Window::open_settings_with_tray_in(&folder, scale);
+        // It can't be remembered in that folder either, which takes another line.
+        window.click(KEEP_IN_TRAY);
+        window.wait_for_note("won't be remembered");
         window.recorder.set_on(true);
         let recorded = drive("0.10.1").save(&format!("window-cut-off-drive-{scale}"));
         record(&recorded, &window.recorder);
@@ -357,16 +462,20 @@ fn nothing_is_cut_off_at_any_scale() {
         window.wait_for_note("Couldn't save to");
         for (status, headline) in statuses.into_iter().chain([(longest_version, NEW_VERSION)]) {
             window.show(status, headline);
-            let nodes = window.nodes();
-            let texts: Vec<_> = nodes.iter().filter(|node| text(node).is_some()).collect();
-            assert!(texts.len() >= 2, "only found {texts:?}");
-            for node in texts {
-                let rect = node.rect();
-                assert!(
-                    whole.contains_rect(rect),
-                    "{:?} is at {rect:?} at {scale}, outside {whole:?}",
-                    text(node)
-                );
+            // The app settings, and then the main window.
+            for (other_page, at_least) in [(DONE, 8), (SETTINGS, 3)] {
+                let nodes = window.nodes();
+                let texts: Vec<_> = nodes.iter().filter(|node| text(node).is_some()).collect();
+                assert!(texts.len() >= at_least, "only found {texts:?}");
+                for node in texts {
+                    let rect = node.rect();
+                    assert!(
+                        whole.contains_rect(rect),
+                        "{:?} is at {rect:?} at {scale}, outside {whole:?}",
+                        text(node)
+                    );
+                }
+                window.click(other_page);
             }
         }
     }
@@ -392,8 +501,7 @@ fn a_control_scrolls_into_view_when_the_keyboard_reaches_it() {
     let bottom = |window: &Window| window.harness.get_by_label(REPORT).rect().bottom();
     assert!(bottom(&window) > 70.0, "it already fits");
 
-    window.harness.key_press(Key::Tab);
-    window.harness.run();
+    window.tab_back_to(REPORT);
     assert!(bottom(&window) <= 70.0, "it's at {}", bottom(&window));
 }
 
@@ -405,7 +513,7 @@ const HIDE: [ViewportCommand; 2] = [
 #[test]
 fn closing_hides_the_window_while_there_is_a_tray_icon() {
     let mut window = Window::open(1.0);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     assert_eq!(window.close(), HIDE);
 }
 
@@ -413,16 +521,117 @@ fn closing_hides_the_window_while_there_is_a_tray_icon() {
 fn closing_quits_while_there_is_no_tray_icon() {
     let mut window = Window::open(1.0);
     assert_eq!(window.close(), [], "before there was an icon");
-    window.remote.set_has_tray_icon(true);
-    window.remote.set_has_tray_icon(false);
+    window.remote.set_tray_icon(TrayIconState::Shown);
+    window.remote.set_tray_icon(TrayIconState::Unavailable);
     assert_eq!(window.close(), [], "after the icon went");
+}
+
+#[test]
+fn closing_quits_with_keep_in_tray_off_until_it_is_on_again() {
+    let mut window = Window::open_settings_with_tray_in(&empty_folder("window-keep-in-tray"), 1.0);
+    window.click(KEEP_IN_TRAY);
+    window.click(KEEP_IN_TRAY);
+    assert_eq!(window.close(), HIDE, "it's on again");
+    window.click(KEEP_IN_TRAY);
+    assert_eq!(window.close(), []);
+    assert!(!window.remote.open(), "it's closing for good");
+}
+
+#[test]
+fn keep_in_tray_is_on_at_first_and_then_stays_as_the_player_left_it() {
+    let folder = empty_folder("window-remembers-tray").join("ACE DualSense Feedback");
+    let open = || Window::open_settings_with_tray_in(&folder, 1.0);
+    let mut window = open();
+    assert!(window.is_ticked(KEEP_IN_TRAY));
+    window.click(KEEP_IN_TRAY);
+    window.click(RECORD);
+
+    let mut window = open();
+    assert!(!window.is_ticked(KEEP_IN_TRAY));
+    assert!(window.is_ticked(RECORD));
+    assert_eq!(window.close(), []);
+
+    let mut window = open();
+    window.click(KEEP_IN_TRAY);
+    let mut window = open();
+    assert!(window.is_ticked(KEEP_IN_TRAY));
+    assert_eq!(window.close(), HIDE);
+}
+
+#[test]
+fn the_tray_icon_goes_with_keep_in_tray_off_and_comes_back_with_it_on() {
+    let folder = empty_folder("window-tray-icon");
+    let mut window = Window::open_settings_with_tray_in(&folder, 1.0);
+    assert!(window.remote.wants_tray_icon());
+    window.click(KEEP_IN_TRAY);
+    assert!(!window.remote.wants_tray_icon());
+
+    let mut window = Window::open_in(&folder, 1.0);
+    assert!(!window.remote.wants_tray_icon(), "after opening again");
+    window.remote.set_tray_icon(TrayIconState::Off);
+    window.click(SETTINGS);
+    window.click(KEEP_IN_TRAY);
+    assert!(window.remote.wants_tray_icon());
+}
+
+/// Otherwise, nothing would be left to bring it back with.
+#[test]
+fn closing_only_hides_the_window_once_the_icon_is_there() {
+    for (icon, expected) in [
+        (TrayIconState::Off, &[][..]),
+        (TrayIconState::Unavailable, &[]),
+        (TrayIconState::Shown, &HIDE),
+    ] {
+        let mut window = Window::open(1.0);
+        window.remote.set_tray_icon(icon);
+        assert_eq!(window.close(), expected, "with {icon:?}");
+    }
+}
+
+/// Versions before "Keep in tray" only wrote this much.
+#[test]
+fn a_settings_file_from_an_older_version_still_loads() {
+    let folder = empty_folder("window-older");
+    fs::write(
+        folder.join("settings.json"),
+        "{\n  \"recordADrive\": true\n}",
+    )
+    .unwrap();
+    let window = Window::open_settings_with_tray_in(&folder, 1.0);
+    assert!(window.is_ticked(RECORD));
+    assert!(window.is_ticked(KEEP_IN_TRAY));
+}
+
+/// It couldn't do anything then.
+#[test]
+fn keep_in_tray_only_shows_where_there_can_be_a_tray_icon() {
+    let mut window = Window::open(1.0);
+    window.click(SETTINGS);
+    assert_eq!(window.controls(), names(&[DONE, RECORD, SAVE]));
+    assert!(!window.harness.ctx.has_requested_repaint());
+    window.remote.set_tray_icon(TrayIconState::Shown);
+    assert!(
+        window.harness.ctx.has_requested_repaint(),
+        "it would only show once something else changed"
+    );
+    window.harness.run();
+    assert_eq!(
+        window.controls(),
+        names(&[DONE, KEEP_IN_TRAY, RECORD, SAVE])
+    );
+    window.remote.set_tray_icon(TrayIconState::Off);
+    window.harness.run();
+    assert!(
+        window.controls().contains(&Some(KEEP_IN_TRAY.to_owned())),
+        "the player couldn't turn it on again"
+    );
 }
 
 #[test]
 fn the_tray_opens_the_window_in_front_with_the_current_status() {
     let mut window = Window::open(1.0);
     window.show(status(drive("0.10.1"), "window-before-hiding"), DRIVING);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     assert_eq!(window.close(), HIDE);
 
     // The window doesn't draw while it's hidden, so no steps here.
@@ -460,7 +669,7 @@ fn wait_for_status(remote: &Remote, status: AppStatus) {
 #[test]
 fn quitting_from_the_tray_ends_the_app_even_though_there_is_an_icon() {
     let mut window = Window::open(1.0);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     window.close();
     window.remote.quit();
     window.harness.step();
@@ -472,7 +681,7 @@ fn quitting_from_the_tray_ends_the_app_even_though_there_is_an_icon() {
 #[test]
 fn the_app_ends_with_the_statuses_even_while_the_window_is_hidden() {
     let mut window = Window::open(1.0);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     window.close();
     window.statuses = None;
     window.wait_for("it closing", Window::is_closing);
@@ -488,10 +697,10 @@ fn a_window_that_is_closing_for_good_says_it_cannot_open() {
     assert!(!window.remote.open(), "after quitting from the tray");
 
     let mut window = Window::open(1.0);
-    window.remote.set_has_tray_icon(true);
+    window.remote.set_tray_icon(TrayIconState::Shown);
     window.close();
     assert!(window.remote.open(), "while hidden");
-    window.remote.set_has_tray_icon(false);
+    window.remote.set_tray_icon(TrayIconState::Unavailable);
     window.close();
     assert!(!window.remote.open(), "after closing without an icon");
 
@@ -514,7 +723,7 @@ fn saved_files(folder: &Path) -> Vec<PathBuf> {
 #[test]
 fn records_a_drive_and_shows_where_it_was_saved() {
     let folder = empty_folder("window-records");
-    let mut window = Window::open_in(&folder, 1.0);
+    let mut window = Window::open_settings_in(&folder, 1.0);
     window.click(RECORD);
     record(
         &drive("0.10.1").save("window-recorded-drive"),
@@ -535,7 +744,7 @@ fn records_a_drive_and_shows_where_it_was_saved() {
 #[test]
 fn says_why_a_recording_was_not_saved_and_carries_on() {
     let folder = empty_folder("window-not-saved");
-    let mut window = Window::open_in(&folder, 1.0);
+    let mut window = Window::open_settings_in(&folder, 1.0);
     window.click(RECORD);
     let unrecognised = MadeUp::new().versions(0, "2.0", "0.12");
     record(
@@ -552,27 +761,26 @@ fn says_why_a_recording_was_not_saved_and_carries_on() {
 fn recording_is_off_at_first_and_then_stays_as_the_player_left_it() {
     let folder = empty_folder("window-remembers").join("ACE DualSense Feedback");
     let is_on = |window: &Window| {
-        let switch = window.harness.get_by_label(RECORD);
-        let on = switch.accesskit_node().toggled() == Some(Toggled::True);
+        let on = window.is_ticked(RECORD);
         assert_eq!(on, window.recorder.is_on());
         on
     };
-    let mut window = Window::open_in(&folder, 1.0);
+    let mut window = Window::open_settings_in(&folder, 1.0);
     assert!(!is_on(&window));
     window.click(RECORD);
     assert!(is_on(&window));
 
-    let mut window = Window::open_in(&folder, 1.0);
+    let mut window = Window::open_settings_in(&folder, 1.0);
     assert!(is_on(&window), "it was on when the app closed");
     window.click(RECORD);
-    assert!(!is_on(&Window::open_in(&folder, 1.0)));
+    assert!(!is_on(&Window::open_settings_in(&folder, 1.0)));
 }
 
 #[test]
 fn a_damaged_settings_file_counts_as_a_new_one() {
     let folder = empty_folder("window-damaged");
     fs::write(folder.join("settings.json"), "{\"recordADr").unwrap();
-    let mut window = Window::open_in(&folder, 1.0);
+    let mut window = Window::open_settings_in(&folder, 1.0);
     assert!(!window.recorder.is_on());
     window.click(RECORD);
     assert!(Window::open_in(&folder, 1.0).recorder.is_on());
@@ -582,7 +790,7 @@ fn a_damaged_settings_file_counts_as_a_new_one() {
 fn says_so_when_the_switch_cannot_be_remembered_and_still_records() {
     let folder = empty_folder("window-forgets").join("in the way");
     fs::write(&folder, "a file where the folder should be").unwrap();
-    let mut window = Window::open_in(&folder, 1.0);
+    let mut window = Window::open_settings_in(&folder, 1.0);
     window.click(RECORD);
     window.wait_for_note("won't be remembered");
     assert!(window.recorder.is_on());

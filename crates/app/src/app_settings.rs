@@ -29,10 +29,21 @@ pub struct AppSettings {
     values: Values,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+/// Any that the file doesn't have, such as one from an older version, are the default.
+#[derive(Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Values {
+    keep_in_tray: bool,
     record_a_drive: bool,
+}
+
+impl Default for Values {
+    fn default() -> Self {
+        Self {
+            keep_in_tray: true,
+            record_a_drive: false,
+        }
+    }
 }
 
 impl AppSettings {
@@ -44,6 +55,18 @@ impl AppSettings {
             .and_then(|json| serde_json::from_slice(&json).ok())
             .unwrap_or_default();
         Self { file, values }
+    }
+
+    /// Whether there's a tray icon, where that's possible, and closing the window leaves the app
+    /// running there.
+    pub fn keep_in_tray(&self) -> bool {
+        self.values.keep_in_tray
+    }
+
+    /// If this fails, the choice only lasts until the app closes.
+    pub fn set_keep_in_tray(&mut self, on: bool) -> io::Result<()> {
+        self.values.keep_in_tray = on;
+        self.save()
     }
 
     pub fn record_a_drive(&self) -> bool {

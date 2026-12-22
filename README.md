@@ -29,7 +29,7 @@ The live tests run only on Windows, against a fake ACE and a fake controller. Cl
 cargo run
 ```
 
-This runs the same program that players open, so it has no terminal of its own, but it prints in yours. Start it before or after ACE. A small window shows the status. Closing it hides it, and the app keeps running: the tray icon shows the status, and its menu opens the window again or quits. If there's no tray icon, closing the window quits. The terminal also shows each change of state with its time. If the window can't open, a message box says why and the app ends.
+This runs the same program that players open, so it has no terminal of its own, but it prints in yours. Start it before or after ACE. A small window shows the status. Closing it hides it, and the app keeps running: the tray icon shows the status, and its menu opens the window again or quits. To have no tray icon, and have closing the window quit, choose the gear to open the app settings, and turn off "Keep running in the tray when I close the window". If there's no tray icon, closing the window always quits. The terminal also shows each change of state with its time. If the window can't open, a message box says why and the app ends.
 
 Only one copy runs for each signed-in Windows user, so that two never fight over the controller. Opening the app again brings up the window of the copy that's running, even from the tray, and the new copy ends. The same goes for playback with `--to usb`. Playback with `--to capture` can run beside another copy, because it never uses a controller. Playback with `--to usb --speed max` has no window to bring up, so a copy opened meanwhile starts once it ends.
 
@@ -61,7 +61,7 @@ Drive lasted 600.0 s: 149988 steps, longest gap 5.1 ms, 0 late, 199940 physics f
 
 Steps should be about 4 ms apart. A step is late if it comes 8 ms or more after the one before, so at least one was missed. ACE writes about 333 physics frames a second.
 
-**Record a drive for a bug report:** turn on "Record a drive" in the window, drive, then choose "Save recording". It saves the last 2 minutes to `%AppData%\ACE DualSense Feedback` (`~/.local/share/ACE DualSense Feedback` on Linux), where the app's settings are too. The driver's name and all car IDs are blanked before anything is kept, and it won't save if the player's car ID is anywhere else. The app won't save telemetry it doesn't recognise, because the name could be somewhere else in it. For the same reason, on an ACE version it hasn't been tested with, you have to drive for a moment before you can save.
+**Record a drive for a bug report:** choose the gear in the window to open the app settings, and turn on "Record a drive". Drive, then choose "Save recording" there. It saves the last 2 minutes to `%AppData%\ACE DualSense Feedback` (`~/.local/share/ACE DualSense Feedback` on Linux), where the app's settings are too. The driver's name and all car IDs are blanked before anything is kept, and it won't save if the player's car ID is anywhere else. The app won't save telemetry it doesn't recognise, because the name could be somewhere else in it. For the same reason, on an ACE version it hasn't been tested with, you have to drive for a moment before you can save.
 
 **Play a recording:**
 
@@ -77,6 +77,6 @@ This prints each change of state with its time. `--to capture` keeps the control
 cargo run -- --play recordings/amg-collision-light-20261214-183145.acetrec --to usb
 ```
 
-Both triggers have resistance for as long as the recording is Driving or Resuming. It eases in and off over 0.3 s. The brake trigger pulses when ABS works or a wheel locks, and the throttle trigger when TC works or the wheels spin, each with its own rhythm. Pulses follow how far you press the trigger rather than the recording. If there are several controllers, it uses the first one it finds. The app releases the triggers when the recording ends, when you quit, and on Ctrl+C. Closing the window only hides it if there's a tray icon, so quit from the icon's menu to stop early. It also releases them when Windows sleeps, and the rest of the recording then plays without the controller.
+Both triggers have resistance for as long as the recording is Driving or Resuming. It eases in and off over 0.3 s. The brake trigger pulses when ABS works or a wheel locks, and the throttle trigger when TC works or the wheels spin, each with its own rhythm. Pulses follow how far you press the trigger rather than the recording. If there are several controllers, it uses the first one it finds. The app releases the triggers when the recording ends, when you quit, and on Ctrl+C. To stop early, quit from the tray icon's menu, or close the window if there's no icon. It also releases them when Windows sleeps, and the rest of the recording then plays without the controller.
 
 Each [CI run](https://github.com/benhigham/ace-dualsense-feedback/actions/workflows/ci.yml) keeps a Windows build of the app as a download.
