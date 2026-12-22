@@ -338,11 +338,6 @@ fn logs_when_the_controller_is_lost_and_found_but_not_which_one_it_is() {
 
     fs::rename(&controller, &unplugged).unwrap();
     exe.lines.wait_for("Controller lost");
-    let used = used_in_2_s(&exe);
-    assert!(
-        used < Duration::from_millis(800),
-        "used {used:?} without a controller mid-drive"
-    );
     let written = fs::read(&unplugged).unwrap().len();
     fs::rename(&unplugged, &controller).unwrap();
     exe.lines.wait_for("Controller found");

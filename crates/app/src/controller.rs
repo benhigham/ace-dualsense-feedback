@@ -16,9 +16,10 @@ use crate::usb::{Device, Usb};
 const CLOSE_TRIES: u32 = 3;
 const CLOSE_EVERY: Duration = Duration::from_millis(100);
 
-/// Tells controllers apart for as long as they're connected. On Windows it's the device's path, which
-/// has a serial number in it, so never show or log it.
-pub type Id = CString;
+/// Tells controllers apart for as long as they're connected. On Windows it's the device's path,
+/// which has a serial number in it. It has no `Debug`, so that it's never logged by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Id(pub CString);
 
 /// The computer's USB ports.
 pub trait Ports: Send {
@@ -34,17 +35,17 @@ pub trait Ports: Send {
 /// Finds the controller, and lets go of it. With more than one, it keeps to the first one it found
 /// for as long as that's connected. Clones share it, so that any thread can close it.
 pub struct Controller<D> {
-    search: Arc<Mutex<Search<D>>>,
+    finder: Arc<Mutex<Finder<D>>>,
     held: Arc<Mutex<Held<D>>>,
 }
 
-struct Search<D> {
+struct Finder<D> {
     ports: Box<dyn Ports<Device = D>>,
     /// The last one found.
     chosen: Option<Id>,
 }
 
-impl<D> Search<D> {
+impl<D> Finder<D> {
     fn choose(&mut self) -> io::Result<Option<&Id>> {
         let mut connected = self.ports.connected()?;
         if !(self.chosen.as_ref()).is_some_and(|chosen| connected.contains(chosen)) {
@@ -63,7 +64,7 @@ struct Held<D> {
 impl<D> Clone for Controller<D> {
     fn clone(&self) -> Self {
         Self {
-            search: self.search.clone(),
+            finder: self.finder.clone(),
             held: self.held.clone(),
         }
     }
@@ -73,7 +74,7 @@ impl<D: Device> Controller<D> {
     /// This doesn't look for one yet.
     pub fn new(ports: impl Ports<Device = D> + 'static) -> Self {
         Self {
-            search: Arc::new(Mutex::new(Search {
+            finder: Arc::new(Mutex::new(Finder {
                 ports: Box::new(ports),
                 chosen: None,
             })),
@@ -84,9 +85,10 @@ impl<D: Device> Controller<D> {
         }
     }
 
-    /// Whether there's a controller to take. This doesn't take it.
+    /// Looks for a controller to take, without taking it. If there isn't one, there's nothing left
+    /// to release either.
     pub fn is_connected(&self) -> io::Result<bool> {
-        let connected = self.search().choose()?.is_some();
+        let connected = self.finder().choose()?.is_some();
         if !connected {
             self.forget();
         }
@@ -98,9 +100,9 @@ impl<D: Device> Controller<D> {
     pub fn take(&self) -> io::Result<Usb<D>> {
         // Looking can take a while, and closing mustn't wait for it.
         let device = {
-            let mut search = self.search();
-            match search.choose()?.cloned() {
-                Some(id) => search.ports.open(&id)?,
+            let mut finder = self.finder();
+            match finder.choose()?.cloned() {
+                Some(id) => finder.ports.open(&id)?,
                 None => {
                     self.forget();
                     let problem = format!("no controller found. {CONNECT_IT}");
@@ -146,8 +148,8 @@ impl<D: Device> Controller<D> {
         Ok(())
     }
 
-    fn search(&self) -> MutexGuard<'_, Search<D>> {
-        self.search.lock().unwrap_or_else(PoisonError::into_inner)
+    fn finder(&self) -> MutexGuard<'_, Finder<D>> {
+        self.finder.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A panic on another thread mustn't stop the controller from being released.

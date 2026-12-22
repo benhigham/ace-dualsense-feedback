@@ -51,9 +51,9 @@ struct Shared<D> {
 
 struct Driven<D> {
     device: D,
-    /// The last report in full, even if only its changes were written. It's `None` if the controller
-    /// may be doing something else, because nothing has been written yet or another program has
-    /// written since.
+    /// The last report in full, even if only its changes were written. It's `None` if the
+    /// controller may be doing something else, because nothing has been written yet or another
+    /// program has written since.
     last_sent: Option<Report>,
     /// How many more input reports can come from before the last full report arrived. Until then,
     /// they can still show another program's write that it has already replaced.

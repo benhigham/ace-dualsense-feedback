@@ -54,12 +54,12 @@ mod on_windows {
                     && (device.usage_page(), device.usage()) == GAME_PAD
                     && matches!(device.bus_type(), BusType::Usb)
             });
-            Ok(found.map(|device| device.path().to_owned()).collect())
+            Ok(found.map(|device| Id(device.path().to_owned())).collect())
         }
 
         /// Other programs can still use it.
         fn open(&mut self, id: &Id) -> io::Result<DualSense> {
-            let device = self.hid()?.open_path(id).map_err(io::Error::other)?;
+            let device = self.hid()?.open_path(&id.0).map_err(io::Error::other)?;
             Ok(DualSense(device))
         }
     }
@@ -98,7 +98,7 @@ mod elsewhere {
     pub enum DualSense {}
 
     #[derive(Default)]
-    pub struct UsbPorts;
+    pub struct UsbPorts {}
 
     impl Ports for UsbPorts {
         type Device = DualSense;

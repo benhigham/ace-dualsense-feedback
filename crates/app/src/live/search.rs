@@ -16,7 +16,7 @@ pub(super) const EVERY: Duration = Duration::from_secs(1);
 pub(super) enum Look {
     /// Keep checking whether there's one, but leave it alone.
     Only,
-    /// Take the first one there is, and then stop looking.
+    /// Take it as soon as there is one, and then stop looking.
     ToTake,
 }
 

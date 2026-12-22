@@ -59,12 +59,12 @@ impl Ports for FakePorts {
     fn connected(&mut self) -> io::Result<Vec<Id>> {
         let ports = self.0.lock().unwrap();
         let connected = (ports.iter()).filter(|(_, device)| !device.unplugged.load(Relaxed));
-        Ok(connected.map(|(id, _)| (*id).to_owned()).collect())
+        Ok(connected.map(|(id, _)| Id((*id).to_owned())).collect())
     }
 
     fn open(&mut self, id: &Id) -> io::Result<FakeDevice> {
         let ports = self.0.lock().unwrap();
-        let found = ports.iter().find(|(port, _)| *port == id.as_c_str());
+        let found = ports.iter().find(|(port, _)| *port == id.0.as_c_str());
         Ok(found.unwrap().1.clone())
     }
 }

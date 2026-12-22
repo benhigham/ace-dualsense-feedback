@@ -36,7 +36,7 @@ impl Ports for TestPort {
 
     fn connected(&mut self) -> io::Result<Vec<Id>> {
         Ok(match self.0.exists() {
-            true => vec![c"test".to_owned()],
+            true => vec![Id(c"test".to_owned())],
             false => vec![],
         })
     }

@@ -227,8 +227,8 @@ impl<'a, D: Device + Send + 'static> LiveController<'a, D> {
             self.news.push(format!("Controller lost: {error}"));
         }
         self.usb = None;
-        // It has probably been unplugged, but if it hasn't, a trigger could be stiff. If this fails,
-        // it's tried again when a controller is next found or ACE closes.
+        // It has probably been unplugged, but if it hasn't, a trigger could be stiff. If this fails
+        // and there's still a controller, it's tried again when that's taken or ACE closes.
         let _ = self.controller.let_go();
         self.search.look_for(Look::ToTake, search::EVERY);
     }
@@ -249,8 +249,8 @@ impl<'a, D: Device + Send + 'static> LiveController<'a, D> {
         }
     }
 
-    /// Does nothing without a controller. If this fails, the app carries on without it and looks for
-    /// it again.
+    /// Does nothing without a controller. If this fails, the app carries on without it and looks
+    /// for it again.
     fn with_usb<T>(&mut self, act: impl FnOnce(&mut Usb<D>) -> io::Result<T>) -> Option<T> {
         match act(self.usb.as_mut()?) {
             Ok(done) => Some(done),
