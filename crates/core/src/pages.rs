@@ -5,6 +5,9 @@ use crate::frame::TriggerPositions;
 /// ACE's graphics status while the player is in the car and not paused.
 pub(crate) const LIVE: i32 = 2;
 
+/// ACE's value for reverse gear.
+pub(crate) const REVERSE: i32 = 0;
+
 /// Where the pedals are in the physics page.
 const GAS: usize = 4;
 const BRAKE: usize = 8;
@@ -62,6 +65,14 @@ impl Pages<'_> {
                 float(physics, offset + 8)?,
             ])
         };
+        let wheels = |offset| -> Option<[f32; 4]> {
+            Some([
+                float(physics, offset)?,
+                float(physics, offset + 4)?,
+                float(physics, offset + 8)?,
+                float(physics, offset + 12)?,
+            ])
+        };
         Some(Values {
             gas: float(physics, GAS)?,
             brake: float(physics, BRAKE)?,
@@ -72,6 +83,7 @@ impl Pages<'_> {
             tc: float(physics, 204)?,
             abs: float(physics, 252)?,
             local_velocity: vector(568)?,
+            slip_ratio: wheels(640)?,
             graphics_rpm: bytes(graphics, 40).map(u16::from_le_bytes)?,
             car_model: graphics.get(3086..3086 + 33)?,
         })
@@ -144,6 +156,9 @@ pub(crate) struct Values<'a> {
     pub abs: f32,
     /// In the car's axes, in m/s.
     pub local_velocity: [f32; 3],
+    /// How much faster each wheel turns than the car moves, as a share of the car's speed. A locked
+    /// wheel reads -1. In reverse the signs are the other way round.
+    pub slip_ratio: [f32; 4],
     pub graphics_rpm: u16,
     /// Zero-terminated text.
     pub car_model: &'a [u8],

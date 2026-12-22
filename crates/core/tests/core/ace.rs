@@ -3,6 +3,8 @@
 //! Its pages hold plausible values for a car driving along at 30 m/s in fourth gear, at the offsets
 //! from the telemetry research. Tests change single values to make them fail a check.
 
+use std::collections::BTreeSet;
+use std::ops::Range;
 use std::time::Duration;
 
 use feedback_core::State::{self, Driving, Idle, Resuming};
@@ -36,8 +38,13 @@ pub const FULL: ControllerFrame = ControllerFrame {
 /// How long resistance takes to ease in or off.
 const EASE: Duration = Duration::from_millis(300);
 
-/// How long ABS can be felt for after it stops, with a step to notice that it has and one to spare.
+/// How long each event can be felt for after it stops, with a step to notice that it has and one to
+/// spare.
 pub const ABS_RELEASE: Duration = Duration::from_millis(108);
+pub const WHEEL_LOCK_RELEASE: Duration = Duration::from_millis(143);
+/// With the 100 ms that TC holds for.
+pub const TC_RELEASE: Duration = Duration::from_millis(168);
+pub const WHEELSPIN_RELEASE: Duration = Duration::from_millis(108);
 
 pub const REPLAY: i32 = 1;
 pub const LIVE: i32 = 2;
@@ -48,13 +55,18 @@ const PHYSICS_SIZE: usize = 4096;
 const GRAPHICS_SIZE: usize = 8192;
 const STATIC_SIZE: usize = 4096;
 
+/// Indexes of the triggers.
+const BRAKE: usize = 0;
+const THROTTLE: usize = 1;
+
 pub struct Ace {
     core: Core,
     pub settings: Settings,
     /// Where the player's fingers have the triggers.
     pub positions: TriggerPositions,
-    /// When a page last said that ABS is working.
-    abs_seen: Option<Duration>,
+    /// Until when the brake trigger and then the throttle trigger can pulse, because of what the
+    /// pages have said so far.
+    can_pulse_until: [Duration; 2],
     /// What came out of the last step.
     pub frame: ControllerFrame,
     idle: bool,
@@ -78,7 +90,7 @@ impl Ace {
             core: Core::default(),
             settings: Settings::default(),
             positions: TriggerPositions::default(),
-            abs_seen: None,
+            can_pulse_until: [Duration::ZERO; 2],
             frame: ControllerFrame::default(),
             idle: true,
             idle_changed: Duration::ZERO,
@@ -106,6 +118,16 @@ impl Ace {
         ace
     }
 
+    /// The force the brake trigger is told to push back with, out of 255, if it's pulsing.
+    pub fn brake_force(&self) -> Option<u8> {
+        force(self.frame.brake_trigger)
+    }
+
+    /// As for `brake_force`, for the throttle trigger.
+    pub fn throttle_force(&self) -> Option<u8> {
+        force(self.frame.throttle_trigger)
+    }
+
     pub fn set_physics(&mut self, offset: usize, value: impl Bytes) {
         set(self.physics.as_mut().unwrap(), offset, &value.bytes());
     }
@@ -131,6 +153,24 @@ impl Ace {
     pub fn set_braking(&mut self, brake: f32, abs: bool) {
         self.set_physics(8, brake);
         self.set_physics(252, f32::from(u8::from(abs)));
+    }
+
+    /// ACE's own throttle value, which isn't the trigger's position, and whether TC is working.
+    pub fn set_throttle(&mut self, gas: f32, tc: bool) {
+        self.set_physics(4, gas);
+        self.set_physics(204, f32::from(u8::from(tc)));
+    }
+
+    /// The slip ratio of each wheel.
+    pub fn set_slips(&mut self, slips: [f32; 4]) {
+        for (wheel, slip) in slips.into_iter().enumerate() {
+            self.set_physics(640 + 4 * wheel, slip);
+        }
+    }
+
+    /// The same speed in all three places, in km/h.
+    pub fn set_speed_kmh(&mut self, kmh: f32) {
+        self.set_speeds(kmh / 3.6, kmh / 3.6, kmh / 3.6);
     }
 
     /// Both rpm readings, physics then graphics.
@@ -176,7 +216,7 @@ impl Ace {
     }
 
     /// Whatever else a test is about, the resistance should have settled 0.3 s after the state
-    /// becomes Idle or stops being Idle, so every step checks that too. ABS can change the brake.
+    /// becomes Idle or stops being Idle, so every step checks that too. An event can change it.
     pub fn step_with(&mut self, physics: Option<&[u8]>, graphics: Option<&[u8]>) -> Status {
         let pages = Pages {
             ace_running: self.running,
@@ -186,8 +226,21 @@ impl Ace {
         };
         let (status, frame) = (self.core).step(self.now, &pages, self.positions, &self.settings);
         self.frame = frame;
-        if physics.is_some_and(|page| page[252..256] == 1_f32.to_le_bytes()) {
-            self.abs_seen = Some(self.now);
+        if let Some(page) = physics {
+            let set =
+                |bytes: Range<usize>| page.get(bytes).is_some_and(|b| b.iter().any(|&b| b != 0));
+            let (abs, tc, slip) = (set(252..256), set(204..208), set(640..656));
+            for (happening, trigger, release) in [
+                (abs, BRAKE, ABS_RELEASE),
+                (slip, BRAKE, WHEEL_LOCK_RELEASE),
+                (tc, THROTTLE, TC_RELEASE),
+                (slip, THROTTLE, WHEELSPIN_RELEASE),
+            ] {
+                if happening {
+                    let until = &mut self.can_pulse_until[trigger];
+                    *until = (*until).max(self.now + release);
+                }
+            }
         }
         let idle = status.state == Idle;
         if idle != self.idle {
@@ -195,7 +248,6 @@ impl Ace {
             self.idle_changed = self.now;
         }
         if self.now - self.idle_changed >= EASE {
-            let abs = (self.abs_seen).is_some_and(|seen| self.now - seen <= ABS_RELEASE);
             let mut settled = match idle {
                 true => ControllerFrame::default(),
                 false => ControllerFrame {
@@ -204,8 +256,11 @@ impl Ace {
                     ..ControllerFrame::default()
                 },
             };
-            if abs {
+            if self.now <= self.can_pulse_until[BRAKE] {
                 settled.brake_trigger = frame.brake_trigger;
+            }
+            if self.now <= self.can_pulse_until[THROTTLE] {
+                settled.throttle_trigger = frame.throttle_trigger;
             }
             assert_eq!(frame, settled, "at {:?}", self.now);
         }
@@ -232,6 +287,41 @@ impl Ace {
             .collect();
         states.dedup();
         states
+    }
+}
+
+/// Counts the beats over the next 10 s of an event, and the steps out of 2500 that push back with
+/// `pushing_back`. Start partway through a beat, so that none is cut in two.
+pub fn count_beats(
+    ace: &mut Ace,
+    force: impl Fn(&Ace) -> Option<u8>,
+    pushing_back: u8,
+) -> (usize, usize) {
+    let steps: Vec<_> = (0..2500)
+        .map(|_| {
+            ace.run(4);
+            force(ace) == Some(pushing_back)
+        })
+        .collect();
+    let beats = steps.windows(2).filter(|pair| !pair[0] && pair[1]).count();
+    (beats, steps.into_iter().filter(|&pushing| pushing).count())
+}
+
+/// Each force over a second of an event that has settled, or `None` for held resistance.
+pub fn settled_forces(ace: &mut Ace, force: impl Fn(&Ace) -> Option<u8>) -> BTreeSet<Option<u8>> {
+    ace.run(200);
+    (0..250)
+        .map(|_| {
+            ace.run(4);
+            force(ace)
+        })
+        .collect()
+}
+
+fn force(trigger: Trigger) -> Option<u8> {
+    match trigger {
+        Trigger::Force(force) => Some(force),
+        Trigger::Off | Trigger::Resistance(_) => None,
     }
 }
 

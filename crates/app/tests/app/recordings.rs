@@ -71,12 +71,17 @@ fn full_press_forces(frame: &ControllerFrame) -> [Option<u8>; 2] {
     })
 }
 
-/// How long ABS can be felt for after leaving Driving, with a step to spare.
-const ABS_RELEASE: Duration = Duration::from_millis(104);
+/// Indexes of the triggers.
+const BRAKE: usize = 0;
+const THROTTLE: usize = 1;
+
+/// How long an event can be felt for after leaving Driving, with a step to spare: wheel lock on the
+/// brake trigger, and TC on the throttle trigger, with its hold.
+const RELEASES: [Duration; 2] = [Duration::from_millis(139), Duration::from_millis(164)];
 
 /// Checks that both triggers ease in when the state stops being Idle, are then held through
-/// Driving and Resuming, and ease off when it's Idle again, with everything else off. The brake can
-/// also pulse with ABS, but only while Driving or just after.
+/// Driving and Resuming, and ease off when it's Idle again, with everything else off. An event can
+/// also make either of them pulse, but only while Driving or just after.
 fn check_frames(capture: &Capture, states: &[(u128, State)]) {
     let mut states = states.iter().peekable();
     let mut idle = true;
@@ -95,11 +100,14 @@ fn check_frames(capture: &Capture, states: &[(u128, State)]) {
             }
             driving = *next == Driving;
         }
-        let pulsing = matches!(frame.brake_trigger, Trigger::Force(_));
-        assert!(
-            !pulsing || driving || left_driving.is_some_and(|left| *at - left <= ABS_RELEASE),
-            "ABS at {at:?}"
-        );
+        let pulsing = [frame.brake_trigger, frame.throttle_trigger]
+            .map(|trigger| matches!(trigger, Trigger::Force(_)));
+        for (pulsing, release) in pulsing.into_iter().zip(RELEASES) {
+            assert!(
+                !pulsing || driving || left_driving.is_some_and(|left| *at - left <= release),
+                "an event at {at:?}"
+            );
+        }
         for (before, after) in full_press_forces(&last)
             .into_iter()
             .zip(full_press_forces(frame))
@@ -124,8 +132,11 @@ fn check_frames(capture: &Capture, states: &[(u128, State)]) {
             } else {
                 FULL
             };
-            if pulsing {
+            if pulsing[BRAKE] {
                 settled.brake_trigger = frame.brake_trigger;
+            }
+            if pulsing[THROTTLE] {
+                settled.throttle_trigger = frame.throttle_trigger;
             }
             assert_eq!(*frame, settled, "at {at:?}");
         }
@@ -133,7 +144,7 @@ fn check_frames(capture: &Capture, states: &[(u128, State)]) {
     }
 }
 
-/// Checks that a controller would get a report only when a strength changes or while ABS pulses, and
+/// Checks that a controller would get a report only when a strength changes or while a trigger pulses, and
 /// then a release.
 fn check_reports(capture: &Capture) {
     let device = FakeDevice::default();
@@ -393,25 +404,208 @@ fn a_drive_recorded_again_has_the_same_states() {
     check_recording_again("pilot-20261214-155421");
 }
 
-/// How many separate times ABS can be felt in a recording.
-fn abs_episodes(name: &str) -> usize {
-    let (_, capture, _) = play_all(&recording(name));
-    let pulsing = |frame: &ControllerFrame| matches!(frame.brake_trigger, Trigger::Force(_));
-    let starts =
-        (capture.frames.windows(2)).filter(|pair| !pulsing(&pair[0].1) && pulsing(&pair[1].1));
-    starts.count()
+/// What a physics page says about the events, with slips as they are in a forward gear.
+/// It's worked out here again, so that the core isn't checked against itself.
+#[derive(Clone, Copy)]
+struct Physics {
+    abs: bool,
+    tc: bool,
+    braking: bool,
+    on_throttle: bool,
+    /// In m/s.
+    speed: f32,
+    lowest_slip: f32,
+    highest_slip: f32,
+}
+
+impl Physics {
+    fn read(page: &[u8]) -> Self {
+        let float =
+            |offset: usize| f32::from_le_bytes(page[offset..offset + 4].try_into().unwrap());
+        let reverse = page[16..20] == [0; 4];
+        let slips = [640, 644, 648, 652].map(|at| if reverse { -float(at) } else { float(at) });
+        Self {
+            abs: float(252) > 0.0,
+            tc: float(204) > 0.0,
+            braking: float(8) > 0.02,
+            on_throttle: float(4) > 0.02,
+            speed: float(28) / 3.6,
+            lowest_slip: slips.into_iter().fold(0.0, f32::min),
+            highest_slip: slips.into_iter().fold(0.0, f32::max),
+        }
+    }
+}
+
+/// One step of a drive, with the page that the core was given.
+struct Step {
+    at: f64,
+    physics: Physics,
+    brake_pulses: bool,
+    throttle_pulses: bool,
+}
+
+/// Every step of a recording from when it has a physics page.
+fn steps(name: &str) -> Vec<Step> {
+    let path = recording(name);
+    let (_, capture, _) = play_all(&path);
+    let mut records = Recording::open(&path).unwrap();
+    let mut next = records.next_record().unwrap();
+    let mut physics = None;
+    let mut steps = Vec::new();
+    for (at, frame) in &capture.frames {
+        while let Some(record) = next.take_if(|record| record.at <= *at) {
+            if let Content::Page(PageKind::Physics, page) = record.content {
+                physics = Some(Physics::read(&page));
+            }
+            next = records.next_record().unwrap();
+        }
+        if let Some(physics) = physics {
+            steps.push(Step {
+                at: at.as_secs_f64(),
+                physics,
+                brake_pulses: matches!(frame.brake_trigger, Trigger::Force(_)),
+                throttle_pulses: matches!(frame.throttle_trigger, Trigger::Force(_)),
+            });
+        }
+    }
+    steps
+}
+
+/// The step at which each separate pulse starts.
+fn starts(steps: &[Step], pulses: impl Fn(&Step) -> bool) -> Vec<&Step> {
+    (steps.windows(2))
+        .filter(|pair| !pulses(&pair[0]) && pulses(&pair[1]))
+        .map(|pair| &pair[1])
+        .collect()
 }
 
 #[test]
-fn abs_is_felt_only_when_the_car_has_it_and_it_is_on() {
-    assert!(abs_episodes("amg-abs-on-20261214-161929") > 0);
-    assert_eq!(abs_episodes("amg-abs-off-20261214-162127"), 0);
-    assert_eq!(abs_episodes("caterham-20261214-193337"), 0);
-}
+fn abs_is_felt_and_its_fades_join_the_flickers() {
+    let abs_on = steps("amg-abs-on-20261214-161929");
+    assert!(!starts(&abs_on, |step| step.brake_pulses).is_empty());
 
-#[test]
-fn fades_join_the_flickers_of_aces_abs() {
     // ACE's `abs` comes on 578 times.
-    let episodes = abs_episodes("rs3-20261214-190948");
+    let rs3 = steps("rs3-20261214-190948");
+    let episodes = starts(&rs3, |step| step.brake_pulses).len();
     assert!((110..=130).contains(&episodes), "{episodes}");
+}
+
+/// Checks a drive in which ABS never works, so a pulse on the brake trigger is wheel lock.
+fn check_wheel_lock(name: &str) {
+    let steps = steps(name);
+    assert!(steps.iter().all(|step| !step.physics.abs));
+    let locked = |step: &&Step| {
+        let physics = &step.physics;
+        physics.braking && physics.lowest_slip < -0.9 && physics.speed > 20.0 / 3.6
+    };
+    let (mut locked_steps, mut felt) = (0, 0);
+    for step in steps.iter().filter(locked) {
+        locked_steps += 1;
+        felt += usize::from(step.brake_pulses);
+    }
+    // At least half a second of it.
+    assert!(locked_steps > 125, "{locked_steps}");
+    assert_eq!(felt, locked_steps);
+    for start in starts(&steps, |step| step.brake_pulses) {
+        let Physics {
+            braking,
+            lowest_slip,
+            speed,
+            ..
+        } = start.physics;
+        assert!(
+            braking && lowest_slip < -0.3 && speed > 10.0 / 3.6,
+            "slip {lowest_slip} at {speed} m/s and {} s",
+            start.at
+        );
+    }
+}
+
+#[test]
+fn wheel_lock_is_felt_while_a_wheel_is_locked_but_never_starts_below_10_kmh() {
+    check_wheel_lock("amg-abs-off-20261214-162127");
+    check_wheel_lock("caterham-20261214-193337");
+}
+
+#[test]
+fn tc_is_felt_without_a_break_while_its_gaps_are_under_100_ms() {
+    let steps = steps("amg-tc-on-20261214-162422");
+    let mut last_on = None;
+    let (mut gaps, mut on) = (0, 0);
+    for step in &steps {
+        let works = step.physics.tc && step.physics.on_throttle;
+        let since = last_on.map(|last| step.at - last);
+        if works {
+            on += 1;
+            gaps += usize::from(since.is_some_and(|since| (0.005..0.1).contains(&since)));
+            last_on = Some(step.at);
+        }
+        // The step that TC comes on at only notices it.
+        if since.is_some_and(|since| since < 0.1) {
+            assert!(step.throttle_pulses, "at {} s", step.at);
+        }
+    }
+    assert!(on > 250 && gaps > 10, "{on} steps on, {gaps} gaps");
+}
+
+/// Whether the wheels really spin, as issue #69 sets it out.
+fn wheels_spin(physics: &Physics) -> bool {
+    physics.on_throttle && physics.highest_slip > 0.2 && physics.highest_slip * physics.speed >= 1.0
+}
+
+#[test]
+fn without_tc_only_wheelspin_is_felt() {
+    let steps = steps("amg-tc-off-20261214-162708");
+    assert!(steps.iter().all(|step| !step.physics.tc));
+    for start in starts(&steps, |step| step.throttle_pulses) {
+        assert!(wheels_spin(&start.physics), "at {} s", start.at);
+    }
+}
+
+/// Checks that wheelspin is felt before the car's first launch gets to 0.5 m/s.
+fn check_launch(steps: &[Step]) {
+    let start = starts(steps, |step| step.throttle_pulses)[0];
+    assert!(wheels_spin(&start.physics), "at {} s", start.at);
+    let launch = steps.iter().find(|step| step.physics.speed >= 0.5).unwrap();
+    assert!(
+        start.at < launch.at && launch.throttle_pulses,
+        "felt at {} s, but the car is at 0.5 m/s at {} s",
+        start.at,
+        launch.at
+    );
+}
+
+/// Checks that the throttle trigger stays quiet for 2 s either side of a launch that has some slip.
+fn check_quiet(steps: &[Step], launch: f64, slip: f32) {
+    let around: Vec<_> = (steps.iter())
+        .filter(|step| (step.at - launch).abs() < 2.0 && step.physics.on_throttle)
+        .collect();
+    let highest = (around.iter()).fold(0.0, |highest: f32, step| {
+        highest.max(step.physics.highest_slip)
+    });
+    assert!((highest - slip).abs() < 0.01, "slip gets to {highest}");
+    for step in around {
+        assert!(!step.throttle_pulses, "at {} s", step.at);
+    }
+}
+
+#[test]
+fn wheelspin_is_felt_from_a_standstill() {
+    check_launch(&steps("amg-tc-off-20261214-162708"));
+    check_launch(&steps("i30n-20261214-185843"));
+    check_launch(&steps("rs3-20261214-190948"));
+}
+
+#[test]
+fn wheelspin_is_felt_in_the_caterhams_first_launch_but_not_its_clean_one() {
+    let steps = steps("caterham-20261214-193337");
+    check_launch(&steps);
+    check_quiet(&steps, 37.2, 0.21);
+}
+
+#[test]
+fn wheelspin_is_felt_in_the_electric_juniors_first_launch_but_not_its_clean_one() {
+    let steps = steps("junior-20261214-192239");
+    check_launch(&steps);
+    check_quiet(&steps, 105.0, 0.49);
 }
