@@ -23,4 +23,6 @@ pub mod window;
 mod windows;
 
 #[cfg(windows)]
-pub use windows::{Pc, before_terminal_ends_app, on_pc_change, print_in_terminal, show_message};
+pub use windows::{
+    PcChange, before_terminal_ends_app, on_pc_change, print_in_terminal, show_message,
+};

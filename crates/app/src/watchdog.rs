@@ -35,7 +35,7 @@ impl Watchdog {
         let watchdog = Command::new(program)
             .args([OPTION, &process::id().to_string()])
             .stdin(Stdio::piped())
-            // Otherwise a program that reads the app's output would wait for the watchdog too.
+            // It has nothing to print, and nobody to print it to.
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;

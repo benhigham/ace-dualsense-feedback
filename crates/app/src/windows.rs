@@ -202,7 +202,7 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
 
 /// Whether Windows is about to stop the app from running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pc {
+pub enum PcChange {
     /// It's about to sleep, shut down or sign the player out.
     Stopping,
     /// It has woken, or it isn't shutting down after all.
@@ -211,7 +211,7 @@ pub enum Pc {
 
 thread_local! {
     /// What `pc_message` calls on this thread, because Windows can't carry it.
-    static ON_PC_CHANGE: OnceCell<Box<dyn Fn(Pc)>> = const { OnceCell::new() };
+    static ON_PC_CHANGE: OnceCell<Box<dyn Fn(PcChange)>> = const { OnceCell::new() };
 }
 
 /// Calls `act` on another thread before Windows stops the app, and after it carries on. Windows
@@ -220,7 +220,7 @@ thread_local! {
 ///
 /// It makes a hidden window for this, because the app's own can be missing, and Windows only sends
 /// these messages to real windows.
-pub fn on_pc_change(act: impl Fn(Pc) + Send + 'static) -> io::Result<()> {
+pub fn on_pc_change(act: impl Fn(PcChange) + Send + 'static) -> io::Result<()> {
     let (sender, started) = mpsc::channel();
     thread::spawn(move || {
         ON_PC_CHANGE.with(|on_change| {
@@ -302,15 +302,15 @@ unsafe extern "system" fn pc_message(
         });
     };
     match (message, what as u32) {
-        (WM_POWERBROADCAST, PBT_APMSUSPEND) => tell(Pc::Stopping),
+        (WM_POWERBROADCAST, PBT_APMSUSPEND) => tell(PcChange::Stopping),
         // Windows always sends this one when it wakes, whatever woke it.
-        (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC) => tell(Pc::CarryingOn),
+        (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC) => tell(PcChange::CarryingOn),
         // It asks first, and then says whether it's really going to.
-        (WM_QUERYENDSESSION, _) => tell(Pc::Stopping),
+        (WM_QUERYENDSESSION, _) => tell(PcChange::Stopping),
         (WM_ENDSESSION, really) => {
             tell(match really {
-                0 => Pc::CarryingOn,
-                _ => Pc::Stopping,
+                0 => PcChange::CarryingOn,
+                _ => PcChange::Stopping,
             });
             return 0;
         }

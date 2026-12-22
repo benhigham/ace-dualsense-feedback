@@ -13,7 +13,8 @@ use crate::usb::{Device, Usb};
 use crate::watchdog::Watchdog;
 
 /// How many times to try to release the controller when there won't be another chance, and how far
-/// apart. A write can take a second to fail, and after Ctrl+C Windows only waits about 5 seconds.
+/// apart. A write can take a second to fail, and Windows only waits about 5 seconds after Ctrl+C or
+/// before shutting down. Before sleep it's about 2, so the last try can come too late.
 const RELEASE_TRIES: u32 = 3;
 const RELEASE_EVERY: Duration = Duration::from_millis(100);
 

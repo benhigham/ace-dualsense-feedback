@@ -77,9 +77,9 @@ pub struct DriveTiming {
 /// Follows ACE, calling `on_step` after each step of the core until it says to stop. The recorder
 /// gets everything that's read, because steps are too far apart to see every physics frame.
 ///
-/// The app has the controller for as long as ACE is running, whenever it's connected, except while
-/// it's paused. It may still
-/// have it when this returns or panics, so close it afterwards.
+/// The app has the controller for as long as ACE is running, whenever it's connected, except
+/// between `Controller::pause` and `resume`. It may still have it when this returns or panics, so
+/// close it afterwards.
 pub fn run<D: Device + Send + 'static>(
     recorder: &Recorder,
     controller: &Controller<D>,

@@ -19,7 +19,7 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 #[cfg(windows)]
-use ace_dualsense_feedback::Pc;
+use ace_dualsense_feedback::PcChange;
 use ace_dualsense_feedback::app_settings::{self, AppSettings};
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::connection::Connection;
@@ -70,8 +70,8 @@ enum To {
 }
 
 fn main() -> ExitCode {
-    // Before anything else, because the watchdog mustn't join the app's terminal: closing that would
-    // end them both.
+    // Before anything else, because the watchdog mustn't join the app's terminal: closing that
+    // would end them both.
     if env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == watchdog::OPTION)
@@ -181,15 +181,15 @@ fn close_on_ctrl_c(controller: &Controller<AnyDevice>, log: &Log) -> io::Result<
     ace_dualsense_feedback::before_terminal_ends_app(move || ended.close())
 }
 
-/// Lets go of the controller before Windows sleeps, shuts down or signs out. After waking, it can be
-/// taken again.
+/// Lets go of the controller before Windows sleeps, shuts down or signs out. After waking, it can
+/// be taken again.
 #[cfg(windows)]
 fn pause_with_pc(controller: &Controller<AnyDevice>, log: &Log) {
     let result = ace_dualsense_feedback::on_pc_change({
         let (controller, log) = (controller.clone(), log.clone());
         move |pc| match pc {
-            Pc::Stopping => pause_or_log(&controller, &log),
-            Pc::CarryingOn => controller.resume(),
+            PcChange::Stopping => pause_or_log(&controller, &log),
+            PcChange::CarryingOn => controller.resume(),
         }
     });
     if let Err(error) = result {
@@ -229,7 +229,8 @@ impl Connection for PlaybackConnection {
 }
 
 /// Opens the connection. The controller, if there is one, is released when the second value is
-/// dropped, which most panics do too, or when Ctrl+C or closing the terminal ends the app.
+/// dropped, which most panics do too, when Ctrl+C or closing the terminal ends the app, and when
+/// Windows sleeps or shuts down. The watchdog covers the rest.
 fn connect(to: To) -> io::Result<(PlaybackConnection, Option<CloseOnDrop<AnyDevice>>)> {
     if let To::Capture = to {
         return Ok((PlaybackConnection::Capture(Capture::default()), None));
