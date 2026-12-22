@@ -3,7 +3,7 @@
 use std::fs;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -77,6 +77,19 @@ impl Drop for Exe {
     }
 }
 
+/// Waits for the app to end by itself, but never forever.
+fn wait_for_end(mut process: Child) -> Output {
+    let started = Instant::now();
+    while process.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(10) {
+            process.kill().unwrap();
+            panic!("it never ended");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    process.wait_with_output().unwrap()
+}
+
 #[test]
 fn prints_and_logs_each_state_then_the_timing_after_a_drive() {
     let _guard = one_at_a_time();
@@ -130,25 +143,41 @@ fn runs_and_prints_even_if_the_log_cannot_be_written() {
 fn ends_and_says_why_if_the_window_cannot_open() {
     let _guard = one_at_a_time();
     let app_data = new_folder("exe-no-window");
-    let mut process = app(&app_data, "broken")
+    let process = app(&app_data, "broken")
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let started = Instant::now();
-    while process.try_wait().unwrap().is_none() {
-        if started.elapsed() > Duration::from_secs(10) {
-            process.kill().unwrap();
-            panic!("it never ended");
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    let output = process.wait_with_output().unwrap();
+    let output = wait_for_end(process);
     assert_eq!(output.status.code(), Some(1));
     let printed = String::from_utf8(output.stderr).unwrap();
     for text in [&printed, &read_log(&app_data)] {
         assert!(text.contains("can't open its window"), "{text}");
         assert!(text.contains("broken for a test"), "{text}");
     }
+}
+
+/// The app panics if it can't print, which is on the telemetry's thread by then.
+#[test]
+fn ends_and_logs_why_if_the_telemetry_panics() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-panic");
+    let mut process = app(&app_data, "none")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Nothing can read what it prints from here on.
+    drop(process.stdout.take());
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    let output = wait_for_end(process);
+    assert_eq!(output.status.code(), Some(1));
+    let printed = String::from_utf8(output.stderr).unwrap();
+    assert!(printed.contains("Something went wrong"), "{printed}");
+    let log = read_log(&app_data);
+    assert!(log.contains("\nPanic in thread "), "{log}");
 }
 
 /// Windows opens a terminal for any program that isn't.

@@ -14,6 +14,9 @@ use crate::message::TITLE;
 
 const FILE: &str = "log.txt";
 
+/// Where players can find the log, without their username.
+pub const SHOWN_PATH: &str = r"%AppData%\ACE DualSense Feedback\log.txt";
+
 /// The one older file, which the log becomes when it's full.
 const OLDER_FILE: &str = "log-old.txt";
 
@@ -170,8 +173,8 @@ fn describe(info: &PanicHookInfo) -> String {
     )
 }
 
-/// A source file's path from its crate's folder on. The rest is where the app was built, which could
-/// be the player's own PC.
+/// A source file's path from its crate's folder on. The rest is where the app was built, which
+/// could be the player's own PC.
 fn short_source(path: &str) -> String {
     let parts: Vec<_> = path.split(['/', '\\']).collect();
     let start = match parts.iter().rposition(|&part| part == "src") {

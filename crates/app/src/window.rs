@@ -39,8 +39,8 @@ pub enum Closed {
 }
 
 /// Shows the window until the player quits or the statuses end. On Windows there's a tray icon too,
-/// and closing the window only hides it. The log is for problems with the icon. It has to run on the main thread, which some systems need
-/// for windows.
+/// and closing the window only hides it. Problems with the icon go in the log. This has to run on
+/// the main thread, which some systems need for windows.
 pub fn run(
     statuses: Receiver<Status>,
     recorder: Recorder,

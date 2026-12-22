@@ -31,9 +31,9 @@ cargo run
 
 This runs the same program that players open, so it has no terminal of its own, but it prints in yours. Start it before or after ACE. A small window shows the status. Closing it hides it, and the app keeps running: the tray icon shows the status, and its menu opens the window again or quits. If there's no tray icon, closing the window quits. The terminal also shows each change of state with its time. If the window can't open, a message box says why and the app ends.
 
-`cargo run` waits for the app. If you start the `.exe` from a terminal yourself, its output still goes there, but the terminal doesn't wait for a windowed program, so the prompt can come back before the output does. Output sent to a file or another program works as usual.
+`cargo run` waits for the app. If you start the `.exe` from a terminal yourself, its output still goes there, but the terminal doesn't wait for a windowed program, so the prompt can come back before the output does. Output sent to a file or another program works as usual. Closing the terminal still ends an app that was started from it, and so can Ctrl+C.
 
-**Find the log (Windows):** without `--play`, the app also writes what it prints to `%AppData%\ACE DualSense Feedback\log.txt`. It has the app's version, when it started, each change of state, the timing after each drive, and any errors. You can attach it to a problem report: it has no names, car IDs or file paths in it. It holds at most 1 MB, and then becomes `log-old.txt`, replacing the last one.
+**Find the log (Windows):** without `--play`, the app also keeps a log in `%AppData%\ACE DualSense Feedback\log.txt`. It has the app's version, when it started, each change of state, the timing after each drive, and any errors. You can attach it to a problem report: it has no names, car IDs or file paths in it. It holds at most 1 MB, and then becomes `log-old.txt`, replacing the last one.
 
 **Check how well the loop kept time:** after each drive, including when you pause, it also prints and logs a line like this:
 

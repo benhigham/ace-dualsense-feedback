@@ -22,6 +22,8 @@ use ace_dualsense_feedback::app_settings::{self, AppSettings};
 use ace_dualsense_feedback::capture::Capture;
 #[cfg(windows)]
 use ace_dualsense_feedback::live;
+#[cfg(windows)]
+use ace_dualsense_feedback::log;
 use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recorder::Recorder;
@@ -219,10 +221,11 @@ fn test_window() -> Option<String> {
 
 #[cfg(windows)]
 fn say_it_panicked() {
-    tell_player(
-        "Something went wrong in the app, so it has stopped. The details are in \
-         %AppData%\\ACE DualSense Feedback\\log.txt, which you can attach to a problem report.",
-    );
+    tell_player(&format!(
+        "Something went wrong in the app, so it has stopped. The details should be in \
+         {}, which you can attach to a problem report.",
+        log::SHOWN_PATH
+    ));
 }
 
 /// Prints a problem, and shows it in a message box.
@@ -334,8 +337,8 @@ impl Report {
     }
 }
 
-/// Prints and logs each change of status, and how well the loop kept time after each drive. Runs until the
-/// app ends.
+/// Prints and logs each change of status, and how well the loop kept time after each drive. Runs
+/// until the app ends.
 #[cfg(windows)]
 fn follow_ace(watcher: &Watcher, log: Log) {
     println!("Reading live telemetry from ACE. Quit from the tray icon to stop.");
