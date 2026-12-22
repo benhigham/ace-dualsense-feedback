@@ -11,6 +11,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use super::{ICON_SIZE, Look};
+use crate::log::Log;
 use crate::window::Remote;
 use crate::windows::handle_messages;
 
@@ -33,13 +34,15 @@ pub struct Tray {
 
 impl Tray {
     /// Starts showing the remote's status. The window can close to the tray once the icon is there.
-    pub fn start(remote: Remote) -> Self {
+    pub fn start(remote: Remote, log: Log) -> Self {
         let stopping = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
             let stopping = stopping.clone();
             move || {
                 if let Err(error) = run(&remote, stopping) {
-                    eprintln!("Carrying on without a tray icon: {error}");
+                    let problem = format!("Carrying on without a tray icon: {error}");
+                    log.write(&problem);
+                    eprintln!("{problem}");
                 }
                 remote.set_has_tray_icon(false);
             }

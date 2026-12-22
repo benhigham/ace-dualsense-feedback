@@ -1,9 +1,11 @@
 //! The app itself, as a player would run it.
 
+use std::fs;
 use std::os::windows::io::AsRawHandle;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::Threading::GetProcessTimes;
@@ -17,9 +19,30 @@ struct Exe {
     lines: Lines,
 }
 
+/// The app, with this folder in place of the player's `%AppData%`. The window is `none` or
+/// `broken`, so that the tests go the same way on every computer. Neither shows any message boxes.
+fn app(app_data: &Path, window: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ace-dualsense-feedback"));
+    command
+        .env("APPDATA", app_data)
+        .env("ACE_FEEDBACK_TEST_WINDOW", window);
+    command
+}
+
+/// A folder that doesn't exist yet.
+fn new_folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&folder);
+    folder
+}
+
+fn read_log(app_data: &Path) -> String {
+    fs::read_to_string(app_data.join("ACE DualSense Feedback").join("log.txt")).unwrap()
+}
+
 impl Exe {
-    fn start() -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_ace-dualsense-feedback"))
+    fn start(app_data: &Path) -> Self {
+        let mut process = app(app_data, "none")
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -55,29 +78,94 @@ impl Drop for Exe {
 }
 
 #[test]
-fn prints_each_state_then_the_timing_after_a_drive() {
+fn prints_and_logs_each_state_then_the_timing_after_a_drive() {
     let _guard = one_at_a_time();
-    let exe = Exe::start();
-    exe.lines.wait_for("Idle");
+    let app_data = new_folder("exe-drive");
+    let exe = Exe::start(&app_data);
+    let mut printed = vec![exe.lines.wait_for("Idle")];
 
     let mut ace = FakeAce::start();
     ace.menu();
     ace.load();
     ace.drive();
-    exe.lines.wait_for("Driving");
+    printed.push(exe.lines.wait_for("Driving"));
     thread::sleep(Duration::from_secs(1));
     ace.quit();
-    exe.lines.wait_for("Idle");
+    printed.push(exe.lines.wait_for("Idle"));
     let timing = exe.lines.wait_for("Drive lasted");
     for part in ["steps", "longest gap", "late", "physics frames"] {
         assert!(timing.contains(part), "{timing}");
     }
+    printed.push(timing);
+
+    // It's written just after it's printed.
+    thread::sleep(Duration::from_millis(500));
+    let log = read_log(&app_data);
+    let mut lines = log.lines();
+    let start = lines.next().unwrap();
+    assert!(
+        start.starts_with("ACE DualSense Feedback 0.1.0, started 20") && start.ends_with(" UTC"),
+        "{log}"
+    );
+    for wanted in &printed {
+        assert!(lines.any(|line| line == wanted), "no {wanted:?} in {log}");
+    }
+}
+
+#[test]
+fn runs_and_prints_even_if_the_log_cannot_be_written() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-no-log");
+    fs::write(&app_data, "a file where the folder should be").unwrap();
+    let exe = Exe::start(&app_data);
+    exe.lines.wait_for("Idle");
+    let _ace = FakeAce::start();
+    thread::sleep(Duration::from_secs(1));
+    let mut exe = exe;
+    assert!(exe.process.try_wait().unwrap().is_none(), "it ended");
+    fs::remove_file(app_data).unwrap();
+}
+
+#[test]
+fn ends_and_says_why_if_the_window_cannot_open() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-no-window");
+    let mut process = app(&app_data, "broken")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while process.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(10) {
+            process.kill().unwrap();
+            panic!("it never ended");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let output = process.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let printed = String::from_utf8(output.stderr).unwrap();
+    for text in [&printed, &read_log(&app_data)] {
+        assert!(text.contains("can't open its window"), "{text}");
+        assert!(text.contains("broken for a test"), "{text}");
+    }
+}
+
+/// Windows opens a terminal for any program that isn't.
+#[test]
+fn is_a_windowed_program() {
+    let exe = fs::read(env!("CARGO_BIN_EXE_ace-dualsense-feedback")).unwrap();
+    let header = u32::from_le_bytes(exe[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(&exe[header..header + 4], b"PE\0\0");
+    // It comes after the signature, the 20-byte file header, and 68 bytes of the optional header.
+    let subsystem = &exe[header + 4 + 20 + 68..][..2];
+    assert_eq!(subsystem, [2, 0], "3 would be a command-line program");
 }
 
 #[test]
 fn waiting_for_pages_uses_little_processor_time() {
     let _guard = one_at_a_time();
-    let exe = Exe::start();
+    let exe = Exe::start(&new_folder("exe-waiting"));
     exe.lines.wait_for("Idle");
     let mut ace = FakeAce::start();
     // By now it has found ACE, which has no pages yet.

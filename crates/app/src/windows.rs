@@ -1,11 +1,12 @@
-//! The calls to Windows that live telemetry and the tray need, wrapped so that they're safe to use.
+//! The calls to Windows that the app needs, wrapped so that they're safe to use.
 
 use std::cell::RefCell;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::ops::ControlFlow;
 use std::os::windows::ffi::OsStringExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::ptr;
 use std::slice;
 use std::sync::atomic::{
@@ -16,6 +17,11 @@ use std::sync::atomic::{
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HWND, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
+use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
+use windows_sys::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
+    SetStdHandle,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -30,9 +36,53 @@ use windows_sys::Win32::System::Threading::{
     SetProcessInformation, SetThreadPriority, THREAD_PRIORITY_HIGHEST, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EndMenu, GetMessageW, KillTimer, MSG, PostQuitMessage, SetTimer,
-    TranslateMessage,
+    DispatchMessageW, EndMenu, GetMessageW, KillTimer, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MSG,
+    MessageBoxW, PostQuitMessage, SetTimer, TranslateMessage,
 };
+
+use crate::message::TITLE;
+
+/// Prints in the terminal that the app was started from, if there is one. Windows only sets that up
+/// by itself for command-line programs. Output that's sent to a file or another program stays
+/// there. Call this before printing anything.
+pub fn print_in_terminal() {
+    let outputs = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|output| {
+        // SAFETY: neither takes any pointers, and a handle that isn't valid has an unknown type.
+        // They're asked before attaching, which can replace the handles.
+        unsafe {
+            let handle = GetStdHandle(output);
+            (output, handle, GetFileType(handle))
+        }
+    });
+    // SAFETY: it takes no pointers. It fails if the app wasn't started from a terminal.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+        return;
+    }
+    for (output, handle, kind) in outputs {
+        let handle = if kind != FILE_TYPE_UNKNOWN {
+            handle
+        } else if let Ok(terminal) = File::options().read(true).write(true).open("CONOUT$") {
+            // Left open for as long as the app runs.
+            terminal.into_raw_handle()
+        } else {
+            continue;
+        };
+        // SAFETY: the handle is open, and nothing closes it.
+        unsafe { SetStdHandle(output, handle) };
+    }
+}
+
+/// Shows an error in a message box, and waits until the player closes it.
+pub fn show_message(text: &str) {
+    let [text, title] = [text, TITLE].map(to_wide);
+    let style = MB_OK | MB_ICONERROR | MB_SETFOREGROUND;
+    // SAFETY: both are null-terminated and outlive the call, and it doesn't need a window.
+    unsafe { MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), style) };
+}
+
+fn to_wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
 
 /// Asks Windows not to slow this program down while it's behind a full-screen game. The app still
 /// works if Windows refuses, only less steadily.
@@ -186,7 +236,7 @@ pub struct SharedPage {
 impl SharedPage {
     /// Opens a page if it exists, and never creates it.
     pub fn open(name: &str) -> Option<Self> {
-        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let name = to_wide(name);
         // SAFETY: the name is null-terminated and outlives the call.
         let page = unsafe { OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr()) };
         if page.is_null() {

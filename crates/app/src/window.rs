@@ -16,6 +16,7 @@ use eframe::egui::{
 use feedback_core::Status;
 
 use crate::app_settings::AppSettings;
+use crate::log::Log;
 use crate::message::{AMBER, BACKGROUND, BLUE, Message, TITLE};
 use crate::recorder::Recorder;
 #[cfg(windows)]
@@ -38,13 +39,16 @@ pub enum Closed {
 }
 
 /// Shows the window until the player quits or the statuses end. On Windows there's a tray icon too,
-/// and closing the window only hides it. It has to run on the main thread, which some systems need
+/// and closing the window only hides it. The log is for problems with the icon. It has to run on the main thread, which some systems need
 /// for windows.
 pub fn run(
     statuses: Receiver<Status>,
     recorder: Recorder,
     settings: AppSettings,
+    log: Log,
 ) -> eframe::Result<Closed> {
+    #[cfg(not(windows))]
+    let _ = log;
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_app_id("ace-dualsense-feedback")
@@ -63,7 +67,7 @@ pub fn run(
                 let window =
                     StatusWindow::with_shared(&cc.egui_ctx, statuses, recorder, settings, shared);
                 #[cfg(windows)]
-                let window = window.with_tray();
+                let window = window.with_tray(log);
                 Ok(Box::new(window))
             }
         }),
@@ -205,8 +209,8 @@ impl StatusWindow {
     }
 
     #[cfg(windows)]
-    fn with_tray(mut self) -> Self {
-        self.tray = Some(Tray::start(self.remote()));
+    fn with_tray(mut self, log: Log) -> Self {
+        self.tray = Some(Tray::start(self.remote(), log));
         self
     }
 
