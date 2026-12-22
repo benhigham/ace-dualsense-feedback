@@ -18,9 +18,13 @@ use std::time::Duration;
 #[cfg(windows)]
 use std::time::SystemTime;
 
+#[cfg(windows)]
+use ace_dualsense_feedback::PcChange;
 use ace_dualsense_feedback::app_settings::{self, AppSettings};
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::connection::Connection;
+#[cfg(windows)]
+use ace_dualsense_feedback::controller::pause_or_log;
 use ace_dualsense_feedback::controller::{CloseOnDrop, Controller, Id, Ports};
 use ace_dualsense_feedback::dualsense::UsbPorts;
 #[cfg(windows)]
@@ -34,6 +38,7 @@ use ace_dualsense_feedback::recording::Recording;
 use ace_dualsense_feedback::status::AppStatus;
 use ace_dualsense_feedback::test_controller::TestPort;
 use ace_dualsense_feedback::usb::{Device, Usb};
+use ace_dualsense_feedback::watchdog::{self, Watchdog};
 use ace_dualsense_feedback::window::{self, Closed};
 use feedback_core::{Capabilities, ControllerFrame, State, Status, TriggerPositions, Version};
 
@@ -65,6 +70,14 @@ enum To {
 }
 
 fn main() -> ExitCode {
+    // Before anything else, because the watchdog mustn't join the app's terminal: closing that
+    // would end them both.
+    if let Some(result) = act_as_watchdog() {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     #[cfg(windows)]
     ace_dualsense_feedback::print_in_terminal();
     let args = match parse(env::args_os().skip(1)) {
@@ -104,6 +117,16 @@ fn main() -> ExitCode {
     }
 }
 
+/// Does the watchdog's work, or its launcher's, if that's what this program was started for.
+fn act_as_watchdog() -> Option<io::Result<()>> {
+    let mut args = env::args_os().skip(1);
+    match args.next()?.to_str()? {
+        watchdog::OPTION => Some(watchdog::watch(io::stdin().lock(), ports())),
+        watchdog::LAUNCH_OPTION => Some(watchdog::launch(&args.next()?)),
+        _ => None,
+    }
+}
+
 fn cannot_play(path: &Path, error: &io::Error) -> ExitCode {
     eprintln!("Can't play {}: {error}", path.display());
     ExitCode::FAILURE
@@ -112,28 +135,50 @@ fn cannot_play(path: &Path, error: &io::Error) -> ExitCode {
 /// The controller, or what a test has in place of it.
 type AnyDevice = Box<dyn Device + Send>;
 
-/// Ports whose controllers can be any device.
-struct AnyPorts<P>(P);
+/// The computer's USB ports, or what a test has in place of them.
+enum AnyPorts {
+    Usb(UsbPorts),
+    Test(TestPort),
+}
 
-impl<P: Ports<Device: Device + Send + 'static>> Ports for AnyPorts<P> {
+impl Ports for AnyPorts {
     type Device = AnyDevice;
 
     fn connected(&mut self) -> io::Result<Vec<Id>> {
-        self.0.connected()
+        match self {
+            Self::Usb(ports) => ports.connected(),
+            Self::Test(ports) => ports.connected(),
+        }
     }
 
     fn open(&mut self, id: &Id) -> io::Result<AnyDevice> {
-        Ok(Box::new(self.0.open(id)?))
+        Ok(match self {
+            Self::Usb(ports) => Box::new(ports.open(id)?),
+            Self::Test(ports) => Box::new(ports.open(id)?),
+        })
     }
 }
 
-/// Finds the controller when it's needed. For the tests, `ACE_FEEDBACK_TEST_CONTROLLER` is the file
-/// that stands in for it, so that they never touch a real one.
-fn controller() -> Controller<AnyDevice> {
+/// Where to find the controller. For the tests, `ACE_FEEDBACK_TEST_CONTROLLER` is the file that
+/// stands in for it, so that they never touch a real one.
+fn ports() -> AnyPorts {
     match env::var_os("ACE_FEEDBACK_TEST_CONTROLLER") {
-        Some(path) => Controller::new(AnyPorts(TestPort(path.into()))),
-        None => Controller::new(AnyPorts(UsbPorts::default())),
+        Some(path) => AnyPorts::Test(TestPort(path.into())),
+        None => AnyPorts::Usb(UsbPorts::default()),
     }
+}
+
+/// Finds the controller when it's needed, and has it released if the app dies. The app still works
+/// without that.
+fn controller(log: &Log) -> Controller<AnyDevice> {
+    let controller = Controller::new(ports());
+    match Watchdog::start() {
+        Ok(watchdog) => controller.watch_with(watchdog),
+        Err(error) => log.write_and_print(&format!(
+            "The watchdog can't start, so a trigger could stay stiff if the app crashes: {error}"
+        )),
+    }
+    controller
 }
 
 /// Closes the controller when Ctrl+C or closing the terminal ends the app.
@@ -141,6 +186,24 @@ fn controller() -> Controller<AnyDevice> {
 fn close_on_ctrl_c(controller: &Controller<AnyDevice>, log: &Log) -> io::Result<()> {
     let ended = CloseOnDrop::new(controller, log);
     ace_dualsense_feedback::before_terminal_ends_app(move || ended.close())
+}
+
+/// Lets go of the controller before Windows sleeps, shuts down or signs out. After waking, it can
+/// be taken again.
+#[cfg(windows)]
+fn pause_with_pc(controller: &Controller<AnyDevice>, log: &Log) {
+    let result = ace_dualsense_feedback::on_pc_change({
+        let (controller, log) = (controller.clone(), log.clone());
+        move |pc| match pc {
+            PcChange::Stopping => pause_or_log(&controller, &log),
+            PcChange::CarryingOn => controller.resume(),
+        }
+    });
+    if let Err(error) = result {
+        log.write_and_print(&format!(
+            "Sleep and shutdown won't release the controller: {error}"
+        ));
+    }
 }
 
 /// The connection that a recording is played into.
@@ -173,19 +236,22 @@ impl Connection for PlaybackConnection {
 }
 
 /// Opens the connection. The controller, if there is one, is released when the second value is
-/// dropped, which most panics do too, or when Ctrl+C or closing the terminal ends the app.
-fn connect(to: To) -> io::Result<(PlaybackConnection, CloseOnDrop<AnyDevice>)> {
-    let controller = controller();
-    let close_on_drop = CloseOnDrop::new(&controller, &Log::default());
-    let connection = match to {
-        To::Capture => PlaybackConnection::Capture(Capture::default()),
-        To::Usb => {
-            #[cfg(windows)]
-            close_on_ctrl_c(&controller, &Log::default())?;
-            PlaybackConnection::Usb(controller.take()?)
-        }
-    };
-    Ok((connection, close_on_drop))
+/// dropped, which most panics do too, when Ctrl+C or closing the terminal ends the app, and when
+/// Windows sleeps or shuts down. The watchdog covers the rest.
+fn connect(to: To) -> io::Result<(PlaybackConnection, Option<CloseOnDrop<AnyDevice>>)> {
+    if let To::Capture = to {
+        return Ok((PlaybackConnection::Capture(Capture::default()), None));
+    }
+    let log = Log::default();
+    let controller = controller(&log);
+    let close_on_drop = CloseOnDrop::new(&controller, &log);
+    #[cfg(windows)]
+    {
+        close_on_ctrl_c(&controller, &log)?;
+        pause_with_pc(&controller, &log);
+    }
+    let connection = PlaybackConnection::Usb(controller.take()?);
+    Ok((connection, Some(close_on_drop)))
 }
 
 /// What follows the telemetry when there's a window.
@@ -233,7 +299,7 @@ impl<T: Send + 'static> Follower<T> {
 /// returns, once the controller has been released and any recording has been saved.
 fn with_window(
     follow: impl FnOnce(Watcher) -> ExitCode + Send + 'static,
-    close_on_drop: CloseOnDrop<AnyDevice>,
+    close_on_drop: Option<CloseOnDrop<AnyDevice>>,
 ) -> ExitCode {
     let Follower {
         thread,
@@ -268,10 +334,11 @@ enum Stopped {
 #[cfg(windows)]
 fn run_live() -> ExitCode {
     let log = Log::start(&app_settings::folder(), SystemTime::now());
-    let controller = controller();
+    let controller = controller(&log);
     if let Err(error) = close_on_ctrl_c(&controller, &log) {
         log.write_and_print(&format!("Ctrl+C won't release the controller: {error}"));
     }
+    pause_with_pc(&controller, &log);
     log.log_panics({
         let close_on_drop = CloseOnDrop::new(&controller, &log);
         move || {

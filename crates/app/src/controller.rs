@@ -10,11 +10,13 @@ use std::time::Duration;
 use crate::log::Log;
 use crate::message::CONNECT_IT;
 use crate::usb::{Device, Usb};
+use crate::watchdog::Watchdog;
 
-/// How many times to try to release the controller as the app ends, and how far apart. A write can
-/// take a second to fail, and after Ctrl+C Windows only waits about 5 seconds.
-const CLOSE_TRIES: u32 = 3;
-const CLOSE_EVERY: Duration = Duration::from_millis(100);
+/// How many times to try to release the controller when there won't be another chance, and how far
+/// apart. A write can take a second to fail, and Windows only waits about 5 seconds after Ctrl+C or
+/// before shutting down. Before sleep it's about 2, so the last try can come too late.
+const RELEASE_TRIES: u32 = 3;
+const RELEASE_EVERY: Duration = Duration::from_millis(100);
 
 /// Tells controllers apart for as long as they're connected. On Windows it's the device's path,
 /// which has a serial number in it. It has no `Debug`, so that it's never logged by accident.
@@ -59,6 +61,32 @@ struct Held<D> {
     /// It stays here if it couldn't be released, so that closing tries again.
     usb: Option<Usb<D>>,
     closed: bool,
+    /// Whether it has to be left alone for now.
+    paused: bool,
+    /// How many pauses there have been.
+    pauses: u32,
+    /// Always knows whether `usb` is there.
+    watchdog: Option<Watchdog>,
+}
+
+impl<D> Held<D> {
+    fn hold(&mut self, id: &Id, usb: Usb<D>) {
+        if let Some(watchdog) = &mut self.watchdog {
+            watchdog.has(id);
+        }
+        self.usb = Some(usb);
+    }
+
+    fn forget(&mut self) {
+        if self.usb.is_some()
+            && let Some(watchdog) = &mut self.watchdog
+        {
+            // Before closing the device, which can take a while. If the app were killed first, the
+            // watchdog would release a controller that another program may be using by then.
+            watchdog.has_let_go();
+        }
+        self.usb = None;
+    }
 }
 
 impl<D> Clone for Controller<D> {
@@ -81,8 +109,16 @@ impl<D: Device> Controller<D> {
             held: Arc::new(Mutex::new(Held {
                 usb: None,
                 closed: false,
+                paused: false,
+                pauses: 0,
+                watchdog: None,
             })),
         }
+    }
+
+    /// Has this watchdog release the controller if the app can't. Call it before taking one.
+    pub fn watch_with(&self, watchdog: Watchdog) {
+        self.held().watchdog = Some(watchdog);
     }
 
     /// Looks for a controller to take, without taking it. If there isn't one, there's nothing left
@@ -99,10 +135,13 @@ impl<D: Device> Controller<D> {
     /// `NotFound` if there isn't one.
     pub fn take(&self) -> io::Result<Usb<D>> {
         // Looking can take a while, and closing mustn't wait for it.
-        let device = {
+        let (id, device) = {
             let mut finder = self.finder();
             match finder.choose()?.cloned() {
-                Some(id) => finder.ports.open(&id)?,
+                Some(id) => {
+                    let device = finder.ports.open(&id)?;
+                    (id, device)
+                }
                 None => {
                     self.forget();
                     let problem = format!("no controller found. {CONNECT_IT}");
@@ -115,16 +154,44 @@ impl<D: Device> Controller<D> {
         if held.closed {
             return Err(io::Error::other("the app is closing"));
         }
+        if held.paused {
+            return Err(io::Error::other(
+                "the PC is going to sleep or shutting down",
+            ));
+        }
         // The last one is only still here if it couldn't be released, and it may be another
         // controller. If it's been unplugged this fails again, which mustn't stop the new one.
         let _ = Self::release(&mut held);
-        held.usb = Some(usb.clone());
+        held.hold(&id, usb.clone());
         Ok(usb)
     }
 
     /// Releases the controller if the app has it. Nothing more is written until it's taken again.
     pub fn let_go(&self) -> io::Result<()> {
         Self::release(&mut self.held())
+    }
+
+    /// Lets go until `resume`, whatever any other thread does in between. If it fails, it can be
+    /// called again.
+    pub fn pause(&self) -> io::Result<()> {
+        let mut held = self.held();
+        if !held.paused {
+            held.paused = true;
+            held.pauses += 1;
+        }
+        Self::release(&mut held)
+    }
+
+    /// Lets the controller be taken again after a pause.
+    pub fn resume(&self) {
+        self.held().paused = false;
+    }
+
+    /// How many pauses there have been, or `None` during one. If the number has changed, whatever
+    /// was taken before has been released, even if the pause was too short to notice.
+    pub fn pauses(&self) -> Option<u32> {
+        let held = self.held();
+        (!held.paused).then_some(held.pauses)
     }
 
     /// Lets go for good, whatever any other thread does afterwards. If it fails, it can be called
@@ -137,13 +204,13 @@ impl<D: Device> Controller<D> {
 
     /// With no controller connected, there's nothing left to release.
     fn forget(&self) {
-        self.held().usb = None;
+        self.held().forget();
     }
 
     fn release(held: &mut Held<D>) -> io::Result<()> {
         if let Some(usb) = &held.usb {
             usb.release()?;
-            held.usb = None;
+            held.forget();
         }
         Ok(())
     }
@@ -158,9 +225,29 @@ impl<D: Device> Controller<D> {
     }
 }
 
+/// Tries a few times, because a write can fail when the controller is still there.
+pub(crate) fn try_to_release(mut release: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let mut result = release();
+    for _ in 1..RELEASE_TRIES {
+        if result.is_ok() {
+            break;
+        }
+        thread::sleep(RELEASE_EVERY);
+        result = release();
+    }
+    result
+}
+
 /// What to tell the player when the controller couldn't be released.
 pub(crate) fn not_released(error: &io::Error) -> String {
     format!("Couldn't release the controller, so unplug it if a trigger stays stiff: {error}")
+}
+
+/// Pauses the controller, trying a few times. If that fails, the log says so.
+pub fn pause_or_log<D: Device>(controller: &Controller<D>, log: &Log) {
+    if let Err(error) = try_to_release(|| controller.pause()) {
+        log.write_and_print(&not_released(&error));
+    }
 }
 
 /// Closes the controller when it's dropped, which most panics do too.
@@ -179,15 +266,7 @@ impl<D: Device> CloseOnDrop<D> {
     }
 
     pub fn close(&self) {
-        let mut result = self.controller.close();
-        for _ in 1..CLOSE_TRIES {
-            if result.is_ok() {
-                return;
-            }
-            thread::sleep(CLOSE_EVERY);
-            result = self.controller.close();
-        }
-        if let Err(error) = result {
+        if let Err(error) = try_to_release(|| self.controller.close()) {
             self.log.write_and_print(&not_released(&error));
         }
     }

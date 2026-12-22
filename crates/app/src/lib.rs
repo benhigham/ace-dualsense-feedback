@@ -17,9 +17,12 @@ mod telemetry;
 pub mod test_controller;
 pub mod tray;
 pub mod usb;
+pub mod watchdog;
 pub mod window;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(windows)]
-pub use windows::{before_terminal_ends_app, print_in_terminal, show_message};
+pub use windows::{
+    PcChange, before_terminal_ends_app, on_pc_change, print_in_terminal, show_message,
+};

@@ -3,7 +3,7 @@
 use std::env;
 use std::fs;
 use std::io::Write;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -12,11 +12,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use feedback_core::usb::{RELEASE, Report};
-use windows_sys::Win32::Foundation::{FILETIME, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DETACHED_PROCESS, GetProcessTimes, PROCESS_INFORMATION, STARTUPINFOW,
-    TerminateProcess, WaitForSingleObject,
+    CreateProcessW, DETACHED_PROCESS, GetProcessTimes, OpenProcess, PROCESS_INFORMATION,
+    PROCESS_SYNCHRONIZE, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    ENDSESSION_LOGOFF, FindWindowExW, GetWindowThreadProcessId, PBT_APMRESUMEAUTOMATIC,
+    PBT_APMSUSPEND, SMTO_NORMAL, SendMessageTimeoutW, WM_ENDSESSION, WM_POWERBROADCAST,
+    WM_QUERYENDSESSION,
 };
 
 use crate::fake_ace::FakeAce;
@@ -51,17 +59,30 @@ fn connect(app_data: &Path) -> PathBuf {
     file
 }
 
+/// Every report the controller has got.
+fn reports(controller: &Path) -> Vec<Report> {
+    fs::read(controller).unwrap().as_chunks().0.to_vec()
+}
+
 /// Waits until the last report the controller got is like this, and returns all of them.
 fn wait_for_last(controller: &Path, what: &str, wanted: impl Fn(&Report) -> bool) -> Vec<Report> {
+    wait_for_last_within(Duration::from_secs(5), controller, what, wanted)
+}
+
+fn wait_for_last_within(
+    time: Duration,
+    controller: &Path,
+    what: &str,
+    wanted: impl Fn(&Report) -> bool,
+) -> Vec<Report> {
     let started = Instant::now();
     loop {
-        let bytes = fs::read(controller).unwrap();
-        let reports = bytes.as_chunks().0;
+        let reports = reports(controller);
         if reports.last().is_some_and(&wanted) {
-            return reports.to_vec();
+            return reports;
         }
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < time,
             "never {what}, only {:02X?}",
             reports.last()
         );
@@ -373,8 +394,10 @@ fn quitting_mid_drive_releases_the_controller() {
     ace.load();
     ace.drive();
     wait_for_last(&controller, "resisting", has_resistance);
+    let watchdog = RunningWatchdog::of(&process);
     writeln!(process.stdin.take().unwrap()).unwrap();
     assert!(wait_for_end(process).status.success());
+    assert!(watchdog.ends_within(Duration::from_secs(1)), "still there");
     wait_for_last(&controller, "released", |report| *report == RELEASE);
 }
 
@@ -401,6 +424,222 @@ fn a_panic_mid_drive_releases_the_controller() {
         has_resistance(&reports[reports.len() - 2]),
         "it was already loose"
     );
+}
+
+/// The app's watchdog. It's the only other program that has the app's name and is still running,
+/// because only one of these tests runs at a time.
+struct RunningWatchdog(OwnedHandle);
+
+impl RunningWatchdog {
+    fn of(app: &Child) -> Self {
+        // SAFETY: it takes no pointers.
+        let list = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        assert_ne!(list, INVALID_HANDLE_VALUE);
+        // SAFETY: the handle was opened just above, and nothing else owns it.
+        let list = unsafe { OwnedHandle::from_raw_handle(list) };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the list is open, and the entry is writable and gives its own size.
+        let mut more = unsafe { Process32FirstW(list.as_raw_handle(), &mut entry) };
+        while more != 0 {
+            let name = String::from_utf16_lossy(&entry.szExeFile);
+            if name.starts_with("ace-dualsense-feedback.exe\0") && entry.th32ProcessID != app.id() {
+                // SAFETY: it takes no pointers.
+                let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, entry.th32ProcessID) };
+                // It's null if the last test's watchdog has only just ended.
+                if !process.is_null() {
+                    // SAFETY: the handle was opened just above, and nothing else owns it.
+                    let found = Self(unsafe { OwnedHandle::from_raw_handle(process) });
+                    if !found.ends_within(Duration::ZERO) {
+                        return found;
+                    }
+                }
+            }
+            // SAFETY: as for the first entry.
+            more = unsafe { Process32NextW(list.as_raw_handle(), &mut entry) };
+        }
+        panic!("there's no watchdog");
+    }
+
+    fn ends_within(&self, time: Duration) -> bool {
+        // SAFETY: the handle is open for as long as `self` is.
+        let wait = unsafe { WaitForSingleObject(self.0.as_raw_handle(), time.as_millis() as u32) };
+        wait == WAIT_OBJECT_0
+    }
+}
+
+#[test]
+fn killing_the_app_mid_drive_releases_the_controller() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-kill-drive");
+    let controller = connect(&app_data);
+    let mut exe = Exe::start(&app_data);
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    exe.lines.wait_for("Driving");
+    wait_for_last(&controller, "resisting", has_resistance);
+    // It's written just after it's printed.
+    thread::sleep(Duration::from_millis(500));
+    let log = read_log(&app_data);
+    let watchdog = RunningWatchdog::of(&exe.process);
+
+    exe.process.kill().unwrap();
+    let is_release = |report: &Report| *report == RELEASE;
+    wait_for_last_within(Duration::from_secs(1), &controller, "released", is_release);
+    assert!(watchdog.ends_within(Duration::from_secs(1)), "still there");
+    let releases = reports(&controller).into_iter().filter(is_release);
+    assert_eq!(releases.count(), 1);
+    assert_eq!(read_log(&app_data), log, "the watchdog changed the log");
+}
+
+/// As Task Manager does, if the player ends the app there.
+#[test]
+fn killing_the_app_and_everything_it_started_releases_the_controller() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-kill-tree");
+    let controller = connect(&app_data);
+    let exe = Exe::start(&app_data);
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_for_last(&controller, "resisting", has_resistance);
+    let killed = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &exe.process.id().to_string()])
+        .output()
+        .unwrap();
+    assert!(killed.status.success(), "{killed:?}");
+    let is_release = |report: &Report| *report == RELEASE;
+    wait_for_last_within(Duration::from_secs(1), &controller, "released", is_release);
+}
+
+#[test]
+fn killing_the_app_after_ace_has_closed_writes_nothing() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-kill-after");
+    let controller = connect(&app_data);
+    let mut exe = Exe::start(&app_data);
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_for_last(&controller, "resisting", has_resistance);
+    ace.quit();
+    let written = wait_for_last(&controller, "released", |report| *report == RELEASE);
+    thread::sleep(Duration::from_millis(500));
+
+    let watchdog = RunningWatchdog::of(&exe.process);
+    exe.process.kill().unwrap();
+    assert!(watchdog.ends_within(Duration::from_secs(1)), "still there");
+    assert_eq!(reports(&controller), written);
+}
+
+#[test]
+fn runs_and_logs_why_if_the_watchdog_cannot_start() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-no-watchdog");
+    let controller = connect(&app_data);
+    let mut process = app(&app_data, "none")
+        .env("ACE_FEEDBACK_TEST_WATCHDOG", "no-such-program.exe")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let lines = Lines::from(process.stdout.take().unwrap());
+    let _exe = Exe { process, lines };
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_for_last(&controller, "resisting", has_resistance);
+    let log = read_log(&app_data);
+    assert!(log.contains("\nThe watchdog can't start"), "{log}");
+}
+
+/// Sends the app a message as Windows would, and waits for its answer.
+fn send_from_windows(app: &Child, message: u32, what: u32, more: isize) -> isize {
+    let class: Vec<u16> = "ACE DualSense Feedback power\0".encode_utf16().collect();
+    let mut window = ptr::null_mut();
+    loop {
+        // SAFETY: the class is null-terminated and outlives the call, and the rest can be null.
+        window = unsafe { FindWindowExW(ptr::null_mut(), window, class.as_ptr(), ptr::null()) };
+        assert!(!window.is_null(), "nothing listens for Windows' messages");
+        let mut owner = 0;
+        // SAFETY: the owner is writable.
+        unsafe { GetWindowThreadProcessId(window, &mut owner) };
+        if owner == app.id() {
+            break;
+        }
+    }
+    let mut answer = 0;
+    // SAFETY: the answer is writable, and none of the messages here has a pointer in it.
+    let answered = unsafe {
+        SendMessageTimeoutW(
+            window,
+            message,
+            what as usize,
+            more,
+            SMTO_NORMAL,
+            5000,
+            &mut answer,
+        )
+    };
+    assert_ne!(answered, 0, "never answered");
+    answer as isize
+}
+
+#[test]
+fn sleeping_and_signing_out_release_the_controller_until_they_are_over() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-sleep");
+    let controller = connect(&app_data);
+    let mut exe = Exe::start(&app_data);
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    wait_for_last(&controller, "resisting", has_resistance);
+
+    let signing_out = ENDSESSION_LOGOFF as isize;
+    let sleep = (WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
+    let wake = (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
+    let ask = |why| (WM_QUERYENDSESSION, 0, why);
+    let cancel = |why| (WM_ENDSESSION, 0, why);
+    // How long it lasts, because the app can be stopped before it has done anything else.
+    for (start, end, lasts) in [
+        (sleep, wake, 700),
+        (sleep, wake, 0),
+        (ask(0), cancel(0), 700),
+        (ask(signing_out), cancel(signing_out), 700),
+    ] {
+        let send = |(message, what, more)| send_from_windows(&exe.process, message, what, more);
+        assert_eq!(send(start), 1);
+        let written = reports(&controller);
+        assert_eq!(written.last(), Some(&RELEASE), "answered first: {start:?}");
+        thread::sleep(Duration::from_millis(lasts));
+        assert_eq!(reports(&controller), written, "written during {start:?}");
+        send(end);
+        wait_for_last(&controller, "resisting again", has_resistance);
+        let again = &reports(&controller)[written.len()..];
+        assert!(is_loose(&again[0]), "it should ease in");
+    }
+
+    // Windows can end the app at any time after this.
+    for why in [0, signing_out] {
+        send_from_windows(&exe.process, WM_ENDSESSION, 1, why);
+        assert_eq!(reports(&controller).last(), Some(&RELEASE));
+    }
+    let written = reports(&controller);
+    let watchdog = RunningWatchdog::of(&exe.process);
+    exe.process.kill().unwrap();
+    assert!(watchdog.ends_within(Duration::from_secs(1)), "still there");
+    assert_eq!(reports(&controller), written, "written by the watchdog");
+    let log = read_log(&app_data);
+    assert!(!log.contains("Controller not found"), "{log}");
 }
 
 /// Windows opens a terminal for any program that isn't.

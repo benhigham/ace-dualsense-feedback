@@ -1,6 +1,6 @@
 //! The calls to Windows that the app needs, wrapped so that they're safe to use.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io;
@@ -15,9 +15,13 @@ use std::sync::atomic::{
     Ordering::{Acquire, Relaxed},
     fence,
 };
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{HWND, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{
+    HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, WAIT_TIMEOUT, WPARAM,
+};
 use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
 use windows_sys::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
@@ -26,10 +30,12 @@ use windows_sys::Win32::System::Console::{
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{
     FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
     OpenFileMappingW, UnmapViewOfFile, VirtualQuery,
 };
+use windows_sys::Win32::System::Power::RegisterSuspendResumeNotification;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
@@ -37,8 +43,10 @@ use windows_sys::Win32::System::Threading::{
     SetProcessInformation, SetThreadPriority, THREAD_PRIORITY_HIGHEST, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EndMenu, GetMessageW, KillTimer, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MSG,
-    MessageBoxW, PostQuitMessage, SetTimer, TranslateMessage,
+    CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, EndMenu,
+    GetMessageW, KillTimer, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MSG, MessageBoxW,
+    PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, PostQuitMessage, RegisterClassW, SetTimer,
+    TranslateMessage, WM_CLOSE, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WNDCLASSW,
 };
 use windows_sys::core::BOOL;
 
@@ -190,6 +198,129 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
             PostQuitMessage(0);
         }
     }
+}
+
+/// Whether Windows is about to stop the app from running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PcChange {
+    /// It's about to sleep, shut down or sign the player out.
+    Stopping,
+    /// It has woken, or it isn't shutting down after all.
+    CarryingOn,
+}
+
+thread_local! {
+    /// What `pc_message` calls on this thread, because Windows can't carry it.
+    static ON_PC_CHANGE: OnceCell<Box<dyn Fn(PcChange)>> = const { OnceCell::new() };
+}
+
+/// Calls `act` on another thread before Windows stops the app, and after it carries on. Windows
+/// waits for it, but only about 2 seconds before sleep and 5 before shutting down. It can be called
+/// several times for the same thing. Only the first call of this in the app works.
+///
+/// It makes a hidden window for this, because the app's own can be missing, and Windows only sends
+/// these messages to real windows.
+pub fn on_pc_change(act: impl Fn(PcChange) + Send + 'static) -> io::Result<()> {
+    let (sender, started) = mpsc::channel();
+    thread::spawn(move || {
+        ON_PC_CHANGE.with(|on_change| {
+            let _ = on_change.set(Box::new(act));
+        });
+        let window = open_hidden_window();
+        let opened = window.is_ok();
+        let _ = sender.send(window);
+        if opened {
+            handle_all_messages();
+        }
+    });
+    started.recv().map_err(io::Error::other)?
+}
+
+/// Opens it on this thread, which has to handle its messages from then on.
+fn open_hidden_window() -> io::Result<()> {
+    let class_name = to_wide("ACE DualSense Feedback power");
+    // SAFETY: a null name means this program, and nothing else is passed.
+    let program = unsafe { GetModuleHandleW(ptr::null()) };
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(pc_message),
+        hInstance: program,
+        lpszClassName: class_name.as_ptr(),
+        ..Default::default()
+    };
+    // SAFETY: the class name is null-terminated and outlives both calls, `pc_message` matches what
+    // Windows calls and lasts as long as the app, and the other pointers are allowed to be null.
+    let window = unsafe {
+        if RegisterClassW(&class) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            program,
+            ptr::null(),
+        )
+    };
+    if window.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // PCs with Modern Standby only tell windows that ask. If it fails, the others still do.
+    // SAFETY: the window was opened just above, and is never closed.
+    unsafe { RegisterSuspendResumeNotification(window, DEVICE_NOTIFY_WINDOW_HANDLE) };
+    Ok(())
+}
+
+/// Handles messages for as long as the app runs.
+fn handle_all_messages() {
+    let mut message = MSG::default();
+    // SAFETY: the message is writable, and it's only handled once it has been filled in.
+    unsafe {
+        while GetMessageW(&mut message, ptr::null_mut(), 0, 0) > 0 {
+            DispatchMessageW(&message);
+        }
+    }
+}
+
+unsafe extern "system" fn pc_message(
+    window: HWND,
+    message: u32,
+    what: WPARAM,
+    more: LPARAM,
+) -> LRESULT {
+    let tell = |pc| {
+        ON_PC_CHANGE.with(|on_change| {
+            if let Some(act) = on_change.get() {
+                act(pc);
+            }
+        });
+    };
+    match (message, what as u32) {
+        (WM_POWERBROADCAST, PBT_APMSUSPEND) => tell(PcChange::Stopping),
+        // Windows always sends this one when it wakes, whatever woke it.
+        (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC) => tell(PcChange::CarryingOn),
+        // It asks first, and then says whether it's really going to.
+        (WM_QUERYENDSESSION, _) => tell(PcChange::Stopping),
+        (WM_ENDSESSION, really) => {
+            tell(match really {
+                0 => PcChange::CarryingOn,
+                _ => PcChange::Stopping,
+            });
+            return 0;
+        }
+        // Something that closes every window mustn't stop the app from getting these.
+        (WM_CLOSE, _) => return 0,
+        // SAFETY: these are exactly what Windows sent.
+        _ => return unsafe { DefWindowProcW(window, message, what, more) },
+    }
+    // Yes, go ahead.
+    1
 }
 
 /// Another program that was running when it was found.
