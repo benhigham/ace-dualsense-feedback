@@ -22,7 +22,6 @@ use std::time::Duration;
 #[cfg(windows)]
 use std::time::SystemTime;
 
-use ace_dualsense_feedback::app_settings::{self, AppSettings, LatestSettings};
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::connection::Connection;
 #[cfg(windows)]
@@ -35,6 +34,7 @@ use ace_dualsense_feedback::live;
 use ace_dualsense_feedback::log;
 use ace_dualsense_feedback::log::Log;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
+use ace_dualsense_feedback::player_settings::{self, LatestSettings, PlayerSettings};
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::recording::Recording;
 use ace_dualsense_feedback::status::AppStatus;
@@ -332,13 +332,13 @@ struct Follower<T> {
     thread: JoinHandle<T>,
     statuses: Receiver<AppStatus>,
     recorder: Recorder,
-    settings: AppSettings,
+    settings: PlayerSettings,
 }
 
 impl<T: Send + 'static> Follower<T> {
     fn start(follow: impl FnOnce(Watcher) -> T + Send + 'static) -> Self {
-        let folder = app_settings::folder();
-        let settings = AppSettings::load(&folder);
+        let folder = player_settings::folder();
+        let settings = PlayerSettings::load(&folder);
         let recorder = Recorder::new(folder);
         let (sender, statuses) = mpsc::channel();
         let watcher = Watcher {
@@ -416,7 +416,7 @@ fn run_live() -> ExitCode {
         Ok(only_copy) => Arc::new(only_copy),
         Err(ending) => return ending,
     };
-    let log = Log::start(&app_settings::folder(), SystemTime::now());
+    let log = Log::start(&player_settings::folder(), SystemTime::now());
     let controller = controller(&log);
     if let Err(error) = close_on_ctrl_c(&controller, &log) {
         log.write_and_print(&format!("Ctrl+C won't release the controller: {error}"));

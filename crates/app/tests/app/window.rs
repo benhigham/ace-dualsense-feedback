@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ace_dualsense_feedback::app_settings::{AppSettings, LatestSettings};
+use ace_dualsense_feedback::player_settings::{LatestSettings, PlayerSettings};
 use ace_dualsense_feedback::presets::BuiltIn;
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::status::AppStatus;
@@ -44,7 +44,7 @@ impl Window {
     /// Opens the window as the app would with its files in this folder.
     fn open_in(folder: &Path, scale: f32) -> Self {
         let recorder = Recorder::new(folder.to_owned());
-        let settings = AppSettings::load(folder);
+        let settings = PlayerSettings::load(folder);
         let latest = settings.latest();
         let (statuses, receiver) = mpsc::channel();
         let mut remote = None;
@@ -916,8 +916,9 @@ fn gains_stay_the_same_when_the_preset_changes_and_the_app_reopens() {
 }
 
 #[test]
-fn a_typed_gain_is_limited_and_only_used_once_it_is_finished() {
-    let mut window = Window::open_in(&empty_folder("window-typed"), 1.0);
+fn a_typed_gain_is_limited_and_used_without_having_to_press_enter() {
+    let folder = empty_folder("window-typed");
+    let mut window = Window::open_in(&folder, 1.0);
     for (text, expected) in [
         ("80", 80),
         ("120%", 120),
@@ -929,9 +930,14 @@ fn a_typed_gain_is_limited_and_only_used_once_it_is_finished() {
         ("NaN", 50),
         ("", 50),
     ] {
-        let before = window.settings();
         window.type_gain(BRAKE, text);
-        assert_eq!(window.settings(), before, "while typing {text:?}");
+        // The player may go back to ACE, or close the window, without leaving the number.
+        assert_eq!(
+            window.settings().gains.brake_resistance,
+            expected,
+            "{text:?}"
+        );
+        assert_eq!(saved(&folder, "/gains/brakeResistance"), expected);
         window.press_enter();
         window.release_enter();
         assert_eq!(
@@ -966,6 +972,16 @@ fn a_dragged_gain_is_used_at_once_and_saved_when_it_is_let_go() {
 fn the_preset_and_the_gains_work_from_the_keyboard() {
     let mut window = Window::open_in(&empty_folder("window-feel-keyboard"), 1.0);
     window.tab_back_to(PRESET);
+    window.press_enter();
+    window.release_enter();
+    window.harness.key_press(Key::Tab);
+    window.harness.run();
+    window.harness.key_press(Key::Escape);
+    window.harness.run();
+    let is_open = window.harness.query_by_label("Light").is_some();
+    assert!(!is_open, "Escape didn't close the list");
+    assert_eq!(window.focused().as_deref(), Some(PRESET), "after Escape");
+
     window.press_enter();
     window.release_enter();
     for preset in ["Balanced", "Light"] {

@@ -76,6 +76,17 @@ impl Resistance {
         force.min(1.0)
     }
 
+    /// The same curve with no force past 100, for taking a share of what the trigger really gives.
+    /// It gets to 100 a little later than the curve that a gain took past it.
+    pub(crate) fn capped(self) -> Self {
+        Self {
+            initial: self.initial.min(100),
+            at_wall: self.at_wall.min(100),
+            end: self.end.min(100),
+            wall: self.wall,
+        }
+    }
+
     /// The same curve with a share of its force, which can be more than 1. The wall stays where it
     /// is.
     pub(crate) fn scaled(self, share: f32) -> Self {

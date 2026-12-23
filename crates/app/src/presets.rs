@@ -72,9 +72,10 @@ const LIMITER_STYLES: [(&str, LimiterStyle); 2] = [
 
 /// Reads a preset file, which may come from another version of the app or have been edited by hand.
 /// Numbers out of range are limited, and unknown settings are skipped. Any that are missing or make
-/// no sense come from Balanced. It only fails if the file isn't JSON.
+/// no sense come from Balanced. It only fails if the file isn't JSON with named values.
 pub fn read(json: &[u8]) -> serde_json::Result<Preset> {
     let file = fields::parse(json)?;
+    // Nothing needs to say so until players can import presets.
     let lost = Cell::new(false);
     let file = Fields::new(&file, &lost);
     let balanced = Preset::default();

@@ -60,11 +60,11 @@ impl Default for Settings {
 /// default changes nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gains {
-    /// Scales the brake trigger's held curve, but not the forces that events push back with.
+    /// Scales the brake trigger's held curve, but not the forces of its effects.
     pub brake_resistance: u8,
     /// The same for the throttle trigger.
     pub throttle_resistance: u8,
-    /// Scales how far every event takes a trigger from its resistance.
+    /// Scales the force, depth or amplitude of every effect on a trigger.
     pub trigger_effects: u8,
 }
 

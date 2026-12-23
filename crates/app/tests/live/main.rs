@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use ace_dualsense_feedback::app_settings::LatestSettings;
 use ace_dualsense_feedback::controller::Controller;
 use ace_dualsense_feedback::live::{self, DriveTiming};
+use ace_dualsense_feedback::player_settings::LatestSettings;
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
 use feedback_core::State::{self, Driving, Idle, Resuming};

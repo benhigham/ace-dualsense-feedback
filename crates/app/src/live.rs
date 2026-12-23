@@ -18,9 +18,9 @@ use feedback_core::{
     Capabilities, ControllerFrame, Core, Pages, Settings, State, TriggerPositions,
 };
 
-use crate::app_settings::LatestSettings;
 use crate::connection::Connection;
 use crate::controller::{Controller, not_released};
+use crate::player_settings::LatestSettings;
 use crate::recorder::{Recorder, Tap};
 use crate::status::AppStatus;
 use crate::telemetry::{Latest, STEP};

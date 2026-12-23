@@ -81,7 +81,7 @@ impl FeltEvent {
     /// The amplitude, from 0 to 8, of a vibration that has this one at full strength, as a
     /// percentage. At 0, the event is too weak to be felt. The gain is a share.
     pub(crate) fn amplitude(&self, full: u8, gain: f32) -> u8 {
-        amplitude_at(self.level * gain, full)
+        amplitude_at(self.level, full, gain)
     }
 
     /// How far it is into its current beat. The first one starts when it's first felt.
@@ -133,7 +133,8 @@ pub(crate) struct EffectNow {
 impl EffectNow {
     /// What a trigger at `position` does with whichever of its effects is felt the most, given what
     /// it would do without any. In a tie the last one wins, so put the one that matters most last.
-    /// The gain is a share, and scales how far the effect takes the trigger from that.
+    /// The gain is a share, and scales what the effect does but not what the trigger does without
+    /// it.
     pub(crate) fn strongest(
         effects: &[Self],
         gain: f32,
@@ -147,31 +148,29 @@ impl EffectNow {
 
     /// What a trigger at `position` does, given what it would do without the event.
     fn trigger(&self, gain: f32, without: Trigger, position: f32) -> Trigger {
-        // More than 1 if the gain is above 100%, so everything here has to be capped.
-        let strength = self.level * gain;
-        if strength == 0.0 {
+        if self.level == 0.0 || gain == 0.0 {
             return without;
         }
         let resistance = without.force_at(position);
-        let force = |force: f32| Trigger::Force((force.min(1.0) * 255.0).round() as u8);
+        let force = |force: f32| Trigger::Force((force * 255.0).round() as u8);
         // The share of the resistance that's left when up to `depth` of it goes.
-        let left_without = |depth| (1.0 - share(depth) * strength).max(0.0);
+        let left_without = |depth| 1.0 - scaled(depth, gain) * self.level;
         match self.doing {
             Doing::Nothing => without,
             Doing::PushingBack { force: full } => {
-                force(resistance + (share(full) - resistance).max(0.0) * strength)
+                force(resistance + (scaled(full, gain) - resistance).max(0.0) * self.level)
             }
             Doing::LettingGo { depth } => force(resistance * left_without(depth)),
             Doing::WeakeningCurve { depth } => match without {
                 Trigger::Resistance(curve) => {
-                    Trigger::Resistance(curve.scaled(left_without(depth)))
+                    Trigger::Resistance(curve.capped().scaled(left_without(depth)))
                 }
                 other => other,
             },
             Doing::Vibrating {
                 amplitude,
                 frequency,
-            } => match amplitude_at(strength, amplitude) {
+            } => match amplitude_at(self.level, amplitude, gain) {
                 // It would make the trigger go loose without being felt.
                 0 => without,
                 amplitude => Trigger::Vibration {
@@ -184,8 +183,13 @@ impl EffectNow {
 }
 
 /// The nearest amplitude that the controller has, from 0 to 8.
-fn amplitude_at(strength: f32, full: u8) -> u8 {
-    (share(full) * strength * 8.0).round().min(8.0) as u8
+fn amplitude_at(level: f32, full: u8, gain: f32) -> u8 {
+    (scaled(full, gain) * level * 8.0).round() as u8
+}
+
+/// A percentage with a gain, as a share of the most there is.
+fn scaled(percent: u8, gain: f32) -> f32 {
+    (share(percent) * gain).min(1.0)
 }
 
 pub(crate) fn share(percent: u8) -> f32 {

@@ -40,9 +40,9 @@ impl<'a> Fields<'a> {
 
     /// The nearest whole number in the range.
     pub fn number(&self, name: &str, range: RangeInclusive<u8>, otherwise: u8) -> u8 {
-        let [start, end] = [*range.start(), *range.end()].map(f64::from);
-        self.get(name, Value::as_f64)
-            .map_or(otherwise, |number| number.clamp(start, end).round() as u8)
+        let (start, end) = range.into_inner();
+        self.nearest(name, start, end)
+            .map_or(otherwise, |number| number as u8)
     }
 
     pub fn milliseconds(
@@ -51,10 +51,14 @@ impl<'a> Fields<'a> {
         range: RangeInclusive<u16>,
         otherwise: Duration,
     ) -> Duration {
-        let [start, end] = [*range.start(), *range.end()].map(f64::from);
-        self.get(name, Value::as_f64).map_or(otherwise, |number| {
-            Duration::from_millis(number.clamp(start, end).round() as u64)
-        })
+        let (start, end) = range.into_inner();
+        self.nearest(name, start, end)
+            .map_or(otherwise, |number| Duration::from_millis(number as u64))
+    }
+
+    fn nearest(&self, name: &str, start: impl Into<f64>, end: impl Into<f64>) -> Option<f64> {
+        let number = self.get(name, Value::as_f64)?;
+        Some(number.clamp(start.into(), end.into()).round())
     }
 
     /// One of these, by its name in the file.

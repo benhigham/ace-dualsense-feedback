@@ -13,9 +13,9 @@ mod window;
 
 use std::path::Path;
 
-use ace_dualsense_feedback::app_settings::LatestSettings;
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
+use ace_dualsense_feedback::player_settings::LatestSettings;
 use ace_dualsense_feedback::recording::Recording;
 use feedback_core::{State, Status};
 

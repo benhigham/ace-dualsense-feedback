@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use feedback_core::{Core, Settings, Status};
 
-use crate::app_settings::LatestSettings;
 use crate::connection::Connection;
+use crate::player_settings::LatestSettings;
 use crate::recorder::Recorder;
 use crate::recording::Recording;
 use crate::telemetry::{Latest, STEP};

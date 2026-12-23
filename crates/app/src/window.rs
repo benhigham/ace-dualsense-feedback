@@ -17,9 +17,9 @@ use eframe::egui::{
 };
 use feedback_core::Gains;
 
-use crate::app_settings::AppSettings;
 use crate::log::Log;
 use crate::message::{AMBER, BACKGROUND, BLUE, Message, TITLE};
+use crate::player_settings::PlayerSettings;
 use crate::presets::BuiltIn;
 use crate::recorder::Recorder;
 use crate::status::AppStatus;
@@ -54,7 +54,7 @@ pub enum Closed {
 pub fn run(
     statuses: Receiver<AppStatus>,
     recorder: Recorder,
-    settings: AppSettings,
+    settings: PlayerSettings,
     log: Log,
     on_open: impl FnOnce(Remote),
 ) -> eframe::Result<Closed> {
@@ -93,7 +93,7 @@ pub fn run(
 /// Where the window finds the latest status, and what else it needs to know.
 struct Shared {
     /// The tray can change these too.
-    settings: AppSettings,
+    settings: PlayerSettings,
     status: AppStatus,
     ended: bool,
     tray_icon: TrayIconState,
@@ -107,7 +107,7 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(settings: AppSettings) -> Arc<Mutex<Self>> {
+    fn new(settings: PlayerSettings) -> Arc<Mutex<Self>> {
         Arc::new(Mutex::new(Self {
             settings,
             status: AppStatus::default(),
@@ -247,7 +247,7 @@ impl StatusWindow {
         ctx: &Context,
         statuses: Receiver<AppStatus>,
         recorder: Recorder,
-        settings: AppSettings,
+        settings: PlayerSettings,
     ) -> Self {
         Self::with_shared(ctx, statuses, recorder, Shared::new(settings))
     }
@@ -330,22 +330,22 @@ impl StatusWindow {
 
     fn show_preset(&self, ui: &mut Ui) {
         let in_use = self.remote.preset();
-        let mut from_keyboard = false;
         show_named(ui, "Preset", ui.spacing().combo_width, |ui, label, _| {
             let picker = ComboBox::from_id_salt("preset").selected_text(in_use.name());
             let picker = picker.show_ui(ui, |ui| {
                 for preset in BuiltIn::ALL {
-                    let option = ui.selectable_label(preset == in_use, preset.name());
-                    if option.clicked() {
+                    if (ui.selectable_label(preset == in_use, preset.name())).clicked() {
                         self.remote.choose_preset(preset);
-                        from_keyboard = option.has_focus();
                         // Only a click with the mouse would close it by itself.
                         ui.close();
                     }
                 }
             });
+            let was_open = picker.inner.is_some();
             let picker = picker.response.labelled_by(label.id);
-            if from_keyboard {
+            let closed = was_open && !ComboBox::is_open(ui.ctx(), picker.id);
+            // The keyboard was on something in the list, which has gone.
+            if closed && !ui.input(|input| input.pointer.any_click()) {
                 picker.request_focus();
             }
             keep_in_view(&picker);
@@ -443,8 +443,8 @@ fn show_heading(ui: &mut Ui, text: &str) -> Response {
     ui.label(RichText::new(text).color(Color32::WHITE).strong())
 }
 
-/// Shows a control after its name. `show` gets the name, and how much room there is. If the player has
-/// zoomed in so far that there's less than `least`, the name has its own line.
+/// Shows a control after its name. `show` gets the name, and how much room there is. If the player
+/// has zoomed in so far that there's less than `least`, the name has its own line.
 fn show_named(ui: &mut Ui, name: &str, least: f32, show: impl FnOnce(&mut Ui, &Response, f32)) {
     let whole_line = ui.available_width();
     let beside_name = whole_line - NAME_WIDTH - ui.spacing().item_spacing.x;
@@ -480,8 +480,6 @@ fn show_gain(ui: &mut Ui, name: &str, gain: &mut u8) {
                 .range(range)
                 .speed(1.0)
                 .suffix("%")
-                // The triggers shouldn't follow a number that's only half typed.
-                .update_while_editing(false)
                 .custom_parser(parse_percent);
             let number = ui.add_sized([NUMBER_WIDTH, ui.spacing().interact_size.y], number);
             keep_in_view(&number.labelled_by(label.id));

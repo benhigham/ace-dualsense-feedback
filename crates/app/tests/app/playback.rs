@@ -3,11 +3,11 @@
 use std::io;
 use std::time::Duration;
 
-use ace_dualsense_feedback::app_settings::AppSettings;
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::connection::Connection;
 use ace_dualsense_feedback::playback::Ending;
 use ace_dualsense_feedback::playback::{Speed, play};
+use ace_dualsense_feedback::player_settings::PlayerSettings;
 use ace_dualsense_feedback::presets::BuiltIn;
 use ace_dualsense_feedback::recording::Recording;
 use feedback_core::State::{self, Driving, Idle, Resuming};
@@ -149,7 +149,7 @@ fn unrecognised_telemetry_stays_idle_until_ace_restarts() {
 
 /// A player who changes their settings while something plays.
 struct Player {
-    settings: AppSettings,
+    settings: PlayerSettings,
     capture: Capture,
 }
 
@@ -177,7 +177,7 @@ impl Connection for Player {
 
 #[test]
 fn a_change_to_the_settings_is_in_the_next_steps_frame() {
-    let settings = AppSettings::load(&empty_folder("playback-settings"));
+    let settings = PlayerSettings::load(&empty_folder("playback-settings"));
     let latest = settings.latest();
     let mut player = Player {
         settings,

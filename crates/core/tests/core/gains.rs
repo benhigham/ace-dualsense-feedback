@@ -81,6 +81,18 @@ fn a_resistance_gain_leaves_the_force_of_a_pulse_alone() {
         let expected = BTreeSet::from([Some(letting_go), Some(204)]);
         assert_eq!(forces, expected, "at {gain}%");
     }
+    // The same goes for a pulse with a gain of its own: 80% of Balanced's 80%, and full force.
+    for (effects, pushing_back) in [(80, 163), (150, 255)] {
+        for gain in [50, 0] {
+            let forces = abs_forces(Gains {
+                brake_resistance: gain,
+                trigger_effects: effects,
+                ..Gains::default()
+            });
+            let highest = forces.last().copied().flatten();
+            assert_eq!(highest, Some(pushing_back), "at {gain}% and {effects}%");
+        }
+    }
 }
 
 #[test]
@@ -96,9 +108,11 @@ fn the_trigger_is_loose_with_a_resistance_gain_of_0() {
 }
 
 #[test]
-fn the_trigger_effects_gain_scales_how_far_a_pulse_goes_from_the_resistance() {
-    // The resistance is 161, letting go takes 129 of it away, and pushing back adds 43.
-    for (gain, letting_go, pushing_back) in [(50, 97, 183), (100, 32, 204), (150, 0, 225)] {
+fn the_trigger_effects_gain_scales_the_force_and_depth_of_a_pulse() {
+    // Both are 80% without a gain. The resistance is 161, so a push of 40% can't be felt.
+    for (gain, letting_go, pushing_back) in
+        [(50, 97, 161), (90, 45, 184), (100, 32, 204), (150, 0, 255)]
+    {
         let forces = abs_forces(Gains {
             trigger_effects: gain,
             ..Gains::default()
@@ -116,7 +130,7 @@ fn start_every_event(ace: &mut Ace) {
     ace.set_rpm(REDLINE);
 }
 
-/// The styles that every event has in common, and the ones some of them have.
+/// Every style that the effects offer.
 const STYLES: [(AidStyle, SlipStyle, LimiterStyle); 4] = [
     (AidStyle::Pulse, SlipStyle::Pulse, LimiterStyle::Pulse),
     (AidStyle::Burst, SlipStyle::Burst, LimiterStyle::Burst),
@@ -199,6 +213,26 @@ fn the_trigger_effects_gain_scales_a_resistance_drop() {
             }
         }
     }
+}
+
+/// The trigger can't give more than all it has, so that's what a drop takes its share of.
+#[test]
+fn a_resistance_drop_is_the_same_with_and_without_the_force_mode_at_any_gain() {
+    let [with, without] = [true, false].map(|force_mode| {
+        let mut ace = driving(|settings| {
+            set_styles(settings, STYLES[3]);
+            settings.force_mode = force_mode;
+            settings.gains.brake_resistance = 150;
+        });
+        ace.positions.brake = 1.0;
+        ace.set_braking(1.0, false);
+        ace.set_slips([-0.55, 0.0, 0.0, 0.0]);
+        ace.run(200);
+        ace.frame.brake_trigger.force_at(1.0)
+    });
+    // Halfway from where wheel lock starts to where it's full.
+    assert!((with - 0.5).abs() < 0.01, "{with}");
+    assert!((without - 0.5).abs() < 0.01, "{without}");
 }
 
 /// As without a gain, a burst counts from when it's strong enough for the lowest amplitude.

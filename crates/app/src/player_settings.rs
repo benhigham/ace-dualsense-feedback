@@ -15,8 +15,8 @@ use crate::fields::{self, Fields};
 use crate::message::TITLE;
 use crate::presets::BuiltIn;
 
-/// Where the player's recordings, settings and log go: `%AppData%\ACE DualSense Feedback` on Windows.
-/// It may not exist yet.
+/// Where the player's recordings, settings and log go, which is
+/// `%AppData%\ACE DualSense Feedback` on Windows. It may not exist yet.
 pub fn folder() -> PathBuf {
     let variable = |name| env::var_os(name).filter(|value| !value.is_empty());
     let base = if cfg!(windows) {
@@ -49,7 +49,7 @@ impl LatestSettings {
 }
 
 /// What the player has chosen, and the file that remembers it.
-pub struct AppSettings {
+pub struct PlayerSettings {
     file: PathBuf,
     values: Values,
     latest: LatestSettings,
@@ -88,8 +88,8 @@ enum Problem {
 }
 
 impl Values {
-    /// Any that the file doesn't have, such as ones from a newer version, are the default. So are
-    /// any that make no sense.
+    /// Any that the file doesn't have, such as when an older version wrote it, are the default. So
+    /// are any that make no sense.
     fn read(file: &Path) -> (Self, Option<Problem>) {
         let json = match fs::read(file) {
             Ok(json) => json,
@@ -146,7 +146,7 @@ impl Values {
 }
 
 /// If a choice can't be saved, it only lasts until the app closes, and `problem` says so.
-impl AppSettings {
+impl PlayerSettings {
     /// Reads the settings from this folder. If they're missing or damaged, they're the ones a new
     /// player gets.
     pub fn load(folder: &Path) -> Self {
