@@ -8,6 +8,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::app_settings::LatestSettings;
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recorder::{NotSaved, Recorder, Tap};
@@ -50,6 +51,7 @@ pub fn record(path: &Path, recorder: &Recorder) {
         recording,
         Speed::Max,
         &mut capture,
+        &LatestSettings::default(),
         Some(recorder),
         |_, _| {},
     )

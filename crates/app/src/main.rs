@@ -22,7 +22,7 @@ use std::time::Duration;
 #[cfg(windows)]
 use std::time::SystemTime;
 
-use ace_dualsense_feedback::app_settings::{self, AppSettings};
+use ace_dualsense_feedback::app_settings::{self, AppSettings, LatestSettings};
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::connection::Connection;
 #[cfg(windows)]
@@ -315,6 +315,8 @@ fn connect(to: To) -> io::Result<(PlaybackConnection, Option<CloseOnDrop<AnyDevi
 struct Watcher {
     statuses: Sender<AppStatus>,
     recorder: Recorder,
+    /// What the player has chosen in the window or the tray.
+    settings: LatestSettings,
 }
 
 impl Watcher {
@@ -342,6 +344,7 @@ impl<T: Send + 'static> Follower<T> {
         let watcher = Watcher {
             statuses: sender,
             recorder: recorder.clone(),
+            settings: settings.latest(),
         };
         Self {
             thread: thread::spawn(move || follow(watcher)),
@@ -572,12 +575,21 @@ fn play_recording(
 ) -> io::Result<()> {
     let mut report = Report::default();
     let recorder = watcher.map(|watcher| &watcher.recorder);
-    let played = play(recording, speed, &mut connection, recorder, |at, status| {
-        report.status(at, status);
-        if let Some(watcher) = watcher {
-            watcher.show(status.into());
-        }
-    })?;
+    // Without a window, it's the same for every developer.
+    let settings = watcher.map_or_else(LatestSettings::default, |watcher| watcher.settings.clone());
+    let played = play(
+        recording,
+        speed,
+        &mut connection,
+        &settings,
+        recorder,
+        |at, status| {
+            report.status(at, status);
+            if let Some(watcher) = watcher {
+                watcher.show(status.into());
+            }
+        },
+    )?;
     let end = seconds(played.lasted);
     match connection {
         PlaybackConnection::Capture(capture) => {
@@ -649,7 +661,7 @@ fn follow_ace(watcher: &Watcher, controller: Controller<AnyDevice>, log: Log) {
         ..Report::default()
     };
     let mut sent = None;
-    live::run(&watcher.recorder, &controller, |step| {
+    live::run(&watcher.recorder, &watcher.settings, &controller, |step| {
         let was = report.state;
         report.status(step.at, step.status.core);
         if sent.replace(step.status) != Some(step.status) {

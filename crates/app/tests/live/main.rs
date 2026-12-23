@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::app_settings::LatestSettings;
 use ace_dualsense_feedback::controller::Controller;
 use ace_dualsense_feedback::live::{self, DriveTiming};
 use ace_dualsense_feedback::recorder::Recorder;
@@ -86,7 +87,7 @@ impl App {
         let thread = thread::spawn({
             let (seen, stop, hold_up) = (seen.clone(), stop.clone(), hold_up.clone());
             move || {
-                live::run(&recorder, &controller, |step| {
+                live::run(&recorder, &LatestSettings::default(), &controller, |step| {
                     let int = |page: &[u8], at: usize| {
                         i32::from_le_bytes(page[at..at + 4].try_into().unwrap())
                     };

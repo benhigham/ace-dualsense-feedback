@@ -4,6 +4,7 @@ mod fake_controller;
 mod log;
 mod made_up;
 mod playback;
+mod presets;
 mod recorder;
 mod recordings;
 mod tray;
@@ -12,6 +13,7 @@ mod window;
 
 use std::path::Path;
 
+use ace_dualsense_feedback::app_settings::LatestSettings;
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
 use ace_dualsense_feedback::recording::Recording;
@@ -23,12 +25,28 @@ fn play_all(path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
 }
 
 /// As for `play_all`, with a connection whose capabilities can be changed.
-fn play_all_into(mut capture: Capture, path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
+fn play_all_into(capture: Capture, path: &Path) -> (Vec<(u128, Status)>, Capture, Ending) {
+    play_all_with(&LatestSettings::default(), capture, path)
+}
+
+/// As for `play_all_into`, with the player's settings.
+fn play_all_with(
+    settings: &LatestSettings,
+    mut capture: Capture,
+    path: &Path,
+) -> (Vec<(u128, Status)>, Capture, Ending) {
     let mut changes = Vec::new();
     let recording = Recording::open(path).unwrap();
-    let played = play(recording, Speed::Max, &mut capture, None, |at, status| {
-        changes.push((at.as_millis(), status));
-    })
+    let played = play(
+        recording,
+        Speed::Max,
+        &mut capture,
+        settings,
+        None,
+        |at, status| {
+            changes.push((at.as_millis(), status));
+        },
+    )
     .unwrap();
     (changes, capture, played.ending)
 }

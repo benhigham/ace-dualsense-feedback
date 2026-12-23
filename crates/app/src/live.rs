@@ -18,6 +18,7 @@ use feedback_core::{
     Capabilities, ControllerFrame, Core, Pages, Settings, State, TriggerPositions,
 };
 
+use crate::app_settings::LatestSettings;
 use crate::connection::Connection;
 use crate::controller::{Controller, not_released};
 use crate::recorder::{Recorder, Tap};
@@ -75,13 +76,15 @@ pub struct DriveTiming {
 }
 
 /// Follows ACE, calling `on_step` after each step of the core until it says to stop. The recorder
-/// gets everything that's read, because steps are too far apart to see every physics frame.
+/// gets everything that's read, because steps are too far apart to see every physics frame. The
+/// player can change the settings meanwhile, and the next step has them.
 ///
 /// The app has the controller for as long as ACE is running, whenever it's connected, except
 /// between `Controller::pause` and `resume`. It may still have it when this returns or panics, so
 /// close it afterwards.
 pub fn run<D: Device + Send + 'static>(
     recorder: &Recorder,
+    latest_settings: &LatestSettings,
     controller: &Controller<D>,
     mut on_step: impl FnMut(&Step) -> ControlFlow<()>,
 ) {
@@ -89,7 +92,7 @@ pub fn run<D: Device + Send + 'static>(
     windows::raise_thread_priority();
     let started = Instant::now();
     let reader = Reader::start(recorder.tap());
-    let settings = Settings::default();
+    let mut settings = Settings::default();
     let mut core = Core::default();
     let mut timer = DriveTimer::default();
     let mut live = LiveController::new(controller);
@@ -101,6 +104,7 @@ pub fn run<D: Device + Send + 'static>(
             core.controller_connected();
         }
         let (positions, capabilities) = live.ready();
+        latest_settings.update(&mut settings);
         let (status, frame) = core.step(at, &pages, positions, capabilities, &settings);
         live.send(at, frame);
         recorder.follow(&status);

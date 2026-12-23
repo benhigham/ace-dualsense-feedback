@@ -5,11 +5,13 @@ pub mod capture;
 pub mod connection;
 pub mod controller;
 pub mod dualsense;
+mod fields;
 #[cfg(windows)]
 pub mod live;
 pub mod log;
 mod message;
 pub mod playback;
+pub mod presets;
 pub mod recorder;
 pub mod recording;
 pub mod status;
