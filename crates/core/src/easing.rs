@@ -28,12 +28,12 @@ impl Easing {
         self.last_step = now;
     }
 
-    /// A trigger with as much of its resistance as has eased in.
-    pub(crate) fn trigger(&self, resistance: Resistance) -> Trigger {
-        if self.eased_in.is_zero() {
-            return Trigger::Off;
+    /// A trigger with as much of its resistance as has eased in, with the player's gain as a share.
+    pub(crate) fn trigger(&self, resistance: Resistance, gain: f32) -> Trigger {
+        let share = self.eased_in.div_duration_f32(EASE) * gain;
+        match share > 0.0 {
+            true => Trigger::Resistance(resistance.scaled(share)),
+            false => Trigger::Off,
         }
-        let share = self.eased_in.div_duration_f32(EASE);
-        Trigger::Resistance(resistance.scaled(share))
     }
 }

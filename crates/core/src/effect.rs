@@ -19,6 +19,8 @@ pub(crate) struct FeltEvent {
     /// How long it has been felt for, which is what the beats follow. It carries on through a gap
     /// that's too short for the effect to fade out.
     felt_for: Duration,
+    /// How long each beat lasts, if it has its own frequency.
+    beat: Option<Duration>,
     last_step: Duration,
 }
 
@@ -65,15 +67,30 @@ impl FeltEvent {
         };
     }
 
-    /// The amplitude, from 0 to 8, of a vibration that has this one at full strength, as a
-    /// percentage. At 0, the event is too weak to be felt.
-    pub(crate) fn amplitude(&self, full: u8) -> u8 {
-        amplitude_at(self.level, full)
+    /// Sets how long each beat lasts. If that changes, the current beat carries on from as far
+    /// through as it was.
+    pub(crate) fn set_beat(&mut self, beat: Duration) {
+        if let Some(last) = self.beat.replace(beat)
+            && last != beat
+        {
+            let through = self.time_into(last).div_duration_f64(last);
+            self.felt_for = beat.mul_f64(through);
+        }
     }
 
-    /// How far it is into its current beat, if a beat lasts this long. The first one starts when
-    /// it's first felt.
-    pub(crate) fn time_into_beat(&self, beat: Duration) -> Duration {
+    /// The amplitude, from 0 to 8, of a vibration that has this one at full strength, as a
+    /// percentage. At 0, the event is too weak to be felt. The gain is a share.
+    pub(crate) fn amplitude(&self, full: u8, gain: f32) -> u8 {
+        amplitude_at(self.level * gain, full)
+    }
+
+    /// How far it is into its current beat. The first one starts when it's first felt.
+    pub(crate) fn time_into_beat(&self) -> Duration {
+        self.beat
+            .map_or(Duration::ZERO, |beat| self.time_into(beat))
+    }
+
+    fn time_into(&self, beat: Duration) -> Duration {
         // Whole nanoseconds, because rounding could move a beat to the next step.
         Duration::from_nanos((self.felt_for.as_nanos() % beat.as_nanos()) as u64)
     }
@@ -116,35 +133,45 @@ pub(crate) struct EffectNow {
 impl EffectNow {
     /// What a trigger at `position` does with whichever of its effects is felt the most, given what
     /// it would do without any. In a tie the last one wins, so put the one that matters most last.
-    pub(crate) fn strongest(effects: &[Self], without: Trigger, position: f32) -> Trigger {
+    /// The gain is a share, and scales how far the effect takes the trigger from that.
+    pub(crate) fn strongest(
+        effects: &[Self],
+        gain: f32,
+        without: Trigger,
+        position: f32,
+    ) -> Trigger {
         (effects.iter())
             .max_by(|a, b| a.level.total_cmp(&b.level))
-            .map_or(without, |effect| effect.trigger(without, position))
+            .map_or(without, |effect| effect.trigger(gain, without, position))
     }
 
     /// What a trigger at `position` does, given what it would do without the event.
-    fn trigger(&self, without: Trigger, position: f32) -> Trigger {
-        if self.level == 0.0 {
+    fn trigger(&self, gain: f32, without: Trigger, position: f32) -> Trigger {
+        // More than 1 if the gain is above 100%, so everything here has to be capped.
+        let strength = self.level * gain;
+        if strength == 0.0 {
             return without;
         }
         let resistance = without.force_at(position);
-        let force = |force: f32| Trigger::Force((force * 255.0).round() as u8);
+        let force = |force: f32| Trigger::Force((force.min(1.0) * 255.0).round() as u8);
+        // The share of the resistance that's left when up to `depth` of it goes.
+        let left_without = |depth| (1.0 - share(depth) * strength).max(0.0);
         match self.doing {
             Doing::Nothing => without,
             Doing::PushingBack { force: full } => {
-                force(resistance + (share(full) - resistance).max(0.0) * self.level)
+                force(resistance + (share(full) - resistance).max(0.0) * strength)
             }
-            Doing::LettingGo { depth } => force(resistance * self.left_without(depth)),
+            Doing::LettingGo { depth } => force(resistance * left_without(depth)),
             Doing::WeakeningCurve { depth } => match without {
                 Trigger::Resistance(curve) => {
-                    Trigger::Resistance(curve.scaled(self.left_without(depth)))
+                    Trigger::Resistance(curve.scaled(left_without(depth)))
                 }
                 other => other,
             },
             Doing::Vibrating {
                 amplitude,
                 frequency,
-            } => match amplitude_at(self.level, amplitude) {
+            } => match amplitude_at(strength, amplitude) {
                 // It would make the trigger go loose without being felt.
                 0 => without,
                 amplitude => Trigger::Vibration {
@@ -154,18 +181,13 @@ impl EffectNow {
             },
         }
     }
-
-    /// The share of the resistance that's left when up to `depth` of it goes.
-    fn left_without(&self, depth: u8) -> f32 {
-        1.0 - share(depth) * self.level
-    }
 }
 
 /// The nearest amplitude that the controller has, from 0 to 8.
-fn amplitude_at(level: f32, full: u8) -> u8 {
-    (share(full) * level * 8.0).round() as u8
+fn amplitude_at(strength: f32, full: u8) -> u8 {
+    (share(full) * strength * 8.0).round().min(8.0) as u8
 }
 
-fn share(percent: u8) -> f32 {
+pub(crate) fn share(percent: u8) -> f32 {
     f32::from(percent) / 100.0
 }

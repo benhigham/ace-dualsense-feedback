@@ -233,7 +233,7 @@ impl Ace {
 
     /// Whatever else a test is about, the resistance should have settled 0.3 s after the state
     /// becomes Idle or stops being Idle, or a controller is connected, so every step checks that
-    /// too. An event can change it.
+    /// too. An event can change it, and so can a gain.
     pub fn step_with(&mut self, physics: Option<&[u8]>, graphics: Option<&[u8]>) -> Status {
         let pages = Pages {
             ace_running: self.running,
@@ -278,15 +278,16 @@ impl Ace {
             let mut settled = match idle {
                 true => ControllerFrame::default(),
                 false => ControllerFrame {
-                    brake_trigger: Trigger::Resistance(self.settings.brake_resistance),
-                    throttle_trigger: Trigger::Resistance(self.settings.throttle_resistance),
+                    brake_trigger: Trigger::Resistance(self.settings.preset.brake_resistance),
+                    throttle_trigger: Trigger::Resistance(self.settings.preset.throttle_resistance),
                     ..ControllerFrame::default()
                 },
             };
-            if self.now <= self.can_pulse_until[BRAKE] {
+            let gains = self.settings.gains;
+            if self.now <= self.can_pulse_until[BRAKE] || gains.brake_resistance != 100 {
                 settled.brake_trigger = frame.brake_trigger;
             }
-            if self.now <= self.can_pulse_until[THROTTLE] {
+            if self.now <= self.can_pulse_until[THROTTLE] || gains.throttle_resistance != 100 {
                 settled.throttle_trigger = frame.throttle_trigger;
             }
             assert_eq!(frame, settled, "at {:?}", self.now);

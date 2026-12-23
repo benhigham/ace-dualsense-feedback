@@ -3,6 +3,7 @@
 mod abs;
 mod ace;
 mod checks;
+mod gains;
 mod limiter;
 mod overlaps;
 mod resistance;

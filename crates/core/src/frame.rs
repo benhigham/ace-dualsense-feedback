@@ -49,7 +49,8 @@ pub struct TriggerPositions {
 }
 
 /// A trigger's resistance along its travel: two straight lines that meet at the wall. Everything is
-/// a percentage, of the trigger's full force or of its travel.
+/// a percentage, of the trigger's full force or of its travel. A gain can take the forces past 100,
+/// and then the trigger gives all it has from where the lines pass that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Resistance {
     /// The force as soon as the trigger is touched.
@@ -67,14 +68,16 @@ impl Resistance {
     pub fn force_at(&self, travel: f32) -> f32 {
         let [initial, at_wall, end, wall] = [self.initial, self.at_wall, self.end, self.wall]
             .map(|percent| f32::from(percent) / 100.0);
-        if travel <= wall {
+        let force = if travel <= wall {
             initial + (at_wall - initial) * travel / wall
         } else {
             at_wall + (end - at_wall) * (travel - wall) / (1.0 - wall)
-        }
+        };
+        force.min(1.0)
     }
 
-    /// The same curve with a share of its force, from 0 to 1. The wall stays where it is.
+    /// The same curve with a share of its force, which can be more than 1. The wall stays where it
+    /// is.
     pub(crate) fn scaled(self, share: f32) -> Self {
         let scale = |force: u8| (f32::from(force) * share).round() as u8;
         Self {
