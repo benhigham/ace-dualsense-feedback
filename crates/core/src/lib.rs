@@ -64,7 +64,8 @@ pub struct Gains {
     pub brake_resistance: u8,
     /// The same for the throttle trigger.
     pub throttle_resistance: u8,
-    /// Scales the force, depth or amplitude of every effect on a trigger.
+    /// Scales the force, depth or amplitude of every effect on a trigger. Below 100%, a pulse's
+    /// force comes down towards the resistance.
     pub trigger_effects: u8,
 }
 

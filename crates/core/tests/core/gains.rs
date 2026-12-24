@@ -81,16 +81,41 @@ fn a_resistance_gain_leaves_the_force_of_a_pulse_alone() {
         let expected = BTreeSet::from([Some(letting_go), Some(204)]);
         assert_eq!(forces, expected, "at {gain}%");
     }
-    // The same goes for a pulse with a gain of its own: 80% of Balanced's 80%, and full force.
-    for (effects, pushing_back) in [(80, 163), (150, 255)] {
-        for gain in [50, 0] {
-            let forces = abs_forces(Gains {
-                brake_resistance: gain,
-                trigger_effects: effects,
-                ..Gains::default()
-            });
-            let highest = forces.last().copied().flatten();
-            assert_eq!(highest, Some(pushing_back), "at {gain}% and {effects}%");
+    // The same goes for one that has been made stronger.
+    for gain in [100, 50, 0] {
+        let forces = abs_forces(Gains {
+            brake_resistance: gain,
+            trigger_effects: 150,
+            ..Gains::default()
+        });
+        assert_eq!(forces.last(), Some(&Some(255)), "at {gain}%");
+    }
+}
+
+/// Otherwise, the trigger would only let go, which feels wrong. Checked on the real controller.
+#[test]
+fn a_weaker_pulse_still_pushes_back_as_well_as_letting_go() {
+    for preset in [Preset::default(), light()] {
+        for brake_resistance in [50, 100] {
+            for trigger_effects in [25, 50, 75] {
+                let mut ace = driving(|settings| {
+                    settings.preset = preset;
+                    settings.gains.brake_resistance = brake_resistance;
+                });
+                ace.run(4);
+                let held = (ace.frame.brake_trigger.force_at(0.6) * 255.0).round() as u8;
+                ace.settings.gains.trigger_effects = trigger_effects;
+                ace.set_braking(0.4, true);
+                let forces = settled_forces(&mut ace, Ace::brake_force);
+                let [Some(letting_go), Some(pushing_back)] = forces.iter().collect::<Vec<_>>()[..]
+                else {
+                    panic!("{forces:?}");
+                };
+                assert!(
+                    *letting_go < held && *pushing_back > held,
+                    "{forces:?} around {held} at {trigger_effects}%"
+                );
+            }
         }
     }
 }
@@ -109,9 +134,9 @@ fn the_trigger_is_loose_with_a_resistance_gain_of_0() {
 
 #[test]
 fn the_trigger_effects_gain_scales_the_force_and_depth_of_a_pulse() {
-    // Both are 80% without a gain. The resistance is 161, so a push of 40% can't be felt.
+    // Both are 80% without a gain, and the resistance is 161. A weaker push goes less far above it.
     for (gain, letting_go, pushing_back) in
-        [(50, 97, 161), (90, 45, 184), (100, 32, 204), (150, 0, 255)]
+        [(50, 97, 183), (90, 45, 200), (100, 32, 204), (150, 0, 255)]
     {
         let forces = abs_forces(Gains {
             trigger_effects: gain,

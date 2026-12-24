@@ -158,7 +158,10 @@ impl EffectNow {
         match self.doing {
             Doing::Nothing => without,
             Doing::PushingBack { force: full } => {
-                force(resistance + (scaled(full, gain) - resistance).max(0.0) * self.level)
+                // A gain below 100% brings the force down towards the resistance, not towards 0,
+                // which would soon be below it. Then the trigger would only let go.
+                let above = (scaled(full, gain.max(1.0)) - resistance).max(0.0) * gain.min(1.0);
+                force(resistance + above * self.level)
             }
             Doing::LettingGo { depth } => force(resistance * left_without(depth)),
             Doing::WeakeningCurve { depth } => match without {
