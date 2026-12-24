@@ -23,15 +23,8 @@ pub(crate) struct Limiter {
 }
 
 impl Limiter {
-    /// The gain is the player's one for trigger effects, as a share.
-    pub(crate) fn update(
-        &mut self,
-        now: Duration,
-        effect: &LimiterEffect,
-        gain: f32,
-        events: &Events,
-    ) {
-        if self.event.amplitude(burst_of(effect).amplitude, gain) > 0 {
+    pub(crate) fn update(&mut self, now: Duration, effect: &LimiterEffect, events: &Events) {
+        if self.event.amplitude(burst_of(effect).amplitude) > 0 {
             self.burst_for += now.saturating_sub(self.last_step);
         }
         self.last_step = now;

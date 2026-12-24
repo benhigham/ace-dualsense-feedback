@@ -2,7 +2,7 @@
 
 DualSense adaptive triggers and telemetry-driven haptic feedback for Assetto Corsa Evo.
 
-It's at an early stage: it drives a DualSense connected via USB while ACE runs, or plays recordings of real drives, and shows the status in a small window and a tray icon. You choose a preset there and set how strong each part of the feedback is. Only the triggers work so far: their resistance, ABS, wheel lock, TC, wheelspin and the limiter.
+It's at an early stage: it drives a DualSense connected via USB while ACE runs, or plays recordings of real drives, and shows the status in a small window and a tray icon. You choose there how the feedback feels. Only the triggers work so far: their resistance, ABS, wheel lock, TC, wheelspin and the limiter.
 
 ## Development
 
@@ -31,7 +31,7 @@ cargo run
 
 This runs the same program that players open, so it has no terminal of its own, but it prints in yours. Start it before or after ACE. A small window shows the status. Closing it hides it, and the app keeps running: the tray icon shows the status, and its menu opens the window again or quits. To have no tray icon, and have closing the window quit, choose the gear to open the app settings, and turn off "Keep running in the tray when I close the window". If there's no tray icon, closing the window always quits. The terminal also shows each change of state with its time. If the window can't open, a message box says why and the app ends.
 
-**Choose how it feels:** pick a preset in the window or in the tray icon's menu. Balanced is the default, and Light is easier on the hands. The three gains in the window go from 0 to 150% and stay the same when you change preset. The two for resistance change how hard each trigger pushes back all the time, and the one for trigger effects changes ABS, wheel lock, TC, wheelspin and the limiter. Everything applies at once, also while you drive, and is remembered in `settings.json`, in the same folder as the log. If that file is damaged, the app goes back to Balanced with every gain at 100%, and the window says so.
+**Choose how it feels:** pick a preset in the window or in the tray icon's menu. Balanced is the default. Light is easier on the hands, but hasn't been tuned yet. Your choice applies at once, also while you drive, and is remembered in `settings.json`, in the same folder as the log. If that file is damaged, the app goes back to Balanced, and the window says so.
 
 Only one copy runs for each signed-in Windows user, so that two never fight over the controller. Opening the app again brings up the window of the copy that's running, even from the tray, and the new copy ends. The same goes for playback with `--to usb`. Playback with `--to capture` can run beside another copy, because it never uses a controller. Playback with `--to usb --speed max` has no window to bring up, so a copy opened meanwhile starts once it ends.
 

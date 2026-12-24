@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use checks::Checks;
 use easing::Easing;
-use effect::{EffectNow, FeltEvent, share};
+use effect::{EffectNow, FeltEvent};
 use events::Events;
 use limiter::Limiter;
 use state::StateTracker;
@@ -40,7 +40,6 @@ const TC_HOLD: Duration = Duration::from_millis(100);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub preset: Preset,
-    pub gains: Gains,
     /// Whether the player lets the app use the force mode. Without it, pulses stay chosen, but
     /// something else plays instead, and a resistance drop changes the held curve.
     pub force_mode: bool,
@@ -50,36 +49,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             preset: Preset::default(),
-            gains: Gains::default(),
             force_mode: true,
-        }
-    }
-}
-
-/// The player's own levels, as percentages, which stay the same whichever preset is in use. The
-/// default changes nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Gains {
-    /// Scales the brake trigger's held curve, but not the forces of its effects.
-    pub brake_resistance: u8,
-    /// The same for the throttle trigger.
-    pub throttle_resistance: u8,
-    /// Scales the force, depth or amplitude of every effect on a trigger. Below 100%, a pulse's
-    /// force comes down towards the resistance.
-    pub trigger_effects: u8,
-}
-
-impl Gains {
-    /// The highest that a gain can go.
-    pub const MAX: u8 = 150;
-}
-
-impl Default for Gains {
-    fn default() -> Self {
-        Self {
-            brake_resistance: 100,
-            throttle_resistance: 100,
-            trigger_effects: 100,
         }
     }
 }
@@ -302,23 +272,19 @@ impl Core {
             State::Idle | State::Resuming => Events::default(),
         };
         let preset = &settings.preset;
-        let gains = &settings.gains;
-        let effects_gain = share(gains.trigger_effects);
         (preset.abs.steady).update(&mut self.abs, now, events.abs);
         (preset.wheel_lock.steady).update(&mut self.wheel_lock, now, events.wheel_lock);
         (preset.tc.steady).update(&mut self.tc, now, events.tc);
         (preset.wheelspin.steady).update(&mut self.wheelspin, now, events.wheelspin);
-        (self.limiter).update(now, &preset.limiter, effects_gain, &events);
+        (self.limiter).update(now, &preset.limiter, &events);
         let force_mode = capabilities.force_mode && settings.force_mode;
-        let held = |resistance, gain| self.easing.trigger(resistance, share(gain));
         let frame = ControllerFrame {
             brake_trigger: EffectNow::strongest(
                 &[
                     preset.abs.now(&self.abs, force_mode),
                     preset.wheel_lock.now(&self.wheel_lock, force_mode),
                 ],
-                effects_gain,
-                held(preset.brake_resistance, gains.brake_resistance),
+                self.easing.trigger(preset.brake_resistance),
                 positions.brake,
             ),
             throttle_trigger: EffectNow::strongest(
@@ -327,8 +293,7 @@ impl Core {
                     preset.wheelspin.now(&self.wheelspin, force_mode),
                     self.limiter.effect(&preset.limiter, force_mode),
                 ],
-                effects_gain,
-                held(preset.throttle_resistance, gains.throttle_resistance),
+                self.easing.trigger(preset.throttle_resistance),
                 positions.throttle,
             ),
             ..ControllerFrame::default()

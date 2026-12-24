@@ -350,13 +350,13 @@ fn drives_the_controller_only_while_ace_runs() {
 }
 
 #[test]
-fn drives_with_the_preset_and_gains_from_last_time() {
+fn drives_with_the_preset_from_last_time() {
     let _guard = one_at_a_time();
     let app_data = new_folder("exe-settings");
     let controller = connect(&app_data);
     let folder = app_data.join("ACE DualSense Feedback");
     fs::create_dir_all(&folder).unwrap();
-    let settings = r#"{ "preset": "Light", "gains": { "brakeResistance": 0 } }"#;
+    let settings = r#"{ "preset": "Light" }"#;
     fs::write(folder.join("settings.json"), settings).unwrap();
     let exe = Exe::start(&app_data);
     exe.lines.wait_for("Idle");
@@ -364,9 +364,10 @@ fn drives_with_the_preset_and_gains_from_last_time() {
     ace.menu();
     ace.load();
     ace.drive();
-    let light = Trigger::Resistance(BuiltIn::Light.preset().throttle_resistance);
-    let [throttle, brake] = [light, Trigger::Off].map(TriggerEffect::from);
-    wait_for_last(&controller, "had Light without the brake", |report| {
+    let light = BuiltIn::Light.preset();
+    let [throttle, brake] = [light.throttle_resistance, light.brake_resistance]
+        .map(|resistance| TriggerEffect::from(Trigger::Resistance(resistance)));
+    wait_for_last(&controller, "had Light", |report| {
         report[11..22] == *throttle.bytes() && report[22..33] == *brake.bytes()
     });
 }

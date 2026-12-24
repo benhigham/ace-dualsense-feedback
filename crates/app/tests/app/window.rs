@@ -18,7 +18,7 @@ use eframe::egui::{
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 
-use feedback_core::{Gains, Settings};
+use feedback_core::Settings;
 use serde_json::{Value, json};
 
 use crate::made_up::MadeUp;
@@ -108,8 +108,7 @@ impl Window {
             .iter()
             .filter(|node| {
                 let node = node.accesskit_node();
-                let can = |action| node.data().supports_action(action);
-                can(Action::Click) || can(Action::SetValue)
+                node.data().supports_action(Action::Click)
             })
             .map(text)
             .collect()
@@ -187,24 +186,6 @@ impl Window {
         self.click(preset);
     }
 
-    /// The numbers beside the three gains, as the player sees them.
-    fn gains(&self) -> [String; 3] {
-        [BRAKE, THROTTLE, EFFECTS].map(|gain| self.gain(Role::SpinButton, gain).value().unwrap())
-    }
-
-    /// A gain's `Slider`, or the number beside it, which is a `SpinButton`.
-    fn gain<'a>(&'a self, role: Role, gain: &'a str) -> Node<'a> {
-        self.harness.get_by_role_and_label(role, gain)
-    }
-
-    /// Clicks a gain's number and types over it, without leaving it.
-    fn type_gain(&mut self, gain: &str, text: &str) {
-        self.gain(Role::SpinButton, gain).click();
-        self.harness.run();
-        self.gain(Role::SpinButton, gain).type_text(text);
-        self.harness.run();
-    }
-
     /// Opens the window as `open_in` does, and then the app settings.
     fn open_settings_in(folder: &Path, scale: f32) -> Self {
         let mut window = Self::open_in(folder, scale);
@@ -261,11 +242,6 @@ const NOT_SUPPORTED: &str = "This version of ACE isn't supported yet";
 
 const SETTINGS: &str = "App settings";
 const PRESET: &str = "Preset";
-const BRAKE: &str = "Brake resistance";
-const THROTTLE: &str = "Throttle resistance";
-const EFFECTS: &str = "Trigger effects";
-/// The controls for how the feedback feels. Each gain has a slider and a number.
-const FEEL: &[&str] = &[PRESET, BRAKE, BRAKE, THROTTLE, THROTTLE, EFFECTS, EFFECTS];
 const DONE: &str = "Done";
 const KEEP_IN_TRAY: &str = "Keep running in the tray when I close the window";
 const RECORD: &str = "Record a drive";
@@ -346,7 +322,7 @@ fn no_controller_replaces_every_other_status_and_says_what_to_do() {
         let detail = "Connect your DualSense via USB. If it's already connected, close DSX or \
                       similar apps, which can hide it.";
         assert!(window.harness.query_by_label(detail).is_some());
-        assert_eq!(window.controls(), names(&[&[SETTINGS], FEEL].concat()));
+        assert_eq!(window.controls(), names(&[SETTINGS, PRESET]));
         window.show(status, headline);
     }
 }
@@ -368,7 +344,7 @@ fn a_new_version_can_still_be_reported_while_paused() {
         status(drive("0.11").status(100, 3), "window-new-paused"),
         READY,
     );
-    let expected = names(&[&[SETTINGS, REPORT], FEEL].concat());
+    let expected = names(&[SETTINGS, REPORT, PRESET]);
     assert_eq!(window.controls(), expected);
     let note = window
         .harness
@@ -377,7 +353,7 @@ fn a_new_version_can_still_be_reported_while_paused() {
 
     let exited = drive("0.11").event(100, "game process exited");
     window.show(status(exited, "window-new-exited"), WAITING);
-    assert_eq!(window.controls(), names(&[&[SETTINGS], FEEL].concat()));
+    assert_eq!(window.controls(), names(&[SETTINGS, PRESET]));
 }
 
 #[test]
@@ -417,7 +393,7 @@ fn every_control_has_a_name_and_works_from_the_keyboard() {
             NEW_VERSION | NOT_SUPPORTED => &[REPORT][..],
             _ => &[],
         };
-        let main = [&[SETTINGS], report, FEEL].concat();
+        let main = [&[SETTINGS], report, &[PRESET]].concat();
         assert_eq!(window.controls(), names(&main), "with {headline:?}");
         for control in report.iter().rev().chain([&SETTINGS]) {
             window.tab_back_to(control);
@@ -859,10 +835,9 @@ fn saved(folder: &Path, place: &str) -> Value {
 }
 
 #[test]
-fn a_new_player_has_balanced_with_every_gain_at_100() {
+fn a_new_player_has_balanced() {
     let window = Window::open_in(&empty_folder("window-new-player"), 1.0);
     assert_eq!(window.preset().as_deref(), Some("Balanced"));
-    assert_eq!(window.gains(), ["100%"; 3]);
     assert_eq!(window.settings(), Settings::default());
     // Nothing has been lost, so there's nothing to say.
     assert!(window.harness.query_by_label_contains("read").is_none());
@@ -895,81 +870,7 @@ fn a_preset_chosen_in_the_tray_is_used_at_once_and_the_window_follows() {
 }
 
 #[test]
-fn gains_stay_the_same_when_the_preset_changes_and_the_app_reopens() {
-    let folder = empty_folder("window-gains");
-    let mut window = Window::open_in(&folder, 1.0);
-    for (gain, text) in [(BRAKE, "50"), (THROTTLE, "0"), (EFFECTS, "125")] {
-        window.type_gain(gain, text);
-        window.press_enter();
-        window.release_enter();
-    }
-    window.choose_preset("Light");
-    let gains = Gains {
-        brake_resistance: 50,
-        throttle_resistance: 0,
-        trigger_effects: 125,
-    };
-    for window in [window, Window::open_in(&folder, 1.0)] {
-        assert_eq!(window.gains(), ["50%", "0%", "125%"]);
-        assert_eq!(window.settings().gains, gains);
-    }
-}
-
-#[test]
-fn a_typed_gain_is_limited_and_used_without_having_to_press_enter() {
-    let folder = empty_folder("window-typed");
-    let mut window = Window::open_in(&folder, 1.0);
-    for (text, expected) in [
-        ("80", 80),
-        ("120%", 120),
-        (" 70 % ", 70),
-        ("999", 150),
-        ("-5", 0),
-        ("49.6", 50),
-        ("loud", 50),
-        ("NaN", 50),
-        ("", 50),
-    ] {
-        window.type_gain(BRAKE, text);
-        // The player may go back to ACE, or close the window, without leaving the number.
-        assert_eq!(
-            window.settings().gains.brake_resistance,
-            expected,
-            "{text:?}"
-        );
-        assert_eq!(saved(&folder, "/gains/brakeResistance"), expected);
-        window.press_enter();
-        window.release_enter();
-        assert_eq!(
-            window.settings().gains.brake_resistance,
-            expected,
-            "{text:?}"
-        );
-        assert_eq!(window.gains()[0], format!("{expected}%"), "{text:?}");
-    }
-}
-
-#[test]
-fn a_dragged_gain_is_used_at_once_and_saved_when_it_is_let_go() {
-    let folder = empty_folder("window-dragged");
-    let mut window = Window::open_in(&folder, 1.0);
-    let slider = window.gain(Role::Slider, EFFECTS).rect();
-    window.harness.drag_at(slider.center());
-    window.harness.run();
-    window.harness.hover_at(slider.left_center());
-    window.harness.run();
-    assert_eq!(window.settings().gains.trigger_effects, 0);
-    assert!(
-        !folder.join("settings.json").exists(),
-        "it saves every move"
-    );
-    window.harness.drop_at(slider.left_center());
-    window.harness.run();
-    assert_eq!(saved(&folder, "/gains/triggerEffects"), 0);
-}
-
-#[test]
-fn the_preset_and_the_gains_work_from_the_keyboard() {
+fn the_preset_works_from_the_keyboard() {
     let mut window = Window::open_in(&empty_folder("window-feel-keyboard"), 1.0);
     window.tab_back_to(PRESET);
     window.press_enter();
@@ -995,32 +896,6 @@ fn the_preset_and_the_gains_work_from_the_keyboard() {
     let is_open = window.harness.query_by_label("Balanced").is_some();
     assert!(!is_open, "the list is still there");
     assert_eq!(window.focused().as_deref(), Some(PRESET), "it goes back");
-
-    let mut expected = window.settings();
-    for (gain, change) in [
-        (
-            BRAKE,
-            (|gains| &mut gains.brake_resistance) as fn(&mut Gains) -> &mut u8,
-        ),
-        (THROTTLE, |gains| &mut gains.throttle_resistance),
-        (EFFECTS, |gains| &mut gains.trigger_effects),
-    ] {
-        for (up, down) in [
-            (Key::ArrowRight, Key::ArrowLeft),
-            (Key::ArrowUp, Key::ArrowDown),
-        ] {
-            window.harness.key_press(Key::Tab);
-            window.harness.run();
-            assert_eq!(window.focused().as_deref(), Some(gain));
-            for (key, by) in [(up, 1), (down, -1), (down, -1)] {
-                window.harness.key_press(key);
-                window.harness.run();
-                let value = change(&mut expected.gains);
-                *value = value.checked_add_signed(by).unwrap();
-                assert_eq!(window.settings(), expected, "{gain} with {key:?}");
-            }
-        }
-    }
 }
 
 #[test]
@@ -1029,8 +904,8 @@ fn a_damaged_settings_file_gives_balanced_and_says_so_until_it_is_saved_again() 
     fs::write(folder.join("settings.json"), "{\"preset\": \"Li").unwrap();
     let mut window = Window::open_in(&folder, 1.0);
     assert_eq!(window.settings(), Settings::default());
-    let note = "Your settings couldn't be read, so you have Balanced with every gain at 100%, and \
-                the app settings are back to how they started.";
+    let note = "Your settings couldn't be read, so you have Balanced, and the app settings are \
+                back to how they started.";
     let node = window.harness.get_by_label(note);
     assert_eq!(node.accesskit_node().live(), Live::Polite);
     window.click(SETTINGS);
@@ -1048,7 +923,6 @@ fn a_setting_that_makes_no_sense_only_loses_itself() {
     let note = "Some of your settings couldn't be read, so those are back to how they started.";
     let good = json!({
         "preset": "Light",
-        "gains": { "brakeResistance": 70, "throttleResistance": 80, "triggerEffects": 90 },
         "recordADrive": true,
         "fromTheFuture": [1, 2],
     });
@@ -1061,39 +935,13 @@ fn a_setting_that_makes_no_sense_only_loses_itself() {
         let window = Window::open_in(&folder, 1.0);
         let lost = window.harness.query_by_label(note).is_some();
         let on = window.recorder.is_on();
-        (window.remote.preset(), window.settings().gains, on, lost)
-    };
-    let gains = |brake_resistance, throttle_resistance, trigger_effects| Gains {
-        brake_resistance,
-        throttle_resistance,
-        trigger_effects,
+        (window.remote.preset(), on, lost)
     };
     let (light, balanced) = (BuiltIn::Light, BuiltIn::Balanced);
-    let kept = gains(70, 80, 90);
     for (place, value, expected) in [
-        ("", json!(null), (light, kept, true, false)),
-        ("/preset", json!("Mine"), (balanced, kept, true, true)),
-        (
-            "/gains",
-            json!(70),
-            (light, gains(100, 100, 100), true, true),
-        ),
-        (
-            "/gains/brakeResistance",
-            json!("strong"),
-            (light, gains(100, 80, 90), true, true),
-        ),
-        (
-            "/gains/throttleResistance",
-            json!(151),
-            (light, gains(70, 150, 90), true, false),
-        ),
-        (
-            "/gains/triggerEffects",
-            json!(-1),
-            (light, gains(70, 80, 0), true, false),
-        ),
-        ("/recordADrive", json!("yes"), (light, kept, false, true)),
+        ("", json!(null), (light, true, false)),
+        ("/preset", json!("Mine"), (balanced, true, true)),
+        ("/recordADrive", json!("yes"), (light, false, true)),
     ] {
         assert_eq!(open_with(place, value), expected, "{place:?}");
     }
@@ -1111,16 +959,13 @@ fn the_main_window_says_so_too_when_a_choice_cannot_be_remembered() {
 
 /// Zooming in with Ctrl and + leaves less room, as a smaller window would.
 #[test]
-fn the_gains_are_never_cut_off_at_the_side() {
+fn the_preset_is_never_cut_off_at_the_side() {
     let mut window = Window::open(1.0);
     for width in [440.0, 300.0, 220.0] {
         window.harness.set_size([width, 370.0].into());
         window.harness.run();
-        for gain in [BRAKE, THROTTLE, EFFECTS] {
-            for role in [Role::Slider, Role::SpinButton] {
-                let rect = window.gain(role, gain).rect();
-                assert!(rect.right() <= width, "{gain} is at {rect:?} in {width}");
-            }
-        }
+        let picker = (window.harness).get_by_role_and_label(Role::ComboBox, PRESET);
+        let rect = picker.rect();
+        assert!(rect.right() <= width, "it's at {rect:?} in {width}");
     }
 }

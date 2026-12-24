@@ -79,9 +79,9 @@ impl FeltEvent {
     }
 
     /// The amplitude, from 0 to 8, of a vibration that has this one at full strength, as a
-    /// percentage. At 0, the event is too weak to be felt. The gain is a share.
-    pub(crate) fn amplitude(&self, full: u8, gain: f32) -> u8 {
-        amplitude_at(self.level, full, gain)
+    /// percentage. At 0, the event is too weak to be felt.
+    pub(crate) fn amplitude(&self, full: u8) -> u8 {
+        amplitude_at(self.level, full)
     }
 
     /// How far it is into its current beat. The first one starts when it's first felt.
@@ -133,47 +133,35 @@ pub(crate) struct EffectNow {
 impl EffectNow {
     /// What a trigger at `position` does with whichever of its effects is felt the most, given what
     /// it would do without any. In a tie the last one wins, so put the one that matters most last.
-    /// The gain is a share, and scales what the effect does but not what the trigger does without
-    /// it.
-    pub(crate) fn strongest(
-        effects: &[Self],
-        gain: f32,
-        without: Trigger,
-        position: f32,
-    ) -> Trigger {
+    pub(crate) fn strongest(effects: &[Self], without: Trigger, position: f32) -> Trigger {
         (effects.iter())
             .max_by(|a, b| a.level.total_cmp(&b.level))
-            .map_or(without, |effect| effect.trigger(gain, without, position))
+            .map_or(without, |effect| effect.trigger(without, position))
     }
 
     /// What a trigger at `position` does, given what it would do without the event.
-    fn trigger(&self, gain: f32, without: Trigger, position: f32) -> Trigger {
-        if self.level == 0.0 || gain == 0.0 {
+    fn trigger(&self, without: Trigger, position: f32) -> Trigger {
+        if self.level == 0.0 {
             return without;
         }
         let resistance = without.force_at(position);
         let force = |force: f32| Trigger::Force((force * 255.0).round() as u8);
-        // The share of the resistance that's left when up to `depth` of it goes.
-        let left_without = |depth| 1.0 - scaled(depth, gain) * self.level;
         match self.doing {
             Doing::Nothing => without,
             Doing::PushingBack { force: full } => {
-                // A gain below 100% brings the force down towards the resistance, not towards 0,
-                // which would soon be below it. Then the trigger would only let go.
-                let above = (scaled(full, gain.max(1.0)) - resistance).max(0.0) * gain.min(1.0);
-                force(resistance + above * self.level)
+                force(resistance + (share(full) - resistance).max(0.0) * self.level)
             }
-            Doing::LettingGo { depth } => force(resistance * left_without(depth)),
+            Doing::LettingGo { depth } => force(resistance * self.left_without(depth)),
             Doing::WeakeningCurve { depth } => match without {
                 Trigger::Resistance(curve) => {
-                    Trigger::Resistance(curve.capped().scaled(left_without(depth)))
+                    Trigger::Resistance(curve.scaled(self.left_without(depth)))
                 }
                 other => other,
             },
             Doing::Vibrating {
                 amplitude,
                 frequency,
-            } => match amplitude_at(self.level, amplitude, gain) {
+            } => match amplitude_at(self.level, amplitude) {
                 // It would make the trigger go loose without being felt.
                 0 => without,
                 amplitude => Trigger::Vibration {
@@ -183,18 +171,18 @@ impl EffectNow {
             },
         }
     }
+
+    /// The share of the resistance that's left when up to `depth` of it goes.
+    fn left_without(&self, depth: u8) -> f32 {
+        1.0 - share(depth) * self.level
+    }
 }
 
 /// The nearest amplitude that the controller has, from 0 to 8.
-fn amplitude_at(level: f32, full: u8, gain: f32) -> u8 {
-    (scaled(full, gain) * level * 8.0).round() as u8
+fn amplitude_at(level: f32, full: u8) -> u8 {
+    (share(full) * level * 8.0).round() as u8
 }
 
-/// A percentage with a gain, as a share of the most there is.
-fn scaled(percent: u8, gain: f32) -> f32 {
-    (share(percent) * gain).min(1.0)
-}
-
-pub(crate) fn share(percent: u8) -> f32 {
+fn share(percent: u8) -> f32 {
     f32::from(percent) / 100.0
 }

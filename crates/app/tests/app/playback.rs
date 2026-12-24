@@ -11,7 +11,7 @@ use ace_dualsense_feedback::player_settings::PlayerSettings;
 use ace_dualsense_feedback::presets::BuiltIn;
 use ace_dualsense_feedback::recording::Recording;
 use feedback_core::State::{self, Driving, Idle, Resuming};
-use feedback_core::{Capabilities, ControllerFrame, Gains, Trigger, TriggerPositions};
+use feedback_core::{Capabilities, ControllerFrame, Trigger, TriggerPositions};
 
 use crate::made_up::{self, MadeUp};
 use crate::recorder::empty_folder;
@@ -163,13 +163,8 @@ impl Connection for Player {
     }
 
     fn send(&mut self, at: Duration, frame: ControllerFrame) -> io::Result<()> {
-        match at.as_millis() {
-            600 => self.settings.set_preset(BuiltIn::Light),
-            800 => self.settings.set_gains(Gains {
-                brake_resistance: 0,
-                ..Gains::default()
-            }),
-            _ => {}
+        if at.as_millis() == 600 {
+            self.settings.set_preset(BuiltIn::Light);
         }
         self.capture.send(at, frame)
     }
@@ -201,6 +196,4 @@ fn a_change_to_the_settings_is_in_the_next_steps_frame() {
     let held = |preset: BuiltIn| Trigger::Resistance(preset.preset().brake_resistance);
     assert_eq!(brake_at(600), held(BuiltIn::Balanced));
     assert_eq!(brake_at(604), held(BuiltIn::Light));
-    assert_eq!(brake_at(800), held(BuiltIn::Light));
-    assert_eq!(brake_at(804), Trigger::Off);
 }

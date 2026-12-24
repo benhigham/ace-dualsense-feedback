@@ -1,4 +1,4 @@
-//! The small window that shows the status, the preset and the gains, and a page of app settings,
+//! The small window that shows the status and the preset, and a page of app settings,
 //! which can also record a drive for a bug report.
 //!
 //! It receives statuses over a channel, and the recorder does its work on other threads, so however
@@ -11,11 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui::{
-    Align, CentralPanel, Color32, ComboBox, Context, DragValue, FontId, Frame, Layout, Response,
-    RichText, ScrollArea, Sense, Sides, Slider, TextStyle, Theme, Ui, ViewportBuilder,
-    ViewportCommand, accesskit::Live, vec2,
+    Align, CentralPanel, Color32, ComboBox, Context, FontId, Frame, Layout, Response, RichText,
+    ScrollArea, Sense, Sides, TextStyle, Theme, Ui, ViewportBuilder, ViewportCommand,
+    accesskit::Live, vec2,
 };
-use feedback_core::Gains;
 
 use crate::log::Log;
 use crate::message::{AMBER, BACKGROUND, BLUE, Message, TITLE};
@@ -34,10 +33,8 @@ const REPORT_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new");
 
 const QUIET_TEXT: Color32 = Color32::from_rgb(150, 157, 170);
 
-/// The room for what a control is for, for its number, and for the least of a slider.
+/// The room for what a control is for.
 const NAME_WIDTH: f32 = 130.0;
-const NUMBER_WIDTH: f32 = 56.0;
-const MIN_SLIDER_WIDTH: f32 = 60.0;
 
 /// Why the window closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,7 +327,7 @@ impl StatusWindow {
 
     fn show_preset(&self, ui: &mut Ui) {
         let in_use = self.remote.preset();
-        show_named(ui, "Preset", ui.spacing().combo_width, |ui, label, _| {
+        show_named(ui, "Preset", ui.spacing().combo_width, |ui, label| {
             let picker = ComboBox::from_id_salt("preset").selected_text(in_use.name());
             let picker = picker.show_ui(ui, |ui| {
                 for preset in BuiltIn::ALL {
@@ -350,21 +347,6 @@ impl StatusWindow {
             }
             keep_in_view(&picker);
         });
-    }
-
-    fn show_gains(&self, ui: &mut Ui) {
-        let before = self.remote.shared.lock().unwrap().settings.gains();
-        let mut gains = before;
-        show_gain(ui, "Brake resistance", &mut gains.brake_resistance);
-        show_gain(ui, "Throttle resistance", &mut gains.throttle_resistance);
-        show_gain(ui, "Trigger effects", &mut gains.trigger_effects);
-        let settings = &mut self.remote.shared.lock().unwrap().settings;
-        if gains != before {
-            settings.set_gains(gains);
-        }
-        if !ui.input(|input| input.pointer.any_down()) {
-            settings.save_gains();
-        }
     }
 
     /// Says what went wrong with remembering the player's choices, if anything.
@@ -443,14 +425,13 @@ fn show_heading(ui: &mut Ui, text: &str) -> Response {
     ui.label(RichText::new(text).color(Color32::WHITE).strong())
 }
 
-/// Shows a control after its name. `show` gets the name, and how much room there is. If the player
-/// has zoomed in so far that there's less than `least`, the name has its own line.
-fn show_named(ui: &mut Ui, name: &str, least: f32, show: impl FnOnce(&mut Ui, &Response, f32)) {
-    let whole_line = ui.available_width();
-    let beside_name = whole_line - NAME_WIDTH - ui.spacing().item_spacing.x;
+/// Shows a control after its name, which `show` gets. If the player has zoomed in so far that
+/// there's less room than `least`, the name has its own line.
+fn show_named(ui: &mut Ui, name: &str, least: f32, show: impl FnOnce(&mut Ui, &Response)) {
+    let beside_name = ui.available_width() - NAME_WIDTH - ui.spacing().item_spacing.x;
     if beside_name < least {
         let label = ui.label(name);
-        ui.horizontal(|ui| show(ui, &label, whole_line));
+        ui.horizontal(|ui| show(ui, &label));
         return;
     }
     ui.horizontal(|ui| {
@@ -460,37 +441,8 @@ fn show_named(ui: &mut Ui, name: &str, least: f32, show: impl FnOnce(&mut Ui, &R
             ui.set_min_width(NAME_WIDTH);
             ui.label(name)
         });
-        show(ui, &name.inner, beside_name);
+        show(ui, &name.inner);
     });
-}
-
-/// Shows a slider for a gain, and a number that can be typed over.
-fn show_gain(ui: &mut Ui, name: &str, gain: &mut u8) {
-    let beside_slider = NUMBER_WIDTH + ui.spacing().item_spacing.x;
-    show_named(
-        ui,
-        name,
-        beside_slider + MIN_SLIDER_WIDTH,
-        |ui, label, room| {
-            ui.spacing_mut().slider_width = room - beside_slider;
-            let range = 0..=Gains::MAX;
-            let slider = ui.add(Slider::new(gain, range.clone()).show_value(false));
-            keep_in_view(&slider.labelled_by(label.id));
-            let number = DragValue::new(gain)
-                .range(range)
-                .speed(1.0)
-                .suffix("%")
-                .custom_parser(parse_percent);
-            let number = ui.add_sized([NUMBER_WIDTH, ui.spacing().interact_size.y], number);
-            keep_in_view(&number.labelled_by(label.id));
-        },
-    );
-}
-
-/// The nearest whole percentage. Players may type the % too.
-fn parse_percent(text: &str) -> Option<f64> {
-    let number: f64 = text.trim().trim_end_matches('%').trim_end().parse().ok()?;
-    number.is_finite().then(|| number.round())
 }
 
 /// Shows small text that screen readers announce when it appears or changes.
@@ -542,10 +494,7 @@ impl eframe::App for StatusWindow {
                         self.show_status(ui);
                         ui.separator();
                         match self.page {
-                            Page::Main => {
-                                self.show_preset(ui);
-                                self.show_gains(ui);
-                            }
+                            Page::Main => self.show_preset(ui),
                             Page::AppSettings => self.show_app_settings(ui),
                         }
                         self.show_problem(ui);

@@ -1,4 +1,4 @@
-//! Everything the player has chosen: the preset, the gains and the app settings. They're remembered
+//! Everything the player has chosen: the preset and the app settings. They're remembered
 //! between runs, in the folder for all the player's files.
 
 use std::cell::Cell;
@@ -8,7 +8,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use feedback_core::{Gains, Settings};
+use feedback_core::Settings;
 use serde_json::json;
 
 use crate::fields::{self, Fields};
@@ -53,8 +53,6 @@ pub struct PlayerSettings {
     file: PathBuf,
     values: Values,
     latest: LatestSettings,
-    /// Whether the file has yet to catch up.
-    unsaved: bool,
     problem: Option<Problem>,
 }
 
@@ -62,7 +60,6 @@ pub struct PlayerSettings {
 #[derive(Clone, Copy)]
 struct Values {
     preset: BuiltIn,
-    gains: Gains,
     keep_in_tray: bool,
     record_a_drive: bool,
 }
@@ -71,7 +68,6 @@ impl Default for Values {
     fn default() -> Self {
         Self {
             preset: BuiltIn::default(),
-            gains: Gains::default(),
             keep_in_tray: true,
             record_a_drive: false,
         }
@@ -103,8 +99,6 @@ impl Values {
         };
         let lost = Cell::new(false);
         let file = Fields::new(&json, &lost);
-        let gains = file.part("gains");
-        let gain = |name, otherwise| gains.number(name, 0..=Gains::MAX, otherwise);
         let new = Self::default();
         let values = Self {
             preset: file.choice(
@@ -112,11 +106,6 @@ impl Values {
                 &BuiltIn::ALL.map(|preset| (preset.name(), preset)),
                 new.preset,
             ),
-            gains: Gains {
-                brake_resistance: gain("brakeResistance", new.gains.brake_resistance),
-                throttle_resistance: gain("throttleResistance", new.gains.throttle_resistance),
-                trigger_effects: gain("triggerEffects", new.gains.trigger_effects),
-            },
             keep_in_tray: file.switch("keepInTray", new.keep_in_tray),
             record_a_drive: file.switch("recordADrive", new.record_a_drive),
         };
@@ -126,11 +115,6 @@ impl Values {
     fn json(&self) -> serde_json::Value {
         json!({
             "preset": self.preset.name(),
-            "gains": {
-                "brakeResistance": self.gains.brake_resistance,
-                "throttleResistance": self.gains.throttle_resistance,
-                "triggerEffects": self.gains.trigger_effects,
-            },
             "keepInTray": self.keep_in_tray,
             "recordADrive": self.record_a_drive,
         })
@@ -139,7 +123,6 @@ impl Values {
     fn for_core(&self) -> Settings {
         Settings {
             preset: self.preset.preset(),
-            gains: self.gains,
             ..Settings::default()
         }
     }
@@ -158,7 +141,6 @@ impl PlayerSettings {
             file,
             values,
             latest,
-            unsaved: false,
             problem,
         }
     }
@@ -176,24 +158,6 @@ impl PlayerSettings {
         self.values.preset = preset;
         self.latest.set(self.values.for_core());
         self.save();
-    }
-
-    pub fn gains(&self) -> Gains {
-        self.values.gains
-    }
-
-    /// Dragging a slider changes them many times, so they aren't saved until `save_gains`.
-    pub fn set_gains(&mut self, gains: Gains) {
-        self.values.gains = gains;
-        self.latest.set(self.values.for_core());
-        self.unsaved = true;
-    }
-
-    /// Does nothing if they haven't changed.
-    pub fn save_gains(&mut self) {
-        if self.unsaved {
-            self.save();
-        }
     }
 
     /// Whether there's a tray icon, where that's possible, and closing the window leaves the app
@@ -219,9 +183,11 @@ impl PlayerSettings {
     /// What the player should know about how their choices are remembered, if anything.
     pub fn problem(&self) -> Option<String> {
         Some(match self.problem.as_ref()? {
-            Problem::LostAll => "Your settings couldn't be read, so you have Balanced with every \
-                 gain at 100%, and the app settings are back to how they started."
-                .into(),
+            Problem::LostAll => {
+                "Your settings couldn't be read, so you have Balanced, and the app \
+                 settings are back to how they started."
+                    .into()
+            }
             Problem::LostSome => "Some of your settings couldn't be read, so those are back to \
                  how they started."
                 .into(),
@@ -232,7 +198,6 @@ impl PlayerSettings {
     }
 
     fn save(&mut self) {
-        self.unsaved = false;
         self.problem = self.write().err().map(Problem::NotSaved);
     }
 
