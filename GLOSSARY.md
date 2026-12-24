@@ -45,7 +45,7 @@ How the **companion app** reaches the controller: direct USB in v1, perhaps DSX 
 _Avoid_: Backend, driver, device
 
 **Aid**:
-ABS, traction control (TC) or stability control (ESC): a car system that may be fitted or not, switched on or off, and set to a level.
+ABS, traction control (TC) or stability control (ESC): a car system that may be fitted or not, switched on or off, and adjusted.
 _Avoid_: Assist (ACE uses that word for driving help such as auto-braking)
 
 **Adaptive trigger**:
@@ -137,16 +137,20 @@ The simpler grip feedback that sets only two motor strengths. The fallback when 
 _Avoid_: Haptics, vibration
 
 **Preset**:
-A complete composition of how the feedback feels on every **output**, like a car setup for the controller. No preset is the reference the others are measured from.
+A complete composition of how the feedback feels on every **output**, like a car setup for the controller, with its own tuned values for every step of each **level**. No preset is the reference the others are measured from.
 _Avoid_: Profile (suggests per-car), setup (the car's), config
 
 **Style**:
 The way an **effect** expresses its **event**, such as **pulse**, **burst**, vibration or **resistance drop**. Some effects offer a choice.
 _Avoid_: Mode, type
 
-**Gain**:
-The player's own overall level for one part of the feedback, applied on top of whichever **preset** is loaded, like a sim's force feedback gain. There are five: brake resistance, throttle resistance, trigger effects, **haptics** (or **rumble**) and **shift lights**.
-_Avoid_: Strength, master, volume
+**Level**:
+The player's own choice of how strong one part of the feedback is, from a few named steps that each **preset** tunes. It stays the same when the preset changes. There are five: brake resistance, throttle resistance, trigger effects, **haptics** (or **rumble**) and **shift lights**.
+_Avoid_: Gain (the old term, for a percentage that scaled the preset's values), strength, master, volume
+
+**Custom**:
+What a **level** is set to once the player has changed any of the values behind it. Each **preset** has its own, and only the player ever changes it.
+_Avoid_: Modified, advanced, manual
 
 **App settings**:
 Choices that suit the player's PC and controller rather than how the feedback feels, such as **haptics** or **rumble**. They stay the same when the **preset** changes.
