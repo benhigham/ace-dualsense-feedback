@@ -14,7 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ace_dualsense_feedback::OnlyCopy;
-use feedback_core::usb::{RELEASE, Report};
+use ace_dualsense_feedback::presets::BuiltIn;
+use feedback_core::Trigger;
+use feedback_core::usb::{RELEASE, Report, TriggerEffect};
 use windows_sys::Win32::Foundation::{FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -345,6 +347,29 @@ fn drives_the_controller_only_while_ace_runs() {
     assert!(used < Duration::from_millis(100), "used {used:?}");
     let after = fs::read(&controller).unwrap().len() / size_of::<Report>();
     assert_eq!(after, written, "written after letting go");
+}
+
+#[test]
+fn drives_with_the_preset_from_last_time() {
+    let _guard = one_at_a_time();
+    let app_data = new_folder("exe-settings");
+    let controller = connect(&app_data);
+    let folder = app_data.join("ACE DualSense Feedback");
+    fs::create_dir_all(&folder).unwrap();
+    let settings = r#"{ "preset": "Light" }"#;
+    fs::write(folder.join("settings.json"), settings).unwrap();
+    let exe = Exe::start(&app_data);
+    exe.lines.wait_for("Idle");
+    let mut ace = FakeAce::start();
+    ace.menu();
+    ace.load();
+    ace.drive();
+    let light = BuiltIn::Light.preset();
+    let [throttle, brake] = [light.throttle_resistance, light.brake_resistance]
+        .map(|resistance| TriggerEffect::from(Trigger::Resistance(resistance)));
+    wait_for_last(&controller, "had Light", |report| {
+        report[11..22] == *throttle.bytes() && report[22..33] == *brake.bytes()
+    });
 }
 
 #[test]

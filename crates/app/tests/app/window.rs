@@ -6,7 +6,8 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ace_dualsense_feedback::app_settings::AppSettings;
+use ace_dualsense_feedback::player_settings::{LatestSettings, PlayerSettings};
+use ace_dualsense_feedback::presets::BuiltIn;
 use ace_dualsense_feedback::recorder::Recorder;
 use ace_dualsense_feedback::status::AppStatus;
 use ace_dualsense_feedback::window::{self, Remote, StatusWindow, TrayIconState};
@@ -16,6 +17,9 @@ use eframe::egui::{
 };
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
+
+use feedback_core::Settings;
+use serde_json::{Value, json};
 
 use crate::made_up::MadeUp;
 use crate::play_all;
@@ -27,6 +31,8 @@ struct Window {
     /// What the tray has, to tell the window what to do.
     remote: Remote,
     recorder: Recorder,
+    /// What the control loop follows.
+    latest: LatestSettings,
 }
 
 impl Window {
@@ -38,7 +44,8 @@ impl Window {
     /// Opens the window as the app would with its files in this folder.
     fn open_in(folder: &Path, scale: f32) -> Self {
         let recorder = Recorder::new(folder.to_owned());
-        let settings = AppSettings::load(folder);
+        let settings = PlayerSettings::load(folder);
+        let latest = settings.latest();
         let (statuses, receiver) = mpsc::channel();
         let mut remote = None;
         let harness = Harness::builder()
@@ -54,6 +61,7 @@ impl Window {
             statuses: Some(statuses),
             remote: remote.unwrap(),
             recorder,
+            latest,
         }
     }
 
@@ -158,6 +166,26 @@ impl Window {
         self.harness.run();
     }
 
+    /// What the control loop has at its next step.
+    fn settings(&self) -> Settings {
+        let mut settings = Settings::default();
+        self.latest.update(&mut settings);
+        settings
+    }
+
+    /// The preset that the picker shows.
+    fn preset(&self) -> Option<String> {
+        let picker = (self.harness).get_by_role_and_label(Role::ComboBox, PRESET);
+        picker.accesskit_node().value()
+    }
+
+    fn choose_preset(&mut self, preset: &str) {
+        let picker = (self.harness).get_by_role_and_label(Role::ComboBox, PRESET);
+        picker.click();
+        self.harness.run();
+        self.click(preset);
+    }
+
     /// Opens the window as `open_in` does, and then the app settings.
     fn open_settings_in(folder: &Path, scale: f32) -> Self {
         let mut window = Self::open_in(folder, scale);
@@ -213,6 +241,7 @@ const NEW_VERSION: &str = "Driving (new ACE version)";
 const NOT_SUPPORTED: &str = "This version of ACE isn't supported yet";
 
 const SETTINGS: &str = "App settings";
+const PRESET: &str = "Preset";
 const DONE: &str = "Done";
 const KEEP_IN_TRAY: &str = "Keep running in the tray when I close the window";
 const RECORD: &str = "Record a drive";
@@ -293,7 +322,7 @@ fn no_controller_replaces_every_other_status_and_says_what_to_do() {
         let detail = "Connect your DualSense via USB. If it's already connected, close DSX or \
                       similar apps, which can hide it.";
         assert!(window.harness.query_by_label(detail).is_some());
-        assert_eq!(window.controls(), names(&[SETTINGS]));
+        assert_eq!(window.controls(), names(&[SETTINGS, PRESET]));
         window.show(status, headline);
     }
 }
@@ -315,7 +344,8 @@ fn a_new_version_can_still_be_reported_while_paused() {
         status(drive("0.11").status(100, 3), "window-new-paused"),
         READY,
     );
-    assert_eq!(window.controls(), names(&[SETTINGS, REPORT]));
+    let expected = names(&[SETTINGS, REPORT, PRESET]);
+    assert_eq!(window.controls(), expected);
     let note = window
         .harness
         .query_by_label_contains("hasn't been tested with ACE 0.11");
@@ -323,7 +353,7 @@ fn a_new_version_can_still_be_reported_while_paused() {
 
     let exited = drive("0.11").event(100, "game process exited");
     window.show(status(exited, "window-new-exited"), WAITING);
-    assert_eq!(window.controls(), names(&[SETTINGS]));
+    assert_eq!(window.controls(), names(&[SETTINGS, PRESET]));
 }
 
 #[test]
@@ -363,7 +393,8 @@ fn every_control_has_a_name_and_works_from_the_keyboard() {
             NEW_VERSION | NOT_SUPPORTED => &[REPORT][..],
             _ => &[],
         };
-        assert_eq!(window.controls(), names(&[&[SETTINGS], report].concat()));
+        let main = [&[SETTINGS], report, &[PRESET]].concat();
+        assert_eq!(window.controls(), names(&main), "with {headline:?}");
         for control in report.iter().rev().chain([&SETTINGS]) {
             window.tab_back_to(control);
             window.press_enter();
@@ -434,10 +465,10 @@ fn screen_readers_can_read_the_status_and_announce_changes() {
         window.show(status, headline);
         let label = window.harness.get_by_role_and_label(Role::Label, headline);
         assert_eq!(label.accesskit_node().live(), Live::Polite, "{headline:?}");
-        let texts = (window.nodes().into_iter())
-            .filter(|node| node.accesskit_node().role() == Role::Label)
+        let announced = (window.nodes().into_iter())
+            .filter(|node| node.accesskit_node().live() == Live::Polite)
             .count();
-        assert_eq!(texts, 2, "the headline and what it means");
+        assert_eq!(announced, 1, "only the headline");
     }
 }
 
@@ -794,4 +825,147 @@ fn says_so_when_the_switch_cannot_be_remembered_and_still_records() {
     window.click(RECORD);
     window.wait_for_note("won't be remembered");
     assert!(window.recorder.is_on());
+}
+
+/// What the settings file has, for a value that's this far in.
+fn saved(folder: &Path, place: &str) -> Value {
+    let json = fs::read(folder.join("settings.json")).unwrap();
+    let json: Value = serde_json::from_slice(&json).unwrap();
+    json.pointer(place).unwrap().clone()
+}
+
+#[test]
+fn a_new_player_has_balanced() {
+    let window = Window::open_in(&empty_folder("window-new-player"), 1.0);
+    assert_eq!(window.preset().as_deref(), Some("Balanced"));
+    assert_eq!(window.settings(), Settings::default());
+    // Nothing has been lost, so there's nothing to say.
+    assert!(window.harness.query_by_label_contains("read").is_none());
+}
+
+#[test]
+fn a_chosen_preset_is_used_at_once_and_remembered() {
+    let folder = empty_folder("window-preset").join("ACE DualSense Feedback");
+    let mut window = Window::open_in(&folder, 1.0);
+    window.choose_preset("Light");
+    for window in [window, Window::open_in(&folder, 1.0)] {
+        assert_eq!(window.preset().as_deref(), Some("Light"));
+        assert_eq!(window.remote.preset(), BuiltIn::Light, "in the tray");
+        assert_eq!(window.settings().preset, BuiltIn::Light.preset());
+    }
+}
+
+#[test]
+fn a_preset_chosen_in_the_tray_is_used_at_once_and_the_window_follows() {
+    let folder = empty_folder("window-tray-preset");
+    let mut window = Window::open_in(&folder, 1.0);
+    assert!(!window.harness.ctx.has_requested_repaint());
+    window.remote.choose_preset(BuiltIn::Light);
+    // Before the window draws, because it doesn't while it's hidden.
+    assert_eq!(window.settings().preset, BuiltIn::Light.preset());
+    assert_eq!(saved(&folder, "/preset"), "Light");
+    assert!(window.harness.ctx.has_requested_repaint());
+    window.harness.run();
+    assert_eq!(window.preset().as_deref(), Some("Light"));
+}
+
+#[test]
+fn the_preset_works_from_the_keyboard() {
+    let mut window = Window::open_in(&empty_folder("window-feel-keyboard"), 1.0);
+    window.tab_back_to(PRESET);
+    window.press_enter();
+    window.release_enter();
+    window.harness.key_press(Key::Tab);
+    window.harness.run();
+    window.harness.key_press(Key::Escape);
+    window.harness.run();
+    let is_open = window.harness.query_by_label("Light").is_some();
+    assert!(!is_open, "Escape didn't close the list");
+    assert_eq!(window.focused().as_deref(), Some(PRESET), "after Escape");
+
+    window.press_enter();
+    window.release_enter();
+    for preset in ["Balanced", "Light"] {
+        window.harness.key_press(Key::Tab);
+        window.harness.run();
+        assert_eq!(window.focused().as_deref(), Some(preset));
+    }
+    window.press_enter();
+    window.release_enter();
+    assert_eq!(window.preset().as_deref(), Some("Light"));
+    let is_open = window.harness.query_by_label("Balanced").is_some();
+    assert!(!is_open, "the list is still there");
+    assert_eq!(window.focused().as_deref(), Some(PRESET), "it goes back");
+}
+
+#[test]
+fn a_damaged_settings_file_gives_balanced_and_says_so_until_it_is_saved_again() {
+    let folder = empty_folder("window-lost-all");
+    fs::write(folder.join("settings.json"), "{\"preset\": \"Li").unwrap();
+    let mut window = Window::open_in(&folder, 1.0);
+    assert_eq!(window.settings(), Settings::default());
+    let note = "Your settings couldn't be read, so you have Balanced, and the app settings are \
+                back to how they started.";
+    let node = window.harness.get_by_label(note);
+    assert_eq!(node.accesskit_node().live(), Live::Polite);
+    window.click(SETTINGS);
+    assert!(window.harness.query_by_label(note).is_some());
+
+    window.click(RECORD);
+    assert!(window.harness.query_by_label(note).is_none());
+    let window = Window::open_in(&folder, 1.0);
+    assert!(window.harness.query_by_label(note).is_none());
+}
+
+#[test]
+fn a_setting_that_makes_no_sense_only_loses_itself() {
+    let folder = empty_folder("window-lost-some");
+    let note = "Some of your settings couldn't be read, so those are back to how they started.";
+    let good = json!({
+        "preset": "Light",
+        "recordADrive": true,
+        "fromTheFuture": [1, 2],
+    });
+    let open_with = |place: &str, value: Value| {
+        let mut json = good.clone();
+        if !place.is_empty() {
+            *json.pointer_mut(place).unwrap() = value;
+        }
+        fs::write(folder.join("settings.json"), json.to_string()).unwrap();
+        let window = Window::open_in(&folder, 1.0);
+        let lost = window.harness.query_by_label(note).is_some();
+        let on = window.recorder.is_on();
+        (window.remote.preset(), on, lost)
+    };
+    let (light, balanced) = (BuiltIn::Light, BuiltIn::Balanced);
+    for (place, value, expected) in [
+        ("", json!(null), (light, true, false)),
+        ("/preset", json!("Mine"), (balanced, true, true)),
+        ("/recordADrive", json!("yes"), (light, false, true)),
+    ] {
+        assert_eq!(open_with(place, value), expected, "{place:?}");
+    }
+}
+
+#[test]
+fn the_main_window_says_so_too_when_a_choice_cannot_be_remembered() {
+    let in_the_way = empty_folder("window-forgets-preset").join("in the way");
+    fs::write(&in_the_way, "a file where the folder should be").unwrap();
+    let mut window = Window::open_in(&in_the_way, 1.0);
+    window.choose_preset("Light");
+    window.wait_for_note("won't be remembered");
+    assert_eq!(window.settings().preset, BuiltIn::Light.preset());
+}
+
+/// Zooming in with Ctrl and + leaves less room, as a smaller window would.
+#[test]
+fn the_preset_is_never_cut_off_at_the_side() {
+    let mut window = Window::open(1.0);
+    for width in [440.0, 300.0, 220.0] {
+        window.harness.set_size([width, 370.0].into());
+        window.harness.run();
+        let picker = (window.harness).get_by_role_and_label(Role::ComboBox, PRESET);
+        let rect = picker.rect();
+        assert!(rect.right() <= width, "it's at {rect:?} in {width}");
+    }
 }

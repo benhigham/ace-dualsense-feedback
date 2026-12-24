@@ -1,6 +1,7 @@
 //! Made-up recordings in, the reports that a controller would get out.
 
 use std::collections::BTreeSet;
+use std::io;
 use std::io::ErrorKind;
 use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
@@ -9,7 +10,8 @@ use std::time::{Duration, Instant};
 use ace_dualsense_feedback::connection::Connection;
 use ace_dualsense_feedback::controller::{CloseOnDrop, Controller};
 use ace_dualsense_feedback::log::Log;
-use ace_dualsense_feedback::playback::{Speed, play};
+use ace_dualsense_feedback::playback::{Played, Speed, play};
+use ace_dualsense_feedback::player_settings::LatestSettings;
 use ace_dualsense_feedback::recording::Recording;
 use ace_dualsense_feedback::usb::Usb;
 use feedback_core::usb::RELEASE;
@@ -38,6 +40,12 @@ pub fn check_smooth(reports: &[Effects]) {
     }
 }
 
+/// Plays a recording with the settings that a new player has.
+fn play_into(usb: &mut Usb<FakeDevice>, recording: Recording, speed: Speed) -> io::Result<Played> {
+    let settings = LatestSettings::default();
+    play(recording, speed, usb, &settings, None, |_, _| {})
+}
+
 /// A pause between two drives, each of them Resuming and then Driving.
 fn two_drives() -> MadeUp {
     MadeUp::new()
@@ -53,7 +61,7 @@ fn a_recording_writes_both_resistances_only_when_a_strength_changes() {
     let recording = Recording::open(&two_drives().save("usb-drives")).unwrap();
     let device = FakeDevice::default();
     let mut usb = Usb::new(device.clone());
-    play(recording, Speed::Max, &mut usb, None, |_, _| {}).unwrap();
+    play_into(&mut usb, recording, Speed::Max).unwrap();
     usb.release().unwrap();
 
     let mut effects = device.effects();
@@ -85,7 +93,7 @@ fn nothing_is_written_after_a_release_partway_through() {
     let usb = Usb::new(device.clone());
     let playing = thread::spawn({
         let mut usb = usb.clone();
-        move || play(recording, Speed::Real, &mut usb, None, |_, _| {}).map(|_| ())
+        move || play_into(&mut usb, recording, Speed::Real).map(|_| ())
     });
     let started = Instant::now();
     while device.reports().len() < 2 {
@@ -109,7 +117,7 @@ fn unplugging_the_controller_ends_the_playback() {
         unplugged_after: Some(1),
         ..FakeDevice::default()
     });
-    let error = play(recording, Speed::Max, &mut usb, None, |_, _| {}).unwrap_err();
+    let error = play_into(&mut usb, recording, Speed::Max).unwrap_err();
     assert!(error.to_string().contains("unplugged"), "{error}");
     assert!(usb.release().is_err());
     assert!(usb.release().is_err(), "it should try again");
@@ -142,7 +150,7 @@ fn abs_follows_the_controllers_own_trigger_and_not_aces_brake() {
     device.press(0, 0);
     device.press(255, 0);
     let mut usb = Usb::new(device.clone());
-    play(recording, Speed::Max, &mut usb, None, |_, _| {}).unwrap();
+    play_into(&mut usb, recording, Speed::Max).unwrap();
 
     let forces = brake_forces(&device.effects());
     // Balanced's forces when it's fully pressed.
@@ -171,7 +179,7 @@ fn abs_is_written_at_every_step_and_leaves_held_resistance_alone() {
     let recording = Recording::open(&braking_on_abs(0.3).save("usb-abs-writes")).unwrap();
     let device = FakeDevice::default();
     let mut usb = Usb::new(device.clone());
-    play(recording, Speed::Max, &mut usb, None, |_, _| {}).unwrap();
+    play_into(&mut usb, recording, Speed::Max).unwrap();
 
     let effects = device.effects();
     check_smooth(&effects);

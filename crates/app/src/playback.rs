@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use feedback_core::{Core, Settings, Status};
 
 use crate::connection::Connection;
+use crate::player_settings::LatestSettings;
 use crate::recorder::Recorder;
 use crate::recording::Recording;
 use crate::telemetry::{Latest, STEP};
@@ -35,7 +36,8 @@ pub struct Played {
 }
 
 /// Plays a whole recording into `connection`, calling `on_change` with the first status and then
-/// whenever it changes. A `recorder` records it as if ACE were running.
+/// whenever it changes. The player can change the settings meanwhile. A `recorder` records it as if
+/// ACE were running.
 ///
 /// If there's no controller to say where its triggers are, they're where the recording's pedals are.
 ///
@@ -44,11 +46,12 @@ pub fn play(
     mut recording: Recording,
     speed: Speed,
     connection: &mut impl Connection,
+    latest_settings: &LatestSettings,
     recorder: Option<&Recorder>,
     mut on_change: impl FnMut(Duration, Status),
 ) -> io::Result<Played> {
     let started = Instant::now();
-    let settings = Settings::default();
+    let mut settings = Settings::default();
     let mut core = Core::default();
     let mut latest = Latest::default();
     let mut tap = recorder.map(Recorder::tap);
@@ -78,6 +81,7 @@ pub fn play(
         let positions = (connection.trigger_positions()?)
             .or(pages.pedals())
             .unwrap_or_default();
+        latest_settings.update(&mut settings);
         let (status, frame) =
             core.step(now, &pages, positions, connection.capabilities(), &settings);
         connection.send(now, frame)?;

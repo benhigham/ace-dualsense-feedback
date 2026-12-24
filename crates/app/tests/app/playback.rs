@@ -1,11 +1,20 @@
 //! Made-up recordings in, state changes and captured frames out.
 
+use std::io;
 use std::time::Duration;
 
+use ace_dualsense_feedback::capture::Capture;
+use ace_dualsense_feedback::connection::Connection;
 use ace_dualsense_feedback::playback::Ending;
+use ace_dualsense_feedback::playback::{Speed, play};
+use ace_dualsense_feedback::player_settings::PlayerSettings;
+use ace_dualsense_feedback::presets::BuiltIn;
+use ace_dualsense_feedback::recording::Recording;
 use feedback_core::State::{self, Driving, Idle, Resuming};
+use feedback_core::{Capabilities, ControllerFrame, Trigger, TriggerPositions};
 
 use crate::made_up::{self, MadeUp};
+use crate::recorder::empty_folder;
 use crate::{play_all, states};
 
 fn changes(recording: MadeUp, name: &str) -> Vec<(u128, State)> {
@@ -136,4 +145,55 @@ fn unrecognised_telemetry_stays_idle_until_ace_restarts() {
         states(&changes),
         [(0, Idle), (1100, Resuming), (1104, Driving)]
     );
+}
+
+/// A player who changes their settings while something plays.
+struct Player {
+    settings: PlayerSettings,
+    capture: Capture,
+}
+
+impl Connection for Player {
+    fn capabilities(&self) -> Capabilities {
+        self.capture.capabilities()
+    }
+
+    fn trigger_positions(&mut self) -> io::Result<Option<TriggerPositions>> {
+        self.capture.trigger_positions()
+    }
+
+    fn send(&mut self, at: Duration, frame: ControllerFrame) -> io::Result<()> {
+        if at.as_millis() == 600 {
+            self.settings.set_preset(BuiltIn::Light);
+        }
+        self.capture.send(at, frame)
+    }
+}
+
+#[test]
+fn a_change_to_the_settings_is_in_the_next_steps_frame() {
+    let settings = PlayerSettings::load(&empty_folder("playback-settings"));
+    let latest = settings.latest();
+    let mut player = Player {
+        settings,
+        capture: Capture::default(),
+    };
+    let path = MadeUp::new()
+        .status(1, 2)
+        .counter_runs(6, 1000)
+        .save("settings-change");
+    let recording = Recording::open(&path).unwrap();
+    play(recording, Speed::Max, &mut player, &latest, None, |_, _| {}).unwrap();
+    let brake_at = |ms| {
+        let at = Duration::from_millis(ms);
+        let mut frames = player.capture.frames.iter();
+        frames
+            .find(|(time, _)| *time == at)
+            .unwrap()
+            .1
+            .brake_trigger
+    };
+    let held = |preset: BuiltIn| Trigger::Resistance(preset.preset().brake_resistance);
+    assert_eq!(brake_at(600), held(BuiltIn::Balanced));
+    assert_eq!(brake_at(604), held(BuiltIn::Light));
 }
