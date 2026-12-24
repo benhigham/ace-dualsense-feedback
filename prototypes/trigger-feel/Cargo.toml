@@ -4,6 +4,9 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
+# The main app's workspace is further up, and this isn't part of it.
+[workspace]
+
 # PROTOTYPE: throwaway code for issue #9. Never merge to main.
 [dependencies]
 serde = { version = "1", features = ["derive"] }

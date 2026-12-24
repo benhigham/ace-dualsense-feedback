@@ -5,6 +5,7 @@
 //!
 //! Run `trigger-feel.exe`. It opens a page at http://127.0.0.1:8737 to tune the feel while you hold
 //! the controller. `--sim` fakes a controller, so the page can be tried with no hardware (and on Linux).
+//! Extended for issue #101: a blind trial of ways to make the trigger effects subtler.
 //! `--port N` serves the page on another port.
 //! Only `feel.rs` is meant to outlive this prototype.
 
@@ -21,6 +22,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const PRESETS_FILE: &str = "trigger-feel-presets.json";
+const TRIAL_FILE: &str = "trigger-feel-trial.json";
 const PAGE: &str = include_str!("page.html");
 
 pub trait Controller: Send {
@@ -153,14 +155,15 @@ impl Default for Bench {
         Bench {
             speed: 120.0,
             abs: true,
-            abs_at: 0.7,
+            // Issue #101: early enough for every event to be at full strength at 60% of the travel.
+            abs_at: 0.4,
             lock: false,
-            lock_at: 0.8,
+            lock_at: 0.3,
             tc: false,
-            tc_at: 0.7,
+            tc_at: 0.4,
             spin: false,
-            spin_at: 0.6,
-            limiter: true,
+            spin_at: 0.25,
+            limiter: false,
             limiter_at: 0.9,
             max_rpm: 7000.0,
             climb: 2500.0,
@@ -289,6 +292,64 @@ fn limiter_presets() -> Vec<Preset> {
     ]
 }
 
+/// Issue #101: a way to make every trigger effect subtler. `push` and `drop` are shares of what the
+/// chosen preset does, and `duty` gives the new share of each beat that's caught.
+fn subtler(push: f32, drop: f32, duty: fn(f32) -> f32) -> Params {
+    let mut p = Params { steps: Steps::Fine, ..Params::default() };
+    // What issue #18 chose. It has no duty cycle, because it follows the engine cuts.
+    p.limiter.style = Style::Cut;
+    for e in [&mut p.abs, &mut p.lock, &mut p.tc, &mut p.spin, &mut p.limiter] {
+        (e.push, e.drop, e.duty) = (push, e.drop * drop, duty(e.duty));
+    }
+    p
+}
+
+/// The versions in the trial. The page only shows their letters until they're revealed.
+fn trial_versions() -> Vec<(&'static str, Params)> {
+    vec![
+        ("Standard: Balanced as it is", subtler(1.0, 1.0, |d| d)),
+        ("Softer 50%: PR #100's trigger effects gain at 50%", subtler(0.5, 0.5, |d| d)),
+        ("Softer 75%: the same at 75%", subtler(0.75, 0.75, |d| d)),
+        ("Shorter pushes: half as long, at full force", subtler(1.0, 1.0, |d| d * 0.5)),
+        ("Shorter gaps: lets go for half as long, at full force", subtler(1.0, 1.0, |d| 1.0 - (1.0 - d) * 0.5)),
+        ("Mix: 75% as strong, and pushes 75% as long", subtler(0.75, 0.75, |d| d * 0.75)),
+        ("Gentle push: a quarter of the push, but lets go fully", subtler(0.25, 1.0, |d| d)),
+    ]
+}
+
+/// Which version each letter is. It's shuffled on the first run and kept in a file, so that nobody
+/// knows it beforehand and restarting doesn't change it.
+fn trial_order() -> Vec<usize> {
+    let n = trial_versions().len();
+    let is_order = |o: &Vec<usize>| (0..n).all(|i| o.contains(&i)) && o.len() == n;
+    let saved = std::fs::read_to_string(TRIAL_FILE).ok().and_then(|s| serde_json::from_str(&s).ok());
+    if let Some(order) = saved.filter(is_order) {
+        return order;
+    }
+    let mut seed = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos() as u64;
+    let mut order: Vec<usize> = (0..n).collect();
+    for i in (1..n).rev() {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        order.swap(i, (seed >> 33) as usize % (i + 1));
+    }
+    if let Err(e) = std::fs::write(TRIAL_FILE, serde_json::to_string(&order).unwrap()) {
+        println!("Couldn't save {TRIAL_FILE}, so the letters will change if you restart: {e}");
+    }
+    order
+}
+
+/// The trial's presets, and what each letter really is.
+fn trial() -> (Vec<Preset>, Vec<String>) {
+    let versions = trial_versions();
+    let letters = trial_order().into_iter().zip('A'..);
+    letters
+        .map(|(i, letter)| {
+            let (what, params) = &versions[i];
+            (Preset { name: format!("Trial {letter}"), params: params.clone() }, format!("{letter} = {what}"))
+        })
+        .unzip()
+}
+
 fn fallback_presets() -> Vec<Preset> {
     let vib = fallback(Style::Vibrate, |e| (e.peak, e.peak_end) = (0.9, 0.9));
     let mut grips = vib.clone();
@@ -412,6 +473,8 @@ struct App {
     sequence: Mutex<Option<Instant>>,
     settings: Mutex<Settings>,
     presets: Mutex<Vec<Preset>>,
+    /// Issue #101: what each letter in the trial is.
+    trial_key: Vec<String>,
     preset: Mutex<(String, bool)>, // name, changed since loaded
     version: AtomicU64,
     view: Mutex<View>,
@@ -805,6 +868,7 @@ fn serve(addr: &str) {
                 a.version.fetch_add(1, SeqCst);
                 json("{}".into())
             }
+            (_, "/trial") => json(serde_json::to_string(&a.trial_key).unwrap()),
             (_, "/sequence") => {
                 let mut seq = a.sequence.lock().unwrap();
                 *seq = if seq.is_some() { None } else { Some(Instant::now()) };
@@ -843,9 +907,13 @@ fn main() {
             presets.push(f);
         }
     }
-    // Issue #18: the mute button starts by cycling the limiter presets.
-    let cycle: Vec<String> = presets.iter().map(|p| p.name.clone()).filter(|n| n.starts_with("Limiter")).collect();
-    let first = presets.iter().find(|p| p.name.starts_with("Limiter")).unwrap_or(&presets[0]).clone();
+    // Issue #101: the trial's versions always come from the code, and the mute button starts by
+    // cycling them.
+    let (trial, trial_key) = trial();
+    presets.retain(|p| !p.name.starts_with("Trial "));
+    let cycle: Vec<String> = trial.iter().map(|p| p.name.clone()).collect();
+    let first = trial[0].clone();
+    presets.extend(trial);
     let _ = APP.set(App {
         sim,
         sequence: Mutex::new(None),
@@ -858,13 +926,14 @@ fn main() {
             cycle,
         }),
         presets: Mutex::new(presets),
+        trial_key,
         preset: Mutex::new((first.name, false)),
         version: AtomicU64::new(1),
         view: Mutex::new(View::default()),
         voice: Mutex::new(None),
     });
 
-    println!("PROTOTYPE for issues #9, #15 and #18: trigger feel. Throwaway code.");
+    println!("PROTOTYPE for issues #9, #15, #18 and #101: trigger feel. Throwaway code.");
     #[cfg(windows)]
     {
         win::console_setup();

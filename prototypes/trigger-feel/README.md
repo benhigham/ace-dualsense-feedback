@@ -1,6 +1,6 @@
 # Prototype: what the triggers should feel like
 
-**Throwaway code.** It answers [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9): what should the brake and throttle triggers feel like? It was extended for [issue #15](https://github.com/benhigham/ace-dualsense-feedback/issues/15): what trigger events feel like without the unofficial force mode `0x01`, and whether the controller reports that mode. And for [issue #18](https://github.com/benhigham/ace-dualsense-feedback/issues/18): what the rev limiter feels like on the throttle trigger. Only [`src/feel.rs`](src/feel.rs), the feel model, is meant to outlive it.
+**Throwaway code.** It answers [issue #9](https://github.com/benhigham/ace-dualsense-feedback/issues/9): what should the brake and throttle triggers feel like? It was extended for [issue #15](https://github.com/benhigham/ace-dualsense-feedback/issues/15): what trigger events feel like without the unofficial force mode `0x01`, and whether the controller reports that mode. And for [issue #18](https://github.com/benhigham/ace-dualsense-feedback/issues/18): what the rev limiter feels like on the throttle trigger. And for [issue #101](https://github.com/benhigham/ace-dualsense-feedback/issues/101): how to make the trigger effects subtler. Only [`src/feel.rs`](src/feel.rs), the feel model, is meant to outlive it.
 
 ## Build
 
@@ -45,6 +45,26 @@ For the answer, note what you chose for each question and **Copy these settings*
 
 Starting values are from the [existing-apps research](https://github.com/benhigham/ace-dualsense-feedback/blob/research/existing-feedback-apps/docs/research/existing-feedback-apps.md). Lock is felt from a braking slip of 0.3 and is full at 0.8. Wheelspin is felt from 0.2 and is full at 0.6. Those thresholds sit above what ABS (-0.10 to -0.13) and TC (0.08 to 0.16) hold, per the [recording findings](https://github.com/benhigham/ace-dualsense-feedback/blob/prototype/telemetry-recorder/recorder/FINDINGS.md#slip-abs-and-tc). Slip effects fade out between 10 and 20 km/h.
 
+## Issue #101: how can the effects be subtler and still be felt?
+
+The program opens on this blind trial. Seven versions of every effect are called A to G, and all have the same resistance and frequency. One is Balanced as it is, and one is PR #100's trigger effects at 50%, which felt wrong. The page hides the values, and the letters are shuffled the first time the program runs. `trigger-feel-trial.json` keeps the order.
+
+**On the bench:**
+
+1. Close the app, DSX and Race Element. Start `trigger-feel.exe` and leave it on **Bench: no game**.
+2. In **Blind trial**, choose **ABS**. Hold the brake at about 60%, then press it fully, as firmly as in a race. Choose how each felt.
+3. Press **mute** for the next version. A voice says its letter. Go round again to compare close ones.
+4. Do the same for **TC**, then **Wheel lock** and **Wheelspin**. If it gets long, only try the best three or four from ABS.
+5. The **Limiter** starts at 90%, so only judge it fully pressed. It has no duty cycle, so some versions are the same.
+6. Note which version you'd choose as Subtle, and whether any were only felt while easing off.
+
+**In ACE,** before revealing anything:
+
+7. Set both of ACE's vibration sliders to 0. Choose **Live ACE**, and tick only your best two or three under **Mute cycles**.
+8. Drive a car with ABS and TC, and change version with mute.
+
+**Then** choose **Copy the results** and paste them into issue #101. They say what each letter was.
+
 ## Issue #15: without the force mode
 
 ### Readback (source **Probe: raw modes**)
@@ -76,7 +96,7 @@ Five presets make events with official modes only. Each keeps the chosen preset'
 
 ## Issue #18: the rev limiter
 
-The limiter is a fifth event on the throttle trigger, with TC and wheelspin. It is felt from rpm against the car's redline (`currentMaxRpm`), only while the throttle is pressed, and never in an electric car. The program now opens on **Limiter: pulse 28 Hz**, and mute cycles the five limiter presets. Each is **Held weight, pulsed events** with only the limiter changed.
+The limiter is a fifth event on the throttle trigger, with TC and wheelspin. It is felt from rpm against the car's redline (`currentMaxRpm`), only while the throttle is pressed, and never in an electric car. To compare them, tick only the limiter presets under **Mute cycles**. Each is **Held weight, pulsed events** with only the limiter changed.
 
 **What ACE does at the limiter** (from the 0.10.1 recordings): rpm bounces just under the redline, from about 100 below to 40 above, at a rate that depends on the car: about 16 Hz in the i30 N, about 35 Hz in the AMG GT2. ACE's own limiter flag comes on 300 below the redline, well before the engine cuts.
 

@@ -42,20 +42,27 @@
   .seg button.on { background: var(--accent); color: #fff; }
   textarea { width: 100%; height: 160px; font: 12px ui-monospace, Consolas, monospace; }
   pre.log { max-height: 260px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; margin: 6px 0; white-space: pre; }
+  body.blind .hide-blind, body.blind canvas, body.blind .mode, body.blind code { display: none; }
+  #trial table { border-collapse: collapse; margin: 10px 0; width: 100%; }
+  #trial th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 500; }
+  #trial td { padding: 3px 8px 3px 0; }
+  #trial tr.on td:first-child { font-weight: 700; color: var(--accent); }
+  #trial td select, #trial td input { width: 100%; }
   .cycle { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 6px; font-size: 13px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Trigger feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issues #9, #15 and #18</span></h1>
-  <p class="question">Issue #18: what should the rev limiter feel like on the throttle trigger, and how does it sit alongside TC and wheelspin? Press the throttle past the limiter point on the bench and the engine climbs into the limiter and bounces off it. Press <b>mute</b> to cycle the <b>Limiter</b> presets; each is <b>Held weight, pulsed events</b> with only the limiter changed. Hold the controller; every change applies at once.</p>
+  <h1>Trigger feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issues #9, #15, #18 and #101</span></h1>
+  <p class="question">Issue #101: how can the trigger effects be subtler and still be clearly felt? Choose an effect, squeeze its trigger, and press <b>mute</b> to change version. A voice says which one you have.</p>
   <div class="status" id="status"></div>
 </header>
 <main>
   <section>
+    <div class="card" id="trial"></div>
     <div class="card" id="trig-l"></div>
     <div class="card" id="trig-r"></div>
-    <div class="card">
+    <div class="card hide-blind">
       <h2>What the controller reports</h2>
       <div id="readback"></div>
       <pre class="log" id="log"></pre>
@@ -85,10 +92,10 @@
       <p class="hint">The controller's <b>mute button</b> loads the next ticked preset and a voice says its name, so you can compare while driving. Unsaved changes are lost when it does. Presets are kept in trigger-feel-presets.json next to the program.</p>
       <label style="display:block;margin-top:10px"><input type="checkbox" id="release"> Triggers off (no feedback at all, for comparison)</label>
     </div>
-    <div class="card" id="weight"></div>
-    <div class="card"><h2>Events</h2><div class="events" id="events"></div></div>
-    <div class="card" id="other"></div>
-    <div class="card">
+    <div class="card hide-blind" id="weight"></div>
+    <div class="card hide-blind"><h2>Events</h2><div class="events" id="events"></div></div>
+    <div class="card hide-blind" id="other"></div>
+    <div class="card hide-blind">
       <h2>Record the answer</h2>
       <button id="copy">Copy these settings</button>
       <p class="hint">Copies the current settings as JSON, to paste into the issue.</p>
@@ -117,6 +124,7 @@ const EVENT = [
   ['peak', { Pulse: 'Force at each catch', Cut: 'Force at each catch', Vibrate: 'Strength at the top', Grips: 'Grip strength', BurstGap: 'Burst strength', CutBurst: 'Burst strength' }, 0, 1, .01, ['Pulse', 'Cut', 'Vibrate', 'Grips', 'BurstGap', 'CutBurst']],
   ['peak_end', 'Strength at full press', 0, 1, .01, ['Vibrate']],
   ['drop', { Pulse: 'Weight let go between catches', Cut: 'Weight let go between catches', FallAway: 'Weight that falls away', PowerPulse: 'Reduction between catches (1 = 10 of 10)' }, 0, 1, .01, ['Pulse', 'Cut', 'FallAway', 'PowerPulse']],
+  ['push', 'Share of the push kept (0: only lets go)', 0, 1, .01, ['Pulse', 'Cut']],
   ['duty', 'Share of each beat caught', .05, .95, .01, ['Pulse', 'Grips', 'PowerPulse']],
   ['gap_ms', 'Gap in each beat (ms)', 0, 60, 1, ['OffGap', 'BurstGap']],
   ['gap_ms', 'Each burst lasts at least (ms)', 0, 60, 1, ['CutBurst']],
@@ -247,6 +255,80 @@ function renderSettings(data) {
   for (const [k, label, min, max, step] of THRESH) o.append(slider(P.thresholds, k, label, min, max, step));
 }
 
+// ---------- Issue #101: the blind trial ----------
+
+const TRIAL_EVENTS = { abs: ['ABS', 'brake'], lock: ['Wheel lock', 'brake'], tc: ['TC', 'throttle'], spin: ['Wheelspin', 'throttle'], limiter: ['Limiter', 'throttle'] };
+const FEELS = ['', 'Not felt', 'Only while easing off', 'Weak', 'Subtle but clear', 'Clear', 'Too much'];
+const trialFile = 'trigger-feel-trial';
+const TR = Object.assign({ event: 'abs', revealed: false, answers: {} }, JSON.parse(localStorage.getItem(trialFile) || '{}'));
+let trialKey = [];
+const keepTrial = () => localStorage.setItem(trialFile, JSON.stringify(TR));
+
+function trialEvent(key) {
+  TR.event = key; keepTrial();
+  for (const k of Object.keys(TRIAL_EVENTS)) S.bench[k] = k === key;
+  push(); renderTrial();
+}
+
+function renderTrial() {
+  const card = document.getElementById('trial'), [name, trigger] = TRIAL_EVENTS[TR.event];
+  const seg = el('div', { className: 'seg' });
+  for (const [k, [title]] of Object.entries(TRIAL_EVENTS)) {
+    const b = el('button', { textContent: title, className: k === TR.event ? 'on' : '' });
+    b.onclick = () => trialEvent(k);
+    seg.append(b);
+  }
+  const answers = TR.answers[TR.event] ??= {};
+  const table = el('table', {}, el('tr', {}, ...['Version', 'Part-way (about 60%)', 'Fully pressed', 'Notes'].map(t => el('th', { textContent: t }))));
+  for (const line of trialKey) {
+    const letter = line[0], a = answers[letter] ??= {};
+    const load = el('button', { textContent: letter });
+    load.onclick = () => post('/preset/load', { name: 'Trial ' + letter });
+    const feel = where => {
+      const s = el('select', { ariaLabel: `${letter}, ${where}` });
+      for (const f of FEELS) s.append(el('option', { value: f, textContent: f || '…', selected: (a[where] || '') === f }));
+      s.onchange = () => { a[where] = s.value; keepTrial(); };
+      return s;
+    };
+    const notes = el('input', { type: 'text', value: a.notes || '', ariaLabel: `${letter}, notes` });
+    notes.oninput = () => { a.notes = notes.value; keepTrial(); };
+    const row = el('tr', {}, ...[load, feel('partWay'), feel('full'), notes].map(c => el('td', {}, c)));
+    row.dataset.letter = letter;
+    table.append(row);
+  }
+  const reveal = el('button', { textContent: TR.revealed ? 'Hide what they are' : 'Reveal what they are' });
+  reveal.onclick = () => { TR.revealed = !TR.revealed; keepTrial(); renderTrial(); };
+  const copy = el('button', { className: 'primary', textContent: 'Copy the results' });
+  const out = el('textarea', { hidden: true });
+  copy.onclick = async () => {
+    out.value = trialResults();
+    try { await navigator.clipboard.writeText(out.value); copy.textContent = 'Copied, with what they are'; } catch { out.hidden = false; out.select(); }
+  };
+  card.replaceChildren(el('h2', { textContent: 'Blind trial' }), seg,
+    el('p', { className: 'hint', textContent: `${name} plays once the ${trigger} is past about 40%. Hold it at about 60%, then press it fully, as firmly as you would in a race.` + (TR.event === 'limiter' ? ' It starts at 90%, so only judge it fully pressed.' : '') }),
+    table, el('div', { className: 'presets' }, copy, reveal), out);
+  if (TR.revealed) card.append(el('pre', { className: 'log', textContent: trialKey.join('\n') }));
+}
+
+/// The results in Markdown. They include what each letter is, but don't show it on the page first.
+function trialResults() {
+  const lines = ['**Blind trial**', ''];
+  for (const [k, [name]] of Object.entries(TRIAL_EVENTS)) {
+    const rows = Object.entries(TR.answers[k] || {}).filter(([, a]) => a.partWay || a.full || a.notes);
+    if (!rows.length) continue;
+    lines.push(`| ${name} | Part-way | Fully pressed | Notes |`, '| --- | --- | --- | --- |');
+    for (const [letter, a] of rows) lines.push(`| ${letter} | ${a.partWay || ''} | ${a.full || ''} | ${(a.notes || '').replaceAll('|', '/')} |`);
+    lines.push('');
+  }
+  return [...lines, 'What they are:', '', ...trialKey.map(l => '- ' + l)].join('\n');
+}
+
+function trialTick(st) {
+  const on = st.preset.startsWith('Trial ');
+  document.body.classList.toggle('blind', on && !TR.revealed);
+  for (const row of document.querySelectorAll('#trial tr[data-letter]')) row.className = st.preset === 'Trial ' + row.dataset.letter ? 'on' : '';
+}
+
 function triggerCard(side, st) {
   const cfg = SIDES[side], t = st.out[side === 'l' ? 'left' : 'right'];
   const card = document.getElementById('trig-' + side);
@@ -291,6 +373,8 @@ async function tick() {
       `<span>Controller says: ${st.active}</span>` +
       `<span>Writes: ${st.writes_per_s}/s</span>` +
       `<span class="${st.other_writers ? 'warn' : ''}">Other programs' writes: ${st.other_writers}</span>`;
+    if (!trialKey.length) { trialKey = await (await fetch('/trial')).json(); trialEvent(TR.event); }
+    trialTick(st);
     if (S) { triggerCard('l', st); triggerCard('r', st); }
     const R = st.readback, names = ['off', 'feedback', 'weapon', 'vibration'];
     document.getElementById('readback').innerHTML =

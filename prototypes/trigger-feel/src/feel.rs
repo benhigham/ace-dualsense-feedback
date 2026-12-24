@@ -109,6 +109,9 @@ pub struct Event {
     pub peak_end: f32,
     /// Pulse: share of the weight that lets go between catches. FallAway: share that drains.
     pub drop: f32,
+    /// Issue #101, Pulse and Cut: how much of the way from the weight up to `peak` a catch pushes. At
+    /// 0 the trigger only lets go.
+    pub push: f32,
     /// Pulse and Grips: share of each beat spent caught.
     pub duty: f32,
     pub attack_ms: f32,
@@ -129,6 +132,7 @@ impl Default for Event {
             peak: 0.8,
             peak_end: 0.8,
             drop: 0.8,
+            push: 1.0,
             duty: 0.4,
             attack_ms: 30.0,
             release_ms: 100.0,
@@ -395,8 +399,8 @@ impl Feel {
                 let (ev, env) = (events[i], &self.env[i]);
                 let e = env.level;
                 match ev.style {
-                    Style::Pulse if env.caught(ev) => lerp(f, f.max(ev.peak), e),
-                    Style::Cut if self.cut => lerp(f, f.max(ev.peak), e),
+                    Style::Pulse if env.caught(ev) => lerp(f, f.max(ev.peak), e * ev.push),
+                    Style::Cut if self.cut => lerp(f, f.max(ev.peak), e * ev.push),
                     Style::Pulse | Style::Cut | Style::FallAway => f * (1.0 - ev.drop * e),
                     _ => f,
                 }
@@ -464,4 +468,28 @@ pub fn ramp(x: f32, from: f32, full: f32) -> f32 {
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ramp(x, a, b);
     t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// The forces that ABS settles into with the brake this far down.
+    fn abs_forces(push: f32, drop: f32, l2: f32) -> Vec<u8> {
+        let mut p = Params { steps: Steps::Fine, ..Params::default() };
+        (p.abs.push, p.abs.drop) = (push, p.abs.drop * drop);
+        let t = Telemetry { speed: 120.0, brake: l2, abs: true, ..Default::default() };
+        let mut feel = Feel::default();
+        let forces: Vec<u8> = (0..200).map(|_| feel.step(&p, &t, l2, 0.0, 0.004).left.effect[2]).collect();
+        forces[50..].iter().copied().collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Issue #101: the trial has to compare what the app really did.
+    #[test]
+    fn softer_versions_match_the_apps_gains() {
+        assert_eq!(abs_forces(1.0, 1.0, 0.6), [32, 204]);
+        assert_eq!(abs_forces(0.5, 0.5, 0.6), [97, 183]);
+        assert_eq!(abs_forces(0.5, 0.5, 1.0), [153, 255]);
+    }
 }
