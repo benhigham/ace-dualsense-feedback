@@ -88,23 +88,23 @@ fn driving(change: impl FnOnce(&mut Settings)) -> Ace {
 }
 
 fn all_burst(settings: &mut Settings) {
-    settings.abs.style = AidStyle::Burst;
-    settings.wheel_lock.style = SlipStyle::Burst;
-    settings.tc.style = AidStyle::Burst;
-    settings.wheelspin.style = SlipStyle::Burst;
-    settings.limiter.style = LimiterStyle::Burst;
+    settings.preset.abs.style = AidStyle::Burst;
+    settings.preset.wheel_lock.style = SlipStyle::Burst;
+    settings.preset.tc.style = AidStyle::Burst;
+    settings.preset.wheelspin.style = SlipStyle::Burst;
+    settings.preset.limiter.style = LimiterStyle::Burst;
 }
 
 fn all_vibration(settings: &mut Settings) {
-    settings.abs.style = AidStyle::Vibration;
-    settings.wheel_lock.style = SlipStyle::Vibration;
-    settings.tc.style = AidStyle::Vibration;
-    settings.wheelspin.style = SlipStyle::Vibration;
+    settings.preset.abs.style = AidStyle::Vibration;
+    settings.preset.wheel_lock.style = SlipStyle::Vibration;
+    settings.preset.tc.style = AidStyle::Vibration;
+    settings.preset.wheelspin.style = SlipStyle::Vibration;
 }
 
 fn all_drop(settings: &mut Settings) {
-    settings.wheel_lock.style = SlipStyle::ResistanceDrop;
-    settings.wheelspin.style = SlipStyle::ResistanceDrop;
+    settings.preset.wheel_lock.style = SlipStyle::ResistanceDrop;
+    settings.preset.wheelspin.style = SlipStyle::ResistanceDrop;
 }
 
 /// The same trigger for how many steps in a row, for each time it changes.
@@ -173,7 +173,7 @@ fn a_burst_starts_with_the_event_and_grows_as_it_fades_in() {
 fn a_burst_follows_its_own_settings() {
     let mut ace = driving(|settings| {
         all_burst(settings);
-        let burst = &mut settings.abs.steady.burst;
+        let burst = &mut settings.preset.abs.steady.burst;
         burst.amplitude = 50;
         burst.duration = Duration::from_millis(32);
         burst.frequency = 90;
@@ -315,7 +315,7 @@ fn a_limiter_burst_lasts_at_least_15_ms_from_when_it_is_strong_enough_to_feel() 
     // A weak burst takes longer to get there.
     let mut ace = driving(|settings| {
         all_burst(settings);
-        settings.limiter.burst.amplitude = 30;
+        settings.preset.limiter.burst.amplitude = 30;
     });
     ace.set_throttle(1.0, false);
     let mut triggers = run_below(&mut ace, 0, 12);
@@ -347,8 +347,8 @@ fn a_resistance_drop_follows_slip_up_to_its_set_share() {
     ] {
         let mut ace = driving(|settings| {
             all_drop(settings);
-            settings.wheel_lock.drop_depth = depth;
-            settings.wheelspin.drop_depth = depth;
+            settings.preset.wheel_lock.drop_depth = depth;
+            settings.preset.wheelspin.drop_depth = depth;
         });
         event.slip(&mut ace, slip);
         ace.run(200);
@@ -446,7 +446,7 @@ fn without_the_force_mode_the_limiters_pulses_play_as_bursts() {
 
 #[test]
 fn a_fallback_ignores_the_settings_of_the_style_it_borrows() {
-    for mut ace in without_force_mode(|settings| settings.abs.steady.burst.amplitude = 10) {
+    for mut ace in without_force_mode(|settings| settings.preset.abs.steady.burst.amplitude = 10) {
         check_bursts(Event::Abs, &mut ace);
     }
 }

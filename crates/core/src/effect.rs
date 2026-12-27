@@ -19,6 +19,8 @@ pub(crate) struct FeltEvent {
     /// How long it has been felt for, which is what the beats follow. It carries on through a gap
     /// that's too short for the effect to fade out.
     felt_for: Duration,
+    /// How long each beat lasts, if it has its own frequency.
+    beat: Option<Duration>,
     last_step: Duration,
 }
 
@@ -65,15 +67,30 @@ impl FeltEvent {
         };
     }
 
+    /// Sets how long each beat lasts. If that changes, the current beat carries on from as far
+    /// through as it was.
+    pub(crate) fn set_beat(&mut self, beat: Duration) {
+        if let Some(last) = self.beat.replace(beat)
+            && last != beat
+        {
+            let through = self.time_into(last).div_duration_f64(last);
+            self.felt_for = beat.mul_f64(through);
+        }
+    }
+
     /// The amplitude, from 0 to 8, of a vibration that has this one at full strength, as a
     /// percentage. At 0, the event is too weak to be felt.
     pub(crate) fn amplitude(&self, full: u8) -> u8 {
         amplitude_at(self.level, full)
     }
 
-    /// How far it is into its current beat, if a beat lasts this long. The first one starts when
-    /// it's first felt.
-    pub(crate) fn time_into_beat(&self, beat: Duration) -> Duration {
+    /// How far it is into its current beat. The first one starts when it's first felt.
+    pub(crate) fn time_into_beat(&self) -> Duration {
+        self.beat
+            .map_or(Duration::ZERO, |beat| self.time_into(beat))
+    }
+
+    fn time_into(&self, beat: Duration) -> Duration {
         // Whole nanoseconds, because rounding could move a beat to the next step.
         Duration::from_nanos((self.felt_for.as_nanos() % beat.as_nanos()) as u64)
     }

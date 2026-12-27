@@ -156,11 +156,11 @@ fn a_changed_curve_is_in_the_next_frame() {
         end: 40,
         wall: 80,
     };
-    ace.settings.brake_resistance = brake;
+    ace.settings.preset.brake_resistance = brake;
     ace.run(4);
     assert_eq!(ace.frame.brake_trigger, Trigger::Resistance(brake));
     assert_eq!(ace.frame.throttle_trigger, FULL.throttle_trigger);
-    ace.settings.throttle_resistance = throttle;
+    ace.settings.preset.throttle_resistance = throttle;
     ace.run(4);
     assert_eq!(ace.frame.throttle_trigger, Trigger::Resistance(throttle));
 }

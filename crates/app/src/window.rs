@@ -1,24 +1,25 @@
-//! The small window that shows the status, and a page of app settings, which can also record a
-//! drive for a bug report.
+//! The small window that shows the status and the preset, and a page of app settings,
+//! which can also record a drive for a bug report.
 //!
 //! It receives statuses over a channel, and the recorder does its work on other threads, so however
 //! slow the window is, the telemetry never waits for it. The tray gets the statuses from the same
 //! place, through a `Remote`, without waiting for the window. Opening the app again uses one too.
 
-use std::io;
 use std::mem;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui::{
-    CentralPanel, Color32, Context, FontId, Frame, Response, RichText, ScrollArea, Sense, Sides,
-    TextStyle, Theme, Ui, ViewportBuilder, ViewportCommand, accesskit::Live, vec2,
+    Align, CentralPanel, Color32, ComboBox, Context, FontId, Frame, Layout, Response, RichText,
+    ScrollArea, Sense, Sides, TextStyle, Theme, Ui, ViewportBuilder, ViewportCommand,
+    accesskit::Live, vec2,
 };
 
-use crate::app_settings::AppSettings;
 use crate::log::Log;
 use crate::message::{AMBER, BACKGROUND, BLUE, Message, TITLE};
+use crate::player_settings::PlayerSettings;
+use crate::presets::BuiltIn;
 use crate::recorder::Recorder;
 use crate::status::AppStatus;
 #[cfg(windows)]
@@ -31,6 +32,9 @@ pub const SIZE: [f32; 2] = [440.0, 370.0];
 const REPORT_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new");
 
 const QUIET_TEXT: Color32 = Color32::from_rgb(150, 157, 170);
+
+/// The room for what a control is for.
+const NAME_WIDTH: f32 = 130.0;
 
 /// Why the window closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +51,7 @@ pub enum Closed {
 pub fn run(
     statuses: Receiver<AppStatus>,
     recorder: Recorder,
-    settings: AppSettings,
+    settings: PlayerSettings,
     log: Log,
     on_open: impl FnOnce(Remote),
 ) -> eframe::Result<Closed> {
@@ -61,15 +65,14 @@ pub fn run(
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    let shared = Arc::new(Mutex::new(Shared::default()));
+    let shared = Shared::new(settings);
     eframe::run_native(
         TITLE,
         options,
         Box::new({
             let shared = shared.clone();
             |cc| {
-                let window =
-                    StatusWindow::with_shared(&cc.egui_ctx, statuses, recorder, settings, shared);
+                let window = StatusWindow::with_shared(&cc.egui_ctx, statuses, recorder, shared);
                 on_open(window.remote());
                 #[cfg(windows)]
                 let window = window.with_tray(log);
@@ -85,13 +88,12 @@ pub fn run(
 }
 
 /// Where the window finds the latest status, and what else it needs to know.
-#[derive(Default)]
 struct Shared {
+    /// The tray can change these too.
+    settings: PlayerSettings,
     status: AppStatus,
     ended: bool,
     tray_icon: TrayIconState,
-    /// Whether the player wants a tray icon, which is the "Keep in tray" setting.
-    wants_tray_icon: bool,
     /// Whether the player has asked for the window, from the tray or by opening the app again. It
     /// lasts until the window has opened.
     open: bool,
@@ -99,6 +101,20 @@ struct Shared {
     /// hide it.
     quit: bool,
     note: Note,
+}
+
+impl Shared {
+    fn new(settings: PlayerSettings) -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
+            settings,
+            status: AppStatus::default(),
+            ended: false,
+            tray_icon: TrayIconState::default(),
+            open: false,
+            quit: false,
+            note: Note::default(),
+        }))
+    }
 }
 
 /// Whether there's a tray icon to bring the window back with.
@@ -177,7 +193,17 @@ impl Remote {
 
     /// Whether the player wants a tray icon.
     pub fn wants_tray_icon(&self) -> bool {
-        self.shared.lock().unwrap().wants_tray_icon
+        self.shared.lock().unwrap().settings.keep_in_tray()
+    }
+
+    pub fn preset(&self) -> BuiltIn {
+        self.shared.lock().unwrap().settings.preset()
+    }
+
+    /// Changes the preset at once, whether or not the window is hidden, and has the window show it.
+    pub fn choose_preset(&self, preset: BuiltIn) {
+        self.shared.lock().unwrap().settings.set_preset(preset);
+        self.ctx.request_repaint();
     }
 
     /// Says whether there's a tray icon. Closing the window can only hide it while there is.
@@ -205,9 +231,6 @@ enum Page {
 pub struct StatusWindow {
     remote: Remote,
     recorder: Recorder,
-    settings: AppSettings,
-    /// Why the settings couldn't be saved, if they couldn't the last time one changed.
-    not_remembered: Option<io::Error>,
     page: Page,
     /// Kept only so that the icon goes when the window does.
     #[cfg(windows)]
@@ -221,21 +244,19 @@ impl StatusWindow {
         ctx: &Context,
         statuses: Receiver<AppStatus>,
         recorder: Recorder,
-        settings: AppSettings,
+        settings: PlayerSettings,
     ) -> Self {
-        Self::with_shared(ctx, statuses, recorder, settings, Arc::default())
+        Self::with_shared(ctx, statuses, recorder, Shared::new(settings))
     }
 
     fn with_shared(
         ctx: &Context,
         statuses: Receiver<AppStatus>,
         recorder: Recorder,
-        settings: AppSettings,
         shared: Arc<Mutex<Shared>>,
     ) -> Self {
         set_style(ctx);
-        recorder.set_on(settings.record_a_drive());
-        shared.lock().unwrap().wants_tray_icon = settings.keep_in_tray();
+        recorder.set_on(shared.lock().unwrap().settings.record_a_drive());
         // Waking the window can mean waiting for it, so a thread of its own does that.
         thread::spawn({
             let (ctx, shared) = (ctx.clone(), shared.clone());
@@ -254,8 +275,6 @@ impl StatusWindow {
                 shared,
             },
             recorder,
-            settings,
-            not_remembered: None,
             page: Page::default(),
             #[cfg(windows)]
             tray: None,
@@ -306,25 +325,55 @@ impl StatusWindow {
         keep_in_view(&button);
     }
 
+    fn show_preset(&self, ui: &mut Ui) {
+        let in_use = self.remote.preset();
+        show_named(ui, "Preset", ui.spacing().combo_width, |ui, label| {
+            let picker = ComboBox::from_id_salt("preset").selected_text(in_use.name());
+            let picker = picker.show_ui(ui, |ui| {
+                for preset in BuiltIn::ALL {
+                    if (ui.selectable_label(preset == in_use, preset.name())).clicked() {
+                        self.remote.choose_preset(preset);
+                        // Only a click with the mouse would close it by itself.
+                        ui.close();
+                    }
+                }
+            });
+            let was_open = picker.inner.is_some();
+            let picker = picker.response.labelled_by(label.id);
+            let closed = was_open && !ComboBox::is_open(ui.ctx(), picker.id);
+            // The keyboard was on something in the list, which has gone.
+            if closed && !ui.input(|input| input.pointer.any_click()) {
+                picker.request_focus();
+            }
+            keep_in_view(&picker);
+        });
+    }
+
+    /// Says what went wrong with remembering the player's choices, if anything.
+    fn show_problem(&self, ui: &mut Ui) {
+        let problem = self.remote.shared.lock().unwrap().settings.problem();
+        if let Some(problem) = problem {
+            show_note(ui, &problem, AMBER);
+        }
+    }
+
     fn show_app_settings(&mut self, ui: &mut Ui) {
-        let tray_icon = self.remote.shared.lock().unwrap().tray_icon;
+        let (tray_icon, mut on) = {
+            let shared = self.remote.shared.lock().unwrap();
+            (shared.tray_icon, shared.settings.keep_in_tray())
+        };
         // It couldn't do anything then.
         if tray_icon != TrayIconState::Unavailable {
             show_heading(ui, "Window");
-            let mut on = self.settings.keep_in_tray();
             let switch = ui.checkbox(&mut on, "Keep running in the tray when I close the window");
             if switch.changed() {
-                self.not_remembered = self.settings.set_keep_in_tray(on).err();
-                self.remote.shared.lock().unwrap().wants_tray_icon = on;
+                let mut shared = self.remote.shared.lock().unwrap();
+                shared.settings.set_keep_in_tray(on);
             }
             keep_in_view(&switch);
         }
         show_heading(ui, "Reporting a problem");
         self.show_recording(ui);
-        if let Some(error) = &self.not_remembered {
-            let text = format!("Your choices won't be remembered when the app closes: {error}");
-            show_note(ui, &text, AMBER);
-        }
     }
 
     fn show_recording(&mut self, ui: &mut Ui) {
@@ -348,8 +397,8 @@ impl StatusWindow {
 
     fn set_recording(&mut self, on: bool) {
         self.recorder.set_on(on);
-        self.not_remembered = self.settings.set_record_a_drive(on).err();
         let mut shared = self.remote.shared.lock().unwrap();
+        shared.settings.set_record_a_drive(on);
         if !matches!(shared.note, Note::Saving) {
             shared.note = Note::default();
         }
@@ -376,6 +425,26 @@ fn show_heading(ui: &mut Ui, text: &str) -> Response {
     ui.label(RichText::new(text).color(Color32::WHITE).strong())
 }
 
+/// Shows a control after its name, which `show` gets. If the player has zoomed in so far that
+/// there's less room than `least`, the name has its own line.
+fn show_named(ui: &mut Ui, name: &str, least: f32, show: impl FnOnce(&mut Ui, &Response)) {
+    let beside_name = ui.available_width() - NAME_WIDTH - ui.spacing().item_spacing.x;
+    if beside_name < least {
+        let label = ui.label(name);
+        ui.horizontal(|ui| show(ui, &label));
+        return;
+    }
+    ui.horizontal(|ui| {
+        let size = vec2(NAME_WIDTH, ui.spacing().interact_size.y);
+        let layout = Layout::left_to_right(Align::Center);
+        let name = ui.allocate_ui_with_layout(size, layout, |ui| {
+            ui.set_min_width(NAME_WIDTH);
+            ui.label(name)
+        });
+        show(ui, &name.inner);
+    });
+}
+
 /// Shows small text that screen readers announce when it appears or changes.
 fn show_note(ui: &mut Ui, text: &str, colour: Color32) {
     let label = ui.label(RichText::new(text).color(colour).size(12.5));
@@ -400,7 +469,7 @@ impl eframe::App for StatusWindow {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         } else if close_requested {
-            if shared.wants_tray_icon && shared.tray_icon == TrayIconState::Shown {
+            if shared.settings.keep_in_tray() && shared.tray_icon == TrayIconState::Shown {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             } else {
@@ -423,10 +492,12 @@ impl eframe::App for StatusWindow {
                     .min_scrolled_height(0.0)
                     .show(ui, |ui| {
                         self.show_status(ui);
-                        if self.page == Page::AppSettings {
-                            ui.separator();
-                            self.show_app_settings(ui);
+                        ui.separator();
+                        match self.page {
+                            Page::Main => self.show_preset(ui),
+                            Page::AppSettings => self.show_app_settings(ui),
                         }
+                        self.show_problem(ui);
                     });
             });
     }

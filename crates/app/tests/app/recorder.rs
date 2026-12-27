@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::playback::{Ending, Speed, play};
+use ace_dualsense_feedback::player_settings::LatestSettings;
 use ace_dualsense_feedback::recorder::{NotSaved, Recorder, Tap};
 use ace_dualsense_feedback::recording::{Content, PageKind, Recording};
 use feedback_core::State::{Driving, Idle, Resuming};
@@ -50,6 +51,7 @@ pub fn record(path: &Path, recorder: &Recorder) {
         recording,
         Speed::Max,
         &mut capture,
+        &LatestSettings::default(),
         Some(recorder),
         |_, _| {},
     )

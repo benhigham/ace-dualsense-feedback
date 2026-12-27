@@ -1,0 +1,53 @@
+{
+  "brakeResistance": { "initial": 35, "atWall": 75, "end": 100, "wall": 85 },
+  "throttleResistance": { "initial": 20, "atWall": 45, "end": 60, "wall": 90 },
+  "abs": {
+    "style": "pulse",
+    "attackMs": 30,
+    "releaseMs": 100,
+    "frequencyHz": 16,
+    "dutyCycle": 40,
+    "pulse": { "force": 80, "depth": 80 },
+    "burst": { "amplitude": 100, "durationMs": 20, "frequencyHz": 60 },
+    "vibration": { "amplitude": 90 }
+  },
+  "wheelLock": {
+    "style": "pulse",
+    "attackMs": 50,
+    "releaseMs": 135,
+    "frequencyHz": 8,
+    "dutyCycle": 40,
+    "pulse": { "force": 80, "depth": 85 },
+    "burst": { "amplitude": 100, "durationMs": 20, "frequencyHz": 60 },
+    "vibration": { "amplitude": 90 },
+    "resistanceDrop": { "depth": 100 }
+  },
+  "tc": {
+    "style": "pulse",
+    "attackMs": 10,
+    "releaseMs": 60,
+    "frequencyHz": 25,
+    "dutyCycle": 50,
+    "pulse": { "force": 55, "depth": 60 },
+    "burst": { "amplitude": 100, "durationMs": 20, "frequencyHz": 60 },
+    "vibration": { "amplitude": 90 }
+  },
+  "wheelspin": {
+    "style": "pulse",
+    "attackMs": 18,
+    "releaseMs": 100,
+    "frequencyHz": 20,
+    "dutyCycle": 40,
+    "pulse": { "force": 60, "depth": 70 },
+    "burst": { "amplitude": 100, "durationMs": 20, "frequencyHz": 60 },
+    "vibration": { "amplitude": 90 },
+    "resistanceDrop": { "depth": 100 }
+  },
+  "limiter": {
+    "style": "pulse",
+    "attackMs": 30,
+    "releaseMs": 100,
+    "pulse": { "force": 78, "depth": 80 },
+    "burst": { "amplitude": 100, "durationMs": 15, "frequencyHz": 60 }
+  }
+}

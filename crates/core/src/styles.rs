@@ -147,13 +147,19 @@ impl SteadySettings {
         Duration::from_secs(1) / u32::from(self.frequency.max(1))
     }
 
+    /// Follows an event from one step to the next.
+    pub(crate) fn update(&self, event: &mut FeltEvent, now: Duration, strength: f32) {
+        event.set_beat(self.beat());
+        event.update(now, &self.fade, strength);
+    }
+
     fn pulse(&self, event: &FeltEvent) -> Doing {
-        let beat = self.beat();
-        (self.pulse).doing(event.time_into_beat(beat) < beat * u32::from(self.duty_cycle) / 100)
+        let pushing_back = self.beat() * u32::from(self.duty_cycle) / 100;
+        self.pulse.doing(event.time_into_beat() < pushing_back)
     }
 
     fn burst(&self, event: &FeltEvent, burst: &Burst) -> Doing {
-        burst.doing(event.time_into_beat(self.beat()) < burst.duration)
+        burst.doing(event.time_into_beat() < burst.duration)
     }
 
     fn vibration(&self, amplitude: u8) -> Doing {

@@ -7,11 +7,12 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use super::{ICON_SIZE, Look};
 use crate::log::Log;
+use crate::presets::BuiltIn;
 use crate::window::{Remote, TrayIconState};
 use crate::windows::handle_messages;
 
@@ -84,6 +85,8 @@ struct Shown {
     menu: Menu,
     /// The first line of the menu.
     status: MenuItem,
+    /// The presets, with a tick beside the one in use.
+    presets: [(BuiltIn, CheckMenuItem); BuiltIn::ALL.len()],
     icon: Option<TrayIcon>,
     look: Look,
     /// When the app last checked that the icon is really there, if it has.
@@ -99,14 +102,26 @@ impl Shown {
                     remote.open();
                 }
                 QUIT => remote.quit(),
-                _ => {}
+                other => {
+                    let mut presets = BuiltIn::ALL.into_iter();
+                    if let Some(preset) = presets.find(|preset| preset.name() == other) {
+                        remote.choose_preset(preset);
+                    }
+                }
             }
         })));
         let look = Look::from(remote.status());
         let status = MenuItem::new(look.words(), false, None);
         // The letter after each & chooses it from the keyboard.
-        let menu = Menu::with_items(&[
-            &status,
+        let presets = BuiltIn::ALL.map(|preset| {
+            let name = preset.name();
+            let in_use = preset == remote.preset();
+            let item = CheckMenuItem::with_id(name, format!("&{name}"), true, in_use, None);
+            (preset, item)
+        });
+        let menu = Menu::with_items(&[&status, &PredefinedMenuItem::separator()])?;
+        menu.append_items(&presets.each_ref().map(|(_, item)| item as &dyn IsMenuItem))?;
+        menu.append_items(&[
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id(OPEN, "&Open", true, None),
             &MenuItem::with_id(QUIT, "&Quit", true, None),
@@ -119,6 +134,7 @@ impl Shown {
             remote,
             menu,
             status,
+            presets,
             icon,
             look,
             checked: None,
@@ -137,6 +153,7 @@ impl Shown {
             self.remote.set_tray_icon(TrayIconState::Off);
             return;
         }
+        self.mark_preset();
         let look = Look::from(self.remote.status());
         let changed = look != self.look;
         let checked_lately = (self.checked).is_some_and(|at| at.elapsed() < CHECK_EVERY);
@@ -153,6 +170,17 @@ impl Shown {
             false => TrayIconState::Unavailable,
         });
         self.checked = Some(Instant::now());
+    }
+
+    /// Choosing a preset flips its own tick, even if it was in use already, so this goes by what
+    /// each item shows now.
+    fn mark_preset(&self) {
+        let in_use = self.remote.preset();
+        for (preset, item) in &self.presets {
+            if item.is_checked() != (*preset == in_use) {
+                item.set_checked(*preset == in_use);
+            }
+        }
     }
 
     fn show(&self, changed: bool) -> Result<()> {
