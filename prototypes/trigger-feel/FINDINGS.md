@@ -183,3 +183,31 @@ From the 0.10.1 recordings, before any feel testing:
 
 - **Burst values at fast rates:** at 35 Hz the cut lasts about 12 ms, shorter than one cycle of 60 Hz. The 15 ms minimum covers it on the bench; not tuned further.
 - **Google Drive flagged the cross-compiled `trigger-feel.exe` as a virus.** It was unsigned, with no version details. It's almost certainly a false positive, but v1's exe may meet the same thing.
+
+# Issue #101: subtler trigger effects
+
+For [issue #101](https://github.com/benhigham/ace-dualsense-feedback/issues/101). Same controller, on the bench, then the best two in live ACE.
+
+## Session 1: a good Subtle
+
+Seven blind versions of every effect, at Standard resistance. The ratings are in [the maintainer's comment](https://github.com/benhigham/ace-dualsense-feedback/issues/101#issuecomment-8139615643).
+
+| Version | Result |
+| --- | --- |
+| Gentle push: a quarter of the push, lets go fully | **Chosen as Subtle.** The pick for wheel lock and TC, and preferred in ACE |
+| Standard | Kept as Standard. Too aggressive in ACE for a subtle setting |
+| Shorter gaps: lets go for half as long | Good part-way, but "crunchy" near full press on ABS and TC |
+| Shorter pushes: half as long | Clear, but "tappy" on wheel lock |
+| Softer 75%, softer 50%, and the mix (75% as strong, pushes 75% as long) | Strange or muddy, so not tried further |
+
+- **An effect has to let go as far as Standard does.** Every version that did was usable, and every one that let go less was rejected. How hard it pushes matters much less.
+- **The size of the swing isn't what counts.** With TC part-way, softer 75% goes from 51 to 129 and the gentle push from 37 to 105. The gentle push swings less, but was the pick.
+- **At full press, the gentle push is the same as Standard,** except on the limiter, because the resistance there is already at or above the pulse force.
+- **ABS trails off from about 85% of the travel.** The resistance passes the pulse force at about 88%, so only the letting go is left.
+- **The limiter's versions couldn't be told apart.** Three of them are identical, because it has no duty cycle.
+- **Single ratings are rough.** TC was rated weak in one version and clear in another at full press, where both send the same forces.
+
+## Still open
+
+- **Light resistance:** the Light preset lets go about as little as softer 75%, so it may feel muddy too. Session 2 tries it.
+- **Near full press:** whether letting go further there keeps ABS and wheel lock clear. Session 2 tries that too.

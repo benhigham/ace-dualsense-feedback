@@ -54,6 +54,13 @@ pub enum Style {
     CutBurst,
 }
 
+impl Event {
+    /// How much of the weight lets go at this point in the travel.
+    fn drop_at(&self, x: f32, wall_at: f32) -> f32 {
+        lerp(self.drop, self.drop_end.unwrap_or(self.drop), ramp(x, wall_at, 1.0))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Coincide {
     /// The event with the highest level owns the trigger.
@@ -109,6 +116,8 @@ pub struct Event {
     pub peak_end: f32,
     /// Pulse: share of the weight that lets go between catches. FallAway: share that drains.
     pub drop: f32,
+    /// Issue #101, Pulse and Cut: what `drop` rises to at full press, from the wall onwards.
+    pub drop_end: Option<f32>,
     /// Issue #101, Pulse and Cut: how much of the way from the weight up to `peak` a catch pushes. At
     /// 0 the trigger only lets go.
     pub push: f32,
@@ -132,6 +141,7 @@ impl Default for Event {
             peak: 0.8,
             peak_end: 0.8,
             drop: 0.8,
+            drop_end: None,
             push: 1.0,
             duty: 0.4,
             attack_ms: 30.0,
@@ -401,7 +411,7 @@ impl Feel {
                 match ev.style {
                     Style::Pulse if env.caught(ev) => lerp(f, f.max(ev.peak), e * ev.push),
                     Style::Cut if self.cut => lerp(f, f.max(ev.peak), e * ev.push),
-                    Style::Pulse | Style::Cut | Style::FallAway => f * (1.0 - ev.drop * e),
+                    Style::Pulse | Style::Cut | Style::FallAway => f * (1.0 - ev.drop_at(pos, curve.wall_at) * e),
                     _ => f,
                 }
             }
@@ -491,5 +501,14 @@ mod tests {
         assert_eq!(abs_forces(1.0, 1.0, 0.6), [32, 204]);
         assert_eq!(abs_forces(0.5, 0.5, 0.6), [97, 183]);
         assert_eq!(abs_forces(0.5, 0.5, 1.0), [153, 255]);
+    }
+
+    #[test]
+    fn letting_go_further_only_changes_what_is_past_the_wall() {
+        let e = Event { drop_end: Some(1.0), ..Event::default() };
+        for (x, drop) in [(0.6, 0.8), (0.85, 0.8), (0.925, 0.9), (1.0, 1.0)] {
+            assert!((e.drop_at(x, 0.85) - drop).abs() < 0.001, "at {x}");
+        }
+        assert_eq!(Event::default().drop_at(1.0, 0.85), 0.8);
     }
 }

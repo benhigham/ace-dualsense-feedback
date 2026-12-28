@@ -5,7 +5,7 @@
 //!
 //! Run `trigger-feel.exe`. It opens a page at http://127.0.0.1:8737 to tune the feel while you hold
 //! the controller. `--sim` fakes a controller, so the page can be tried with no hardware (and on Linux).
-//! Extended for issue #101: a blind trial of ways to make the trigger effects subtler.
+//! Extended for issue #101: blind trials of the trigger effects.
 //! `--port N` serves the page on another port.
 //! Only `feel.rs` is meant to outlive this prototype.
 
@@ -22,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const PRESETS_FILE: &str = "trigger-feel-presets.json";
-const TRIAL_FILE: &str = "trigger-feel-trial.json";
+const TRIAL_FILE: &str = "trigger-feel-trial-2.json";
 const PAGE: &str = include_str!("page.html");
 
 pub trait Controller: Send {
@@ -292,62 +292,141 @@ fn limiter_presets() -> Vec<Preset> {
     ]
 }
 
-/// Issue #101: a way to make every trigger effect subtler. `push` and `drop` are shares of what the
-/// chosen preset does, and `duty` gives the new share of each beat that's caught.
-fn subtler(push: f32, drop: f32, duty: fn(f32) -> f32) -> Params {
+/// Issue #101: one blind trial. The page only shows its versions' letters until they're revealed.
+#[derive(Serialize)]
+struct Trial {
+    /// What its presets' names start with, which the voice says.
+    name: &'static str,
+    title: &'static str,
+    /// The events to try, by their names in `Params`.
+    events: &'static [&'static str],
+    /// The two places in the travel to judge.
+    places: [&'static str; 2],
+    /// What each letter really is.
+    key: Vec<String>,
+}
+
+type Versions = Vec<(&'static str, Params)>;
+
+/// Balanced, with the limiter that issue #18 chose.
+fn standard() -> Params {
     let mut p = Params { steps: Steps::Fine, ..Params::default() };
-    // What issue #18 chose. It has no duty cycle, because it follows the engine cuts.
     p.limiter.style = Style::Cut;
-    for e in [&mut p.abs, &mut p.lock, &mut p.tc, &mut p.spin, &mut p.limiter] {
-        (e.push, e.drop, e.duty) = (push, e.drop * drop, duty(e.duty));
-    }
     p
 }
 
-/// The versions in the trial. The page only shows their letters until they're revealed.
-fn trial_versions() -> Vec<(&'static str, Params)> {
+fn events(p: &mut Params) -> [&mut Event; 5] {
+    [&mut p.abs, &mut p.lock, &mut p.tc, &mut p.spin, &mut p.limiter]
+}
+
+/// The first trial found that every effect has to let go as far as Standard does, and that a
+/// quarter of the push is a good Subtle. This asks whether that's still so with Light resistance.
+fn light_versions() -> Versions {
+    let light = |change: fn(&mut Params)| {
+        let mut p = standard();
+        (p.brake.start, p.brake.before_wall, p.brake.end) = (0.20, 0.45, 0.65);
+        (p.throttle.start, p.throttle.before_wall, p.throttle.end) = (0.10, 0.30, 0.40);
+        change(&mut p);
+        p
+    };
+    /// The Light preset's own pulse forces.
+    fn light_forces(p: &mut Params) {
+        for (e, force) in events(p).into_iter().zip([0.55, 0.60, 0.40, 0.45, 0.55]) {
+            e.peak = force;
+        }
+    }
     vec![
-        ("Standard: Balanced as it is", subtler(1.0, 1.0, |d| d)),
-        ("Softer 50%: PR #100's trigger effects gain at 50%", subtler(0.5, 0.5, |d| d)),
-        ("Softer 75%: the same at 75%", subtler(0.75, 0.75, |d| d)),
-        ("Shorter pushes: half as long, at full force", subtler(1.0, 1.0, |d| d * 0.5)),
-        ("Shorter gaps: lets go for half as long, at full force", subtler(1.0, 1.0, |d| 1.0 - (1.0 - d) * 0.5)),
-        ("Mix: 75% as strong, and pushes 75% as long", subtler(0.75, 0.75, |d| d * 0.75)),
-        ("Gentle push: a quarter of the push, but lets go fully", subtler(0.25, 1.0, |d| d)),
+        ("The Light preset as it is now: softer pushes, and lets go less", light(|p| {
+            light_forces(p);
+            for (e, drop) in events(p).into_iter().zip([0.60, 0.70, 0.45, 0.55, 0.60]) {
+                e.drop = drop;
+            }
+        })),
+        ("Standard's effects, unchanged", light(|_| {})),
+        ("Subtle's effects, unchanged: a quarter of the push, and lets go as far as Standard", light(|p| {
+            events(p).into_iter().for_each(|e| e.push = 0.25);
+        })),
+        ("The Light preset's pushes, but lets go as far as Standard", light(light_forces)),
+        ("A quarter of the push, and lets go further than Standard", light(|p| {
+            for e in events(p) {
+                (e.push, e.drop) = (0.25, 1.0 - (1.0 - e.drop) * 0.5);
+            }
+        })),
     ]
 }
 
-/// Which version each letter is. It's shuffled on the first run and kept in a file, so that nobody
-/// knows it beforehand and restarting doesn't change it.
-fn trial_order() -> Vec<usize> {
-    let n = trial_versions().len();
-    let is_order = |o: &Vec<usize>| (0..n).all(|i| o.contains(&i)) && o.len() == n;
-    let saved = std::fs::read_to_string(TRIAL_FILE).ok().and_then(|s| serde_json::from_str(&s).ok());
-    if let Some(order) = saved.filter(is_order) {
-        return order;
-    }
-    let mut seed = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos() as u64;
-    let mut order: Vec<usize> = (0..n).collect();
-    for i in (1..n).rev() {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        order.swap(i, (seed >> 33) as usize % (i + 1));
-    }
-    if let Err(e) = std::fs::write(TRIAL_FILE, serde_json::to_string(&order).unwrap()) {
-        println!("Couldn't save {TRIAL_FILE}, so the letters will change if you restart: {e}");
-    }
-    order
+/// Past about 88% of the brake's travel, the weight is above the catch force, so only the letting
+/// go is left. This asks whether letting go further there keeps ABS and wheel lock clear.
+fn top_versions() -> Versions {
+    let top = |change: fn(&mut Event)| {
+        let mut p = standard();
+        change(&mut p.abs);
+        change(&mut p.lock);
+        p
+    };
+    vec![
+        ("Standard: Balanced as it is", top(|_| {})),
+        ("Lets go 92% at full press, rising from the wall", top(|e| e.drop_end = Some(0.92))),
+        ("Lets go completely at full press, rising from the wall", top(|e| e.drop_end = Some(1.0))),
+        ("Lets go 95% everywhere", top(|e| e.drop = 0.95)),
+    ]
 }
 
-/// The trial's presets, and what each letter really is.
-fn trial() -> (Vec<Preset>, Vec<String>) {
-    let versions = trial_versions();
-    let letters = trial_order().into_iter().zip('A'..);
-    letters
-        .map(|(i, letter)| {
+/// Which version each letter is, for each trial. It's shuffled on the first run and kept in a file,
+/// so that nobody knows it beforehand and restarting doesn't change it.
+fn trial_orders(sizes: &[usize]) -> Vec<Vec<usize>> {
+    let fits = |orders: &Vec<Vec<usize>>| {
+        orders.len() == sizes.len()
+            && orders.iter().zip(sizes).all(|(o, &n)| o.len() == n && (0..n).all(|i| o.contains(&i)))
+    };
+    let saved = std::fs::read_to_string(TRIAL_FILE).ok().and_then(|s| serde_json::from_str(&s).ok());
+    if let Some(orders) = saved.filter(fits) {
+        return orders;
+    }
+    let mut seed = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos() as u64;
+    let mut shuffled = |n: usize| {
+        let mut order: Vec<usize> = (0..n).collect();
+        for i in (1..n).rev() {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            order.swap(i, (seed >> 33) as usize % (i + 1));
+        }
+        order
+    };
+    let orders: Vec<_> = sizes.iter().map(|&n| shuffled(n)).collect();
+    if let Err(e) = std::fs::write(TRIAL_FILE, serde_json::to_string(&orders).unwrap()) {
+        println!("Couldn't save {TRIAL_FILE}, so the letters will change if you restart: {e}");
+    }
+    orders
+}
+
+/// The trials, and all of their versions as presets.
+fn trials() -> (Vec<Trial>, Vec<Preset>) {
+    let mut trials = [
+        (Trial {
+            name: "Light",
+            title: "1. Light resistance",
+            events: &["abs", "lock", "tc", "spin", "limiter"],
+            places: ["Part-way (about 60%)", "Fully pressed"],
+            key: vec![],
+        }, light_versions()),
+        (Trial {
+            name: "Top",
+            title: "2. Near full press",
+            events: &["abs", "lock"],
+            places: ["Nearly full (about 90%)", "Fully pressed"],
+            key: vec![],
+        }, top_versions()),
+    ];
+    let orders = trial_orders(&trials.each_ref().map(|(_, versions)| versions.len()));
+    let mut presets = vec![];
+    for ((trial, versions), order) in trials.iter_mut().zip(orders) {
+        for (i, letter) in order.into_iter().zip('A'..) {
             let (what, params) = &versions[i];
-            (Preset { name: format!("Trial {letter}"), params: params.clone() }, format!("{letter} = {what}"))
-        })
-        .unzip()
+            presets.push(Preset { name: format!("{} {letter}", trial.name), params: params.clone() });
+            trial.key.push(format!("{letter} = {what}"));
+        }
+    }
+    (trials.into_iter().map(|(trial, _)| trial).collect(), presets)
 }
 
 fn fallback_presets() -> Vec<Preset> {
@@ -473,8 +552,7 @@ struct App {
     sequence: Mutex<Option<Instant>>,
     settings: Mutex<Settings>,
     presets: Mutex<Vec<Preset>>,
-    /// Issue #101: what each letter in the trial is.
-    trial_key: Vec<String>,
+    trials: Vec<Trial>,
     preset: Mutex<(String, bool)>, // name, changed since loaded
     version: AtomicU64,
     view: Mutex<View>,
@@ -868,7 +946,7 @@ fn serve(addr: &str) {
                 a.version.fetch_add(1, SeqCst);
                 json("{}".into())
             }
-            (_, "/trial") => json(serde_json::to_string(&a.trial_key).unwrap()),
+            (_, "/trial") => json(serde_json::to_string(&a.trials).unwrap()),
             (_, "/sequence") => {
                 let mut seq = a.sequence.lock().unwrap();
                 *seq = if seq.is_some() { None } else { Some(Instant::now()) };
@@ -907,13 +985,13 @@ fn main() {
             presets.push(f);
         }
     }
-    // Issue #101: the trial's versions always come from the code, and the mute button starts by
-    // cycling them.
-    let (trial, trial_key) = trial();
-    presets.retain(|p| !p.name.starts_with("Trial "));
-    let cycle: Vec<String> = trial.iter().map(|p| p.name.clone()).collect();
-    let first = trial[0].clone();
-    presets.extend(trial);
+    // Issue #101: the trials' versions always come from the code, and the mute button starts by
+    // cycling the first trial's.
+    let (trials, versions) = trials();
+    presets.retain(|p| !["Trial ", "Light ", "Top "].iter().any(|t| p.name.starts_with(t)));
+    let cycle: Vec<String> = versions.iter().map(|p| p.name.clone()).filter(|n| n.starts_with(trials[0].name)).collect();
+    let first = versions[0].clone();
+    presets.extend(versions);
     let _ = APP.set(App {
         sim,
         sequence: Mutex::new(None),
@@ -926,7 +1004,7 @@ fn main() {
             cycle,
         }),
         presets: Mutex::new(presets),
-        trial_key,
+        trials,
         preset: Mutex::new((first.name, false)),
         version: AtomicU64::new(1),
         view: Mutex::new(View::default()),

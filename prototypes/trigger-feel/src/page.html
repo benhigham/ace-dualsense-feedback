@@ -54,7 +54,7 @@
 <body>
 <header>
   <h1>Trigger feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issues #9, #15, #18 and #101</span></h1>
-  <p class="question">Issue #101: how can the trigger effects be subtler and still be clearly felt? Choose an effect, squeeze its trigger, and press <b>mute</b> to change version. A voice says which one you have.</p>
+  <p class="question">Issue #101: how should the trigger effects feel with light resistance, and near full press? Choose an effect, squeeze its trigger, and press <b>mute</b> to change version. A voice says which one you have.</p>
   <div class="status" id="status"></div>
 </header>
 <main>
@@ -255,78 +255,104 @@ function renderSettings(data) {
   for (const [k, label, min, max, step] of THRESH) o.append(slider(P.thresholds, k, label, min, max, step));
 }
 
-// ---------- Issue #101: the blind trial ----------
+// ---------- Issue #101: the blind trials ----------
 
 const TRIAL_EVENTS = { abs: ['ABS', 'brake'], lock: ['Wheel lock', 'brake'], tc: ['TC', 'throttle'], spin: ['Wheelspin', 'throttle'], limiter: ['Limiter', 'throttle'] };
-const FEELS = ['', 'Not felt', 'Only while easing off', 'Weak', 'Subtle but clear', 'Clear', 'Too much'];
-const trialFile = 'trigger-feel-trial';
-const TR = Object.assign({ event: 'abs', revealed: false, answers: {} }, JSON.parse(localStorage.getItem(trialFile) || '{}'));
-let trialKey = [];
+const FEELS = ['', 'Not felt', 'Only while easing off', 'Weak', 'Muddy or strange', 'Subtle but clear', 'Clear', 'Too much'];
+const trialFile = 'trigger-feel-trial-2';
+const TR = Object.assign({ trial: 'Light', event: 'abs', revealed: {}, answers: {} }, JSON.parse(localStorage.getItem(trialFile) || '{}'));
+let TRIALS = [];
 const keepTrial = () => localStorage.setItem(trialFile, JSON.stringify(TR));
+const trialNow = () => TRIALS.find(t => t.name === TR.trial);
+const trialPreset = (trial, line) => trial.name + ' ' + line[0];
 
-function trialEvent(key) {
+// Settings are sent straight away, so that they can't arrive after a preset that's loaded next.
+async function trialEvent(key) {
   TR.event = key; keepTrial();
   for (const k of Object.keys(TRIAL_EVENTS)) S.bench[k] = k === key;
-  push(); renderTrial();
+  clearTimeout(pending); renderTrial();
+  await post('/settings', S);
+}
+
+async function chooseTrial(name) {
+  TR.trial = name;
+  const trial = trialNow();
+  S.cycle = trial.key.map(line => trialPreset(trial, line));
+  await trialEvent(trial.events.includes(TR.event) ? TR.event : trial.events[0]);
+  await post('/preset/load', { name: S.cycle[0] });
+}
+
+function segments(options, current, choose) {
+  const seg = el('div', { className: 'seg', style: 'margin:0 10px 6px 0' });
+  for (const [k, title] of options) {
+    const b = el('button', { textContent: title, className: k === current ? 'on' : '' });
+    b.onclick = () => choose(k);
+    seg.append(b);
+  }
+  return seg;
 }
 
 function renderTrial() {
-  const card = document.getElementById('trial'), [name, trigger] = TRIAL_EVENTS[TR.event];
-  const seg = el('div', { className: 'seg' });
-  for (const [k, [title]] of Object.entries(TRIAL_EVENTS)) {
-    const b = el('button', { textContent: title, className: k === TR.event ? 'on' : '' });
-    b.onclick = () => trialEvent(k);
-    seg.append(b);
-  }
-  const answers = TR.answers[TR.event] ??= {};
-  const table = el('table', {}, el('tr', {}, ...['Version', 'Part-way (about 60%)', 'Fully pressed', 'Notes'].map(t => el('th', { textContent: t }))));
-  for (const line of trialKey) {
+  const card = document.getElementById('trial'), trial = trialNow(), [name, trigger] = TRIAL_EVENTS[TR.event];
+  const answers = (TR.answers[trial.name] ??= {})[TR.event] ??= {};
+  const table = el('table', {}, el('tr', {}, ...['Version', ...trial.places, 'Notes'].map(t => el('th', { textContent: t }))));
+  for (const line of trial.key) {
     const letter = line[0], a = answers[letter] ??= {};
     const load = el('button', { textContent: letter });
-    load.onclick = () => post('/preset/load', { name: 'Trial ' + letter });
-    const feel = where => {
-      const s = el('select', { ariaLabel: `${letter}, ${where}` });
-      for (const f of FEELS) s.append(el('option', { value: f, textContent: f || '…', selected: (a[where] || '') === f }));
-      s.onchange = () => { a[where] = s.value; keepTrial(); };
+    load.onclick = () => post('/preset/load', { name: trialPreset(trial, line) });
+    const feel = place => {
+      const s = el('select', { ariaLabel: `${letter}, ${trial.places[place]}` });
+      for (const f of FEELS) s.append(el('option', { value: f, textContent: f || '…', selected: (a[place] || '') === f }));
+      s.onchange = () => { a[place] = s.value; keepTrial(); };
       return s;
     };
     const notes = el('input', { type: 'text', value: a.notes || '', ariaLabel: `${letter}, notes` });
     notes.oninput = () => { a.notes = notes.value; keepTrial(); };
-    const row = el('tr', {}, ...[load, feel('partWay'), feel('full'), notes].map(c => el('td', {}, c)));
-    row.dataset.letter = letter;
+    const row = el('tr', {}, ...[load, feel(0), feel(1), notes].map(c => el('td', {}, c)));
+    row.dataset.preset = trialPreset(trial, line);
     table.append(row);
   }
-  const reveal = el('button', { textContent: TR.revealed ? 'Hide what they are' : 'Reveal what they are' });
-  reveal.onclick = () => { TR.revealed = !TR.revealed; keepTrial(); renderTrial(); };
-  const copy = el('button', { className: 'primary', textContent: 'Copy the results' });
+  const revealed = TR.revealed[trial.name];
+  const reveal = el('button', { textContent: revealed ? 'Hide what they are' : 'Reveal what they are' });
+  reveal.onclick = () => { TR.revealed[trial.name] = !revealed; keepTrial(); renderTrial(); };
+  const copy = el('button', { className: 'primary', textContent: 'Copy both trials\' results' });
   const out = el('textarea', { hidden: true });
   copy.onclick = async () => {
     out.value = trialResults();
     try { await navigator.clipboard.writeText(out.value); copy.textContent = 'Copied, with what they are'; } catch { out.hidden = false; out.select(); }
   };
-  card.replaceChildren(el('h2', { textContent: 'Blind trial' }), seg,
-    el('p', { className: 'hint', textContent: `${name} plays once the ${trigger} is past about 40%. Hold it at about 60%, then press it fully, as firmly as you would in a race.` + (TR.event === 'limiter' ? ' It starts at 90%, so only judge it fully pressed.' : '') }),
+  card.replaceChildren(el('h2', { textContent: 'Blind trials' }),
+    segments(TRIALS.map(t => [t.name, t.title]), trial.name, chooseTrial),
+    segments(trial.events.map(k => [k, TRIAL_EVENTS[k][0]]), TR.event, trialEvent),
+    el('p', { className: 'hint', textContent: `${name} plays once the ${trigger} is past about 40%. Judge it at both places, pressing as firmly as you would in a race.` + (TR.event === 'limiter' ? ' It starts at 90%, so only judge it fully pressed.' : '') }),
     table, el('div', { className: 'presets' }, copy, reveal), out);
-  if (TR.revealed) card.append(el('pre', { className: 'log', textContent: trialKey.join('\n') }));
+  if (revealed) card.append(el('pre', { className: 'log', textContent: trial.key.join('\n') }));
 }
 
-/// The results in Markdown. They include what each letter is, but don't show it on the page first.
+// The results in Markdown. They include what each letter is, without showing it on the page, but
+// only for a trial that has some.
 function trialResults() {
-  const lines = ['**Blind trial**', ''];
-  for (const [k, [name]] of Object.entries(TRIAL_EVENTS)) {
-    const rows = Object.entries(TR.answers[k] || {}).filter(([, a]) => a.partWay || a.full || a.notes);
-    if (!rows.length) continue;
-    lines.push(`| ${name} | Part-way | Fully pressed | Notes |`, '| --- | --- | --- | --- |');
-    for (const [letter, a] of rows) lines.push(`| ${letter} | ${a.partWay || ''} | ${a.full || ''} | ${(a.notes || '').replaceAll('|', '/')} |`);
-    lines.push('');
+  const lines = [];
+  for (const trial of TRIALS) {
+    const start = lines.length;
+    for (const k of trial.events) {
+      const rows = Object.entries(TR.answers[trial.name]?.[k] || {}).filter(([, a]) => a[0] || a[1] || a.notes);
+      if (!rows.length) continue;
+      lines.push(`| ${TRIAL_EVENTS[k][0]} | ${trial.places.join(' | ')} | Notes |`, '| --- | --- | --- | --- |');
+      for (const [letter, a] of rows) lines.push(`| ${letter} | ${a[0] || ''} | ${a[1] || ''} | ${(a.notes || '').replaceAll('|', '/')} |`);
+      lines.push('');
+    }
+    if (lines.length === start) continue;
+    lines.splice(start, 0, `## ${trial.title}`, '');
+    lines.push('What they are:', '', ...trial.key.map(l => '- ' + l), '');
   }
-  return [...lines, 'What they are:', '', ...trialKey.map(l => '- ' + l)].join('\n');
+  return lines.join('\n');
 }
 
 function trialTick(st) {
-  const on = st.preset.startsWith('Trial ');
-  document.body.classList.toggle('blind', on && !TR.revealed);
-  for (const row of document.querySelectorAll('#trial tr[data-letter]')) row.className = st.preset === 'Trial ' + row.dataset.letter ? 'on' : '';
+  const trial = TRIALS.find(t => st.preset.startsWith(t.name + ' '));
+  document.body.classList.toggle('blind', !!trial && !TR.revealed[trial.name]);
+  for (const row of document.querySelectorAll('#trial tr[data-preset]')) row.className = st.preset === row.dataset.preset ? 'on' : '';
 }
 
 function triggerCard(side, st) {
@@ -373,7 +399,11 @@ async function tick() {
       `<span>Controller says: ${st.active}</span>` +
       `<span>Writes: ${st.writes_per_s}/s</span>` +
       `<span class="${st.other_writers ? 'warn' : ''}">Other programs' writes: ${st.other_writers}</span>`;
-    if (!trialKey.length) { trialKey = await (await fetch('/trial')).json(); trialEvent(TR.event); }
+    if (!TRIALS.length) {
+      TRIALS = await (await fetch('/trial')).json();
+      // Reloading the page keeps the version and what mute cycles, unless they're another trial's.
+      await (st.preset.startsWith(TR.trial + ' ') ? trialEvent(TR.event) : chooseTrial(TR.trial));
+    }
     trialTick(st);
     if (S) { triggerCard('l', st); triggerCard('r', st); }
     const R = st.readback, names = ['off', 'feedback', 'weapon', 'vibration'];
