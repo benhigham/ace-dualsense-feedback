@@ -54,7 +54,7 @@
 <body>
 <header>
   <h1>Trigger feel <span style="color:var(--muted);font-weight:400">· throwaway prototype for issues #9, #15, #18 and #101</span></h1>
-  <p class="question">Issue #101: how should the trigger effects feel with light resistance, and near full press? Choose an effect, squeeze its trigger, and press <b>mute</b> to change version. A voice says which one you have.</p>
+  <p class="question">Issue #101: how should Strong effects feel, and Subtle TC with light resistance? Choose an effect, squeeze its trigger, and press <b>mute</b> to change version. A voice says which one you have.</p>
   <div class="status" id="status"></div>
 </header>
 <main>
@@ -259,8 +259,8 @@ function renderSettings(data) {
 
 const TRIAL_EVENTS = { abs: ['ABS', 'brake'], lock: ['Wheel lock', 'brake'], tc: ['TC', 'throttle'], spin: ['Wheelspin', 'throttle'], limiter: ['Limiter', 'throttle'] };
 const FEELS = ['', 'Not felt', 'Only while easing off', 'Weak', 'Muddy or strange', 'Subtle but clear', 'Clear', 'Too much'];
-const trialFile = 'trigger-feel-trial-2';
-const TR = Object.assign({ trial: 'Light', event: 'abs', revealed: {}, answers: {} }, JSON.parse(localStorage.getItem(trialFile) || '{}'));
+const trialFile = 'trigger-feel-trial-3';
+const TR = Object.assign({ trial: 'Strong', event: 'abs', revealed: {}, answers: {} }, JSON.parse(localStorage.getItem(trialFile) || '{}'));
 let TRIALS = [];
 const keepTrial = () => localStorage.setItem(trialFile, JSON.stringify(TR));
 const trialNow = () => TRIALS.find(t => t.name === TR.trial);

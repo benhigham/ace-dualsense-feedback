@@ -22,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const PRESETS_FILE: &str = "trigger-feel-presets.json";
-const TRIAL_FILE: &str = "trigger-feel-trial-2.json";
+const TRIAL_FILE: &str = "trigger-feel-trial-3.json";
 const PAGE: &str = include_str!("page.html");
 
 pub trait Controller: Send {
@@ -308,10 +308,11 @@ struct Trial {
 
 type Versions = Vec<(&'static str, Params)>;
 
-/// Balanced, with the limiter that issue #18 chose.
+/// Balanced, with the limiter that issue #18 chose, and what session 2 chose for full press.
 fn standard() -> Params {
     let mut p = Params { steps: Steps::Fine, ..Params::default() };
     p.limiter.style = Style::Cut;
+    (p.abs.drop_end, p.lock.drop_end) = (Some(0.92), Some(0.92));
     p
 }
 
@@ -319,56 +320,46 @@ fn events(p: &mut Params) -> [&mut Event; 5] {
     [&mut p.abs, &mut p.lock, &mut p.tc, &mut p.spin, &mut p.limiter]
 }
 
-/// The first trial found that every effect has to let go as far as Standard does, and that a
-/// quarter of the push is a good Subtle. This asks whether that's still so with Light resistance.
-fn light_versions() -> Versions {
-    let light = |change: fn(&mut Params)| {
+/// How an effect at Standard resistance can be stronger. In session 2, letting go 95% everywhere
+/// was too strong for ABS and wheel lock.
+fn strong_versions() -> Versions {
+    /// Takes the pushes this share of the way to `FORCES`, and the letting go to `DROPS`.
+    fn stronger(push: f32, drop: f32) -> Params {
+        const FORCES: [f32; 5] = [0.95, 0.95, 0.70, 0.75, 0.95];
+        const DROPS: [f32; 5] = [0.90, 0.92, 0.78, 0.84, 0.90];
         let mut p = standard();
-        (p.brake.start, p.brake.before_wall, p.brake.end) = (0.20, 0.45, 0.65);
-        (p.throttle.start, p.throttle.before_wall, p.throttle.end) = (0.10, 0.30, 0.40);
-        change(&mut p);
-        p
-    };
-    /// The Light preset's own pulse forces.
-    fn light_forces(p: &mut Params) {
-        for (e, force) in events(p).into_iter().zip([0.55, 0.60, 0.40, 0.45, 0.55]) {
-            e.peak = force;
+        for ((e, force), most) in events(&mut p).into_iter().zip(FORCES).zip(DROPS) {
+            e.peak = feel::lerp(e.peak, force, push);
+            e.drop = feel::lerp(e.drop, most, drop);
+            e.drop_end = e.drop_end.map(|end| feel::lerp(end, 0.96, drop));
         }
+        p
     }
     vec![
-        ("The Light preset as it is now: softer pushes, and lets go less", light(|p| {
-            light_forces(p);
-            for (e, drop) in events(p).into_iter().zip([0.60, 0.70, 0.45, 0.55, 0.60]) {
-                e.drop = drop;
-            }
-        })),
-        ("Standard's effects, unchanged", light(|_| {})),
-        ("Subtle's effects, unchanged: a quarter of the push, and lets go as far as Standard", light(|p| {
-            events(p).into_iter().for_each(|e| e.push = 0.25);
-        })),
-        ("The Light preset's pushes, but lets go as far as Standard", light(light_forces)),
-        ("A quarter of the push, and lets go further than Standard", light(|p| {
-            for e in events(p) {
-                (e.push, e.drop) = (0.25, 1.0 - (1.0 - e.drop) * 0.5);
-            }
-        })),
+        ("Standard, with what session 2 chose for full press", stronger(0.0, 0.0)),
+        ("Harder pushes", stronger(1.0, 0.0)),
+        ("Lets go further", stronger(0.0, 1.0)),
+        ("Both, half as much", stronger(0.5, 0.5)),
+        ("Both, in full", stronger(1.0, 1.0)),
     ]
 }
 
-/// Past about 88% of the brake's travel, the weight is above the catch force, so only the letting
-/// go is left. This asks whether letting go further there keeps ABS and wheel lock clear.
-fn top_versions() -> Versions {
-    let top = |change: fn(&mut Event)| {
+/// A Subtle for TC at Light resistance, where a quarter of Standard's push was muddy.
+fn light_tc_versions() -> Versions {
+    let light = |change: fn(&mut Event)| {
         let mut p = standard();
-        change(&mut p.abs);
-        change(&mut p.lock);
+        (p.brake.start, p.brake.before_wall, p.brake.end) = (0.20, 0.45, 0.65);
+        (p.throttle.start, p.throttle.before_wall, p.throttle.end) = (0.10, 0.30, 0.40);
+        p.tc.peak = 0.40;
+        change(&mut p.tc);
         p
     };
     vec![
-        ("Standard: Balanced as it is", top(|_| {})),
-        ("Lets go 92% at full press, rising from the wall", top(|e| e.drop_end = Some(0.92))),
-        ("Lets go completely at full press, rising from the wall", top(|e| e.drop_end = Some(1.0))),
-        ("Lets go 95% everywhere", top(|e| e.drop = 0.95)),
+        ("Light resistance's Standard, which session 2 chose", light(|_| {})),
+        ("Session 2's muddy one again: a quarter of Standard's push", light(|e| (e.peak, e.push) = (0.55, 0.25))),
+        ("Three quarters of the push", light(|e| e.push = 0.75)),
+        ("Half of the push, but lets go 70%", light(|e| (e.push, e.drop) = (0.5, 0.70))),
+        ("The full push, for 70% as long", light(|e| e.duty = 0.35)),
     ]
 }
 
@@ -403,19 +394,19 @@ fn trial_orders(sizes: &[usize]) -> Vec<Vec<usize>> {
 fn trials() -> (Vec<Trial>, Vec<Preset>) {
     let mut trials = [
         (Trial {
-            name: "Light",
-            title: "1. Light resistance",
+            name: "Strong",
+            title: "1. Strong effects",
             events: &["abs", "lock", "tc", "spin", "limiter"],
             places: ["Part-way (about 60%)", "Fully pressed"],
             key: vec![],
-        }, light_versions()),
+        }, strong_versions()),
         (Trial {
-            name: "Top",
-            title: "2. Near full press",
-            events: &["abs", "lock"],
-            places: ["Nearly full (about 90%)", "Fully pressed"],
+            name: "TC",
+            title: "2. Subtle TC, Light resistance",
+            events: &["tc"],
+            places: ["Part-way (about 60%)", "Fully pressed"],
             key: vec![],
-        }, top_versions()),
+        }, light_tc_versions()),
     ];
     let orders = trial_orders(&trials.each_ref().map(|(_, versions)| versions.len()));
     let mut presets = vec![];
@@ -988,7 +979,7 @@ fn main() {
     // Issue #101: the trials' versions always come from the code, and the mute button starts by
     // cycling the first trial's.
     let (trials, versions) = trials();
-    presets.retain(|p| !["Trial ", "Light ", "Top "].iter().any(|t| p.name.starts_with(t)));
+    presets.retain(|p| !["Trial ", "Light ", "Top ", "Strong ", "TC "].iter().any(|t| p.name.starts_with(t)));
     let cycle: Vec<String> = versions.iter().map(|p| p.name.clone()).filter(|n| n.starts_with(trials[0].name)).collect();
     let first = versions[0].clone();
     presets.extend(versions);

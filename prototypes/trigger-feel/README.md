@@ -47,21 +47,21 @@ Starting values are from the [existing-apps research](https://github.com/benhigh
 
 ## Issue #101: how should the trigger effects feel as the levels change?
 
-Session 1, on subtler effects, is done: see [the findings](FINDINGS.md#issue-101-subtler-trigger-effects). The program now opens on session 2, which has two blind trials. The page hides the values, and the letters are shuffled the first time the program runs. `trigger-feel-trial-2.json` keeps the order.
+Sessions 1 and 2 are done: see [the findings](FINDINGS.md#issue-101-subtler-trigger-effects). The program now opens on session 3, which has two blind trials. The page hides the values, and the letters are shuffled the first time the program runs. `trigger-feel-trial-3.json` keeps the order.
 
 | Trial | Versions | What it asks |
 | --- | --- | --- |
-| **1. Light resistance** | Light A to E | Do the effects need to change when the resistance is lighter? |
-| **2. Near full press** | Top A to D | Does letting go further near full press keep ABS and wheel lock clear? |
+| **1. Strong effects** | Strong A to E | What makes an effect stronger at Standard resistance without being unpleasant? |
+| **2. Subtle TC, Light resistance** | TC A to E | Which TC is subtle at Light resistance, and still clear at full press? |
 
 **On the bench:**
 
 1. Close the app, DSX and Race Element. Start `trigger-feel.exe` and leave it on **Bench: no game**.
-2. In **1. Light resistance**, choose **ABS**. Hold the brake at about 60%, then press it fully, as firmly as in a race. Choose how each felt.
+2. In **1. Strong effects**, choose **ABS**. Hold the brake at about 60%, then press it fully, as firmly as in a race. Choose how each felt.
 3. Press **mute** for the next version. A voice says its name. Go round again to compare close ones.
-4. Do the same for **TC**, **Wheel lock** and **Wheelspin**. If it gets long, only try the best three from ABS. The **Limiter** starts at 90%, so only judge it fully pressed.
-5. Note which version suits Light resistance best, and which is best if you want it subtle.
-6. In **2. Near full press**, judge **ABS** and **Wheel lock** at about 90% and fully pressed. Note any that feel crunchy, or that you'd want as a Strong setting.
+4. Do the same for the other effects. If it gets long, only try the best three from ABS. The **Limiter** starts at 90%, so only judge it fully pressed.
+5. Note which you'd want if you had asked for strong effects. It should be clearly stronger than Standard, which is one of the five.
+6. In **2. Subtle TC, Light resistance**, judge TC in the same way, and note which is subtle but still clear.
 
 **In ACE,** before revealing anything:
 

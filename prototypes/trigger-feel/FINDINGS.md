@@ -207,7 +207,31 @@ Seven blind versions of every effect, at Standard resistance. The ratings are in
 - **The limiter's versions couldn't be told apart.** Three of them are identical, because it has no duty cycle.
 - **Single ratings are rough.** TC was rated weak in one version and clear in another at full press, where both send the same forces.
 
+## Session 2: Light resistance, and near full press
+
+Two blind trials, on the bench and then in ACE. The ratings are in [the maintainer's comment](https://github.com/benhigham/ace-dualsense-feedback/issues/101#issuecomment-8213812979).
+
+| Light resistance with | Result |
+| --- | --- |
+| The Light preset's pushes, letting go as far as Standard | **Chosen.** The favourite in ACE |
+| Subtle's effects: a quarter of Standard's push | **Chosen as Light's Subtle, except for TC,** which was muddy |
+| Standard's effects | Mostly clear or too much, so it's where Light's Strong starts |
+| The Light preset as it was, letting go less | ABS and TC muddy and wheel lock weak at full press. Only wheelspin was liked |
+| A quarter of the push, letting go further than Standard | ABS too much. Others got stronger towards full press |
+
+| ABS and wheel lock at Standard resistance | Result |
+| --- | --- |
+| Lets go 92% at full press, rising from the wall | **Chosen for both.** The favourite in ACE, and "more integrated" than the others |
+| Lets go completely at full press, rising from the wall | Quite good, and the bench pick for wheel lock |
+| Balanced as it was | Fades towards 90%, with problems above that |
+| Lets go 95% everywhere | Too strong |
+
+- **The effects do need to change with the resistance,** but only in how hard they push.
+- **There's a slight dip at 80-85% of the travel.** It was noted on one version, but three of them are identical there. The push has nearly run out by the wall, and the letting go only deepens after it.
+- **No Firm resistance.** The ratings leaned towards too much, and the brake has no force left to add at the end.
+
 ## Still open
 
-- **Light resistance:** the Light preset lets go about as little as softer 75%, so it may feel muddy too. Session 2 tries it.
-- **Near full press:** whether letting go further there keeps ABS and wheel lock clear. Session 2 tries that too.
+- **Strong,** and **a Subtle for TC at Light resistance.** Session 3 tries both.
+- **Strong at Light resistance** starts as Standard's effects, and hasn't been chosen by feel.
+- **Subtle and Strong with the new depth near full press** haven't been driven.
