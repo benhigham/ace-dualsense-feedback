@@ -1,8 +1,8 @@
 //! The levels: how strong each part of the feedback is, from a few named steps. Each preset has its
 //! own values for every step, so no combination of them can spoil the feel.
 
-/// The player's choice for each part of the feedback. It stays the same when the preset changes. The
-/// default is Standard for all of them.
+/// The player's choice for each part of the feedback. It stays the same when the preset changes.
+/// The default is Standard for all of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Levels {
     pub brake_resistance: ResistanceStep,

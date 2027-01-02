@@ -8,6 +8,7 @@
     "standard": { "initial": 20, "atWall": 45, "end": 60, "wall": 90 }
   },
   "abs": {
+    "on": true,
     "style": "pulse",
     "attackMs": 30,
     "releaseMs": 100,
@@ -29,6 +30,7 @@
     "vibration": { "amplitude": 90 }
   },
   "wheelLock": {
+    "on": true,
     "style": "pulse",
     "attackMs": 50,
     "releaseMs": 135,
@@ -51,6 +53,7 @@
     "resistanceDrop": { "depth": 100 }
   },
   "tc": {
+    "on": true,
     "style": "pulse",
     "attackMs": 10,
     "releaseMs": 60,
@@ -72,6 +75,7 @@
     "vibration": { "amplitude": 90 }
   },
   "wheelspin": {
+    "on": true,
     "style": "pulse",
     "attackMs": 18,
     "releaseMs": 100,
@@ -94,6 +98,7 @@
     "resistanceDrop": { "depth": 100 }
   },
   "limiter": {
+    "on": true,
     "style": "pulse",
     "attackMs": 30,
     "releaseMs": 100,

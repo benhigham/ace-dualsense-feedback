@@ -109,11 +109,11 @@ impl FeltEvent {
 pub(crate) enum Doing {
     /// Leaves the trigger with its held curve, as between bursts.
     Nothing,
-    /// Goes this much of the way from the resistance up to a force, unless the resistance is higher.
-    /// It takes the force mode.
+    /// Goes this much of the way from the resistance up to a force, unless the resistance is
+    /// higher. It takes the force mode.
     PushingBack { force: u8, push: u8 },
-    /// Takes away a share of the resistance, which changes between the wall and full press. It takes
-    /// the force mode.
+    /// Takes away a share of the resistance, which changes between the wall and full press. It
+    /// takes the force mode.
     LettingGo { depth: u8, at_full_press: u8 },
     /// Takes away a share of the resistance by changing the held curve.
     WeakeningCurve { depth: u8 },

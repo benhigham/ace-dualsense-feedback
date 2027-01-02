@@ -1,5 +1,5 @@
-//! Everything the player has chosen: the preset, the levels and the app settings. They're remembered
-//! between runs, in the folder for all the player's files.
+//! Everything the player has chosen: the preset, the levels and the app settings. They're
+//! remembered between runs, in the folder for all the player's files.
 
 use std::cell::Cell;
 use std::env;
@@ -186,8 +186,7 @@ impl PlayerSettings {
 
     pub fn set_preset(&mut self, preset: BuiltIn) {
         self.values.preset = preset;
-        self.latest.set(self.values.for_core());
-        self.save();
+        self.change_feel();
     }
 
     pub fn levels(&self) -> Levels {
@@ -196,6 +195,11 @@ impl PlayerSettings {
 
     pub fn set_levels(&mut self, levels: Levels) {
         self.values.levels = levels;
+        self.change_feel();
+    }
+
+    /// Has the control loop use what the player has just chosen, and remembers it.
+    fn change_feel(&mut self) {
         self.latest.set(self.values.for_core());
         self.save();
     }

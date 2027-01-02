@@ -43,7 +43,7 @@ impl BuiltIn {
         let json = self.json().as_bytes();
         let preset = match self {
             // It's what fills the gaps in the others, so it can't have any itself.
-            Self::Balanced => read_over(json, |_, _| Feel::default()),
+            Self::Balanced => read_over(json, |_| Feel::default()),
         };
         preset.expect("the tests read every built-in preset")
     }
@@ -52,35 +52,70 @@ impl BuiltIn {
 /// A preset, which has its own values for every step of the levels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preset {
-    /// For each step of both resistances, and of the effects that are matched to it.
-    feels: [[Feel; TUNED.len()]; RESISTANCES.len()],
+    /// One for each of `Steps::with_values`.
+    feels: Vec<(Steps, Feel)>,
 }
 
-/// The steps with values in a preset's file, with their names there. Without any effects, there's
-/// nothing to have values for.
-const RESISTANCES: [(&str, ResistanceStep); 2] = [
-    ("light", ResistanceStep::Light),
-    ("standard", ResistanceStep::Standard),
-];
-const TUNED: [(&str, EffectsStep); 3] = [
-    ("subtle", EffectsStep::Subtle),
-    ("standard", EffectsStep::Standard),
-    ("strong", EffectsStep::Strong),
-];
+/// A step of a trigger's resistance, with a step of the effects that are matched to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Steps {
+    resistance: ResistanceStep,
+    effects: EffectsStep,
+}
+
+impl Steps {
+    /// Every pair that a preset has values for. Off has none of its own.
+    fn with_values() -> impl Iterator<Item = Self> {
+        ResistanceStep::NAMED
+            .into_iter()
+            .flat_map(|(_, resistance)| {
+                let effects = EffectsStep::NAMED.into_iter().map(|(_, effects)| effects);
+                effects
+                    .filter(|effects| *effects != EffectsStep::Off)
+                    .map(move |effects| Self {
+                        resistance,
+                        effects,
+                    })
+            })
+    }
+
+    /// The part of a preset file's pulse that's for these steps.
+    fn pulse<'a>(self, pulse: &Fields<'a>) -> Fields<'a> {
+        self.resistance(pulse).part(match self.effects {
+            EffectsStep::Subtle => "subtle",
+            EffectsStep::Standard | EffectsStep::Off => "standard",
+            EffectsStep::Strong => "strong",
+        })
+    }
+
+    /// The part that's for the resistance step, of a resistance or a pulse.
+    fn resistance<'a>(self, file: &Fields<'a>) -> Fields<'a> {
+        file.part(match self.resistance {
+            ResistanceStep::Light => "light",
+            ResistanceStep::Standard => "standard",
+        })
+    }
+}
 
 impl Preset {
     /// What the core needs for these levels. The triggers don't affect each other, so each one's
     /// effects are matched to its own resistance.
     pub fn at(&self, levels: Levels) -> Feel {
-        let brake = self.matched(levels.brake_resistance, levels.trigger_effects);
-        let throttle = self.matched(levels.throttle_resistance, levels.trigger_effects);
+        let effects = levels.trigger_effects;
+        let [brake, throttle] =
+            [levels.brake_resistance, levels.throttle_resistance].map(|resistance| {
+                self.both_triggers(Steps {
+                    resistance,
+                    effects,
+                })
+            });
         let mut feel = Feel {
             brake_resistance: brake.brake_resistance,
             abs: brake.abs,
             wheel_lock: brake.wheel_lock,
             ..throttle
         };
-        if levels.trigger_effects == EffectsStep::Off {
+        if effects == EffectsStep::Off {
             for on in [
                 &mut feel.abs.on,
                 &mut feel.wheel_lock.on,
@@ -94,18 +129,14 @@ impl Preset {
         feel
     }
 
-    /// The values of both triggers with the same resistance step.
-    fn matched(&self, resistance: ResistanceStep, effects: EffectsStep) -> Feel {
-        let resistance = match resistance {
-            ResistanceStep::Light => 0,
-            ResistanceStep::Standard => 1,
-        };
-        let effects = match effects {
-            EffectsStep::Subtle => 0,
-            EffectsStep::Standard | EffectsStep::Off => 1,
-            EffectsStep::Strong => 2,
-        };
-        self.feels[resistance][effects]
+    /// The values for two steps, with both triggers' resistance at the same one.
+    fn both_triggers(&self, mut steps: Steps) -> Feel {
+        if steps.effects == EffectsStep::Off {
+            steps.effects = EffectsStep::Standard;
+        }
+        let (_, feel) = (self.feels.iter().find(|(other, _)| *other == steps))
+            .expect("a preset has values for every pair of steps");
+        *feel
     }
 }
 
@@ -142,32 +173,23 @@ const LIMITER_STYLES: [(&str, LimiterStyle); 2] = [
 /// values.
 pub fn read(json: &[u8]) -> serde_json::Result<Preset> {
     let balanced = BuiltIn::Balanced.preset();
-    read_over(json, |resistance, effects| {
-        balanced.matched(resistance, effects)
-    })
+    read_over(json, |steps| balanced.both_triggers(steps))
 }
 
 /// Reads a preset file, with `otherwise` for the values that it doesn't have at each step.
-fn read_over(
-    json: &[u8],
-    otherwise: impl Fn(ResistanceStep, EffectsStep) -> Feel,
-) -> serde_json::Result<Preset> {
+fn read_over(json: &[u8], otherwise: impl Fn(Steps) -> Feel) -> serde_json::Result<Preset> {
     let file = fields::parse(json)?;
     // Nothing needs to say so until players can import presets.
     let lost = Cell::new(false);
     let file = Fields::new(&file, &lost);
-    let feels = RESISTANCES.map(|(resistance, resistance_step)| {
-        TUNED.map(|(effects, effects_step)| {
-            let steps = [resistance, effects];
-            feel(&file, steps, otherwise(resistance_step, effects_step))
-        })
-    });
+    let feels = Steps::with_values()
+        .map(|steps| (steps, feel(&file, steps, otherwise(steps))))
+        .collect();
     Ok(Preset { feels })
 }
 
-/// The values for two steps, by their names in the file: the resistance's and then the effects'.
-fn feel(file: &Fields, steps: [&str; 2], otherwise: Feel) -> Feel {
-    let held = |name, otherwise| resistance(&file.part(name).part(steps[0]), otherwise);
+fn feel(file: &Fields, steps: Steps, otherwise: Feel) -> Feel {
+    let held = |name, otherwise| resistance(&steps.resistance(&file.part(name)), otherwise);
     Feel {
         brake_resistance: held("brakeResistance", otherwise.brake_resistance),
         throttle_resistance: held("throttleResistance", otherwise.throttle_resistance),
@@ -188,27 +210,27 @@ fn resistance(file: &Fields, otherwise: Resistance) -> Resistance {
     }
 }
 
-fn aid(file: &Fields, steps: [&str; 2], otherwise: AidEffect) -> AidEffect {
+fn aid(file: &Fields, steps: Steps, otherwise: AidEffect) -> AidEffect {
     AidEffect {
-        on: otherwise.on,
+        on: file.switch("on", otherwise.on),
         style: file.choice("style", &AID_STYLES, otherwise.style),
         steady: steady(file, steps, otherwise.steady),
     }
 }
 
-fn slip(file: &Fields, steps: [&str; 2], otherwise: SlipEffect) -> SlipEffect {
+fn slip(file: &Fields, steps: Steps, otherwise: SlipEffect) -> SlipEffect {
     let drop = file.part("resistanceDrop");
     SlipEffect {
-        on: otherwise.on,
+        on: file.switch("on", otherwise.on),
         style: file.choice("style", &SLIP_STYLES, otherwise.style),
         steady: steady(file, steps, otherwise.steady),
         drop_depth: drop.number("depth", PERCENT, otherwise.drop_depth),
     }
 }
 
-fn limiter(file: &Fields, steps: [&str; 2], otherwise: LimiterEffect) -> LimiterEffect {
+fn limiter(file: &Fields, steps: Steps, otherwise: LimiterEffect) -> LimiterEffect {
     LimiterEffect {
-        on: otherwise.on,
+        on: file.switch("on", otherwise.on),
         style: file.choice("style", &LIMITER_STYLES, otherwise.style),
         fade: fade(file, otherwise.fade),
         pulse: pulse(file, steps, otherwise.pulse),
@@ -216,7 +238,7 @@ fn limiter(file: &Fields, steps: [&str; 2], otherwise: LimiterEffect) -> Limiter
     }
 }
 
-fn steady(file: &Fields, steps: [&str; 2], otherwise: SteadySettings) -> SteadySettings {
+fn steady(file: &Fields, steps: Steps, otherwise: SteadySettings) -> SteadySettings {
     let vibration = file.part("vibration");
     SteadySettings {
         fade: fade(file, otherwise.fade),
@@ -235,8 +257,8 @@ fn fade(file: &Fields, otherwise: Fade) -> Fade {
     }
 }
 
-fn pulse(file: &Fields, steps: [&str; 2], otherwise: Pulse) -> Pulse {
-    let file = file.part("pulse").part(steps[0]).part(steps[1]);
+fn pulse(file: &Fields, steps: Steps, otherwise: Pulse) -> Pulse {
+    let file = steps.pulse(&file.part("pulse"));
     Pulse {
         force: file.number("force", PERCENT, otherwise.force),
         push: file.number("push", PERCENT, otherwise.push),

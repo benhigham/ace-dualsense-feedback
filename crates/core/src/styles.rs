@@ -95,8 +95,8 @@ pub struct Pulse {
     pub push: u8,
     /// How much of the resistance goes when the trigger lets go.
     pub depth: u8,
-    /// What the depth changes to between the wall and full press. Near full press the resistance can
-    /// be higher than the force, so letting go is all that's left to feel.
+    /// What the depth changes to between the wall and full press. Near full press the resistance
+    /// can be higher than the force, so letting go is all that's left to feel.
     pub depth_at_full_press: u8,
 }
 

@@ -148,6 +148,10 @@ _Avoid_: Mode, type
 The player's own choice of how strong one part of the feedback is, from a few named steps that each **preset** tunes. It stays the same when the preset changes. There are five: brake resistance, throttle resistance, trigger effects, **haptics** (or **rumble**) and **shift lights**.
 _Avoid_: Gain (the old term, for a percentage that scaled the preset's values), strength, master, volume
 
+**Feel**:
+One set of values for every **output**: what a **preset** gives for the steps that the player has chosen.
+_Avoid_: Composition, tuning
+
 **Custom**:
 What a **level** is set to once the player has changed any of the values behind it. Each **preset** has its own, and only the player ever changes it.
 _Avoid_: Modified, advanced, manual

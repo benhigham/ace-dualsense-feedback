@@ -35,20 +35,21 @@ fn balanced_at_standard_is_the_same_as_the_cores_defaults() {
     assert_eq!(feel, Feel::default());
 }
 
-/// Otherwise, a name with a mistake in it, or a step without values, would go unnoticed, because its
-/// value would come from somewhere else.
+/// Otherwise, a name with a mistake in it, or a step without values, would go unnoticed, because
+/// its value would come from somewhere else.
 #[test]
 fn every_value_in_a_built_in_file_is_used() {
     for preset in BuiltIn::ALL {
         let file = file(preset);
         let places = places(&file);
-        assert_eq!(places.len(), 180, "{preset:?}");
+        assert_eq!(places.len(), 185, "{preset:?}");
         for place in places {
             let mut changed = file.clone();
             let value = changed.pointer_mut(&place).unwrap();
-            *value = match value.as_i64() {
-                Some(number) => json!(number - 1),
-                None => json!("burst"),
+            *value = match value {
+                Value::Number(number) => json!(number.as_i64().unwrap() - 1),
+                Value::Bool(on) => json!(!*on),
+                _ => json!("burst"),
             };
             assert_ne!(read(changed), preset.preset(), "{preset:?}: {place}");
         }
@@ -219,22 +220,43 @@ fn no_step_lets_go_less_than_standard() {
     }
 }
 
+#[test]
+fn each_triggers_effects_are_matched_to_its_own_resistance() {
+    use ResistanceStep::{Light, Standard};
+    // The force at the end of the travel, and the pulse forces of ABS and TC.
+    for (brake_resistance, throttle_resistance, brake, throttle) in [
+        (Light, Standard, [65, 55], [60, 55]),
+        (Standard, Light, [100, 80], [40, 40]),
+    ] {
+        let feel = BuiltIn::Balanced.preset().at(Levels {
+            brake_resistance,
+            throttle_resistance,
+            trigger_effects: EffectsStep::Strong,
+        });
+        let forces = [feel.brake_resistance.end, feel.abs.steady.pulse.force];
+        assert_eq!(forces, brake, "{brake_resistance:?} brake");
+        let forces = [feel.throttle_resistance.end, feel.tc.steady.pulse.force];
+        assert_eq!(forces, throttle, "{throttle_resistance:?} throttle");
+    }
+}
+
+#[test]
+fn an_effect_that_a_preset_leaves_out_stays_off_at_every_step() {
+    let preset = read(json!({ "tc": { "on": false } }));
+    for levels in every_combination() {
+        let feel = preset.at(levels);
+        assert!(!feel.tc.on, "{levels:?}");
+        let on = levels.trigger_effects != EffectsStep::Off;
+        assert_eq!(feel.wheelspin.on, on, "{levels:?}");
+    }
+}
+
 /// The frequency is how players tell the effects apart.
 #[test]
-fn a_level_only_changes_its_own_part() {
+fn the_levels_only_change_resistances_pulses_and_whether_effects_are_on() {
     let preset = BuiltIn::Balanced.preset();
     for levels in every_combination() {
         let feel = preset.at(levels);
-        let brake = balanced(levels.brake_resistance, levels.trigger_effects);
-        let throttle = balanced(levels.throttle_resistance, levels.trigger_effects);
-        let expected = Feel {
-            brake_resistance: brake.brake_resistance,
-            abs: brake.abs,
-            wheel_lock: brake.wheel_lock,
-            ..throttle
-        };
-        assert_eq!(feel, expected, "{levels:?}");
-
         let on = levels.trigger_effects != EffectsStep::Off;
         let mut same = feel;
         let standard = Feel::default();

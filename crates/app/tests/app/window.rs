@@ -846,12 +846,12 @@ fn a_new_player_has_balanced_with_every_level_at_standard() {
     assert!(window.harness.query_by_label_contains("read").is_none());
 }
 
-/// A choice of one thing isn't a choice.
+/// A choice of one thing isn't a choice. Once there's a second preset, this has to test choosing.
 #[test]
-fn the_preset_only_shows_when_there_is_more_than_one() {
+fn there_is_no_preset_picker_while_balanced_is_the_only_one() {
+    assert_eq!(BuiltIn::ALL, [BuiltIn::Balanced]);
     let window = Window::open(1.0);
-    let shown = window.harness.query_by_label("Preset").is_some();
-    assert_eq!(shown, BuiltIn::ALL.len() > 1);
+    assert!(window.harness.query_by_label("Preset").is_none());
 }
 
 /// What the core gets for these levels.

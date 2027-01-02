@@ -1,4 +1,4 @@
-//! What the preset and the levels change, also mid-drive, from made-up pages.
+//! What changes with the values in use, also mid-drive, from made-up pages.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -14,13 +14,14 @@ fn driving() -> Ace {
     ace
 }
 
-/// Whether ABS is pushing back, whatever the preset's forces are.
+/// Whether ABS is pushing back, whatever its forces are.
 fn pushing_back(ace: &Ace) -> bool {
     let resistance = f32::from(ace.settings.feel.brake_resistance.at_wall) / 100.0;
     ace.frame.brake_trigger.force_at(0.6) > resistance * 0.6
 }
 
-fn light() -> Feel {
+/// Less resistance, with an ABS that's weaker in every way.
+fn weaker() -> Feel {
     let mut abs = Feel::default().abs;
     (abs.steady.pulse.force, abs.steady.pulse.depth) = (55, 60);
     Feel {
@@ -41,10 +42,10 @@ fn a_change_does_not_make_the_beat_jump() {
     let mut same = driving();
     for ace in [&mut changed, &mut same] {
         ace.set_braking(1.0, true);
-        // Between two pushes, where Light lets go less far.
+        // Between two pushes, so that only how far it lets go tells them apart.
         ace.run(230);
     }
-    changed.settings.feel = light();
+    changed.settings.feel = weaker();
     changed.run(4);
     same.run(4);
     assert_ne!(changed.frame, same.frame, "it waited");

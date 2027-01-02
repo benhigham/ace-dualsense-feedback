@@ -85,7 +85,7 @@ struct Shown {
     menu: Menu,
     /// The first line of the menu.
     status: MenuItem,
-    /// The presets, with a tick beside the one in use. They're only in the menu if there's a choice.
+    /// The presets, with a tick beside the one in use. The menu only has them if there's a choice.
     presets: [(BuiltIn, CheckMenuItem); BuiltIn::ALL.len()],
     icon: Option<TrayIcon>,
     look: Look,
