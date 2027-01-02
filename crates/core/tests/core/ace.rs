@@ -278,8 +278,8 @@ impl Ace {
             let mut settled = match idle {
                 true => ControllerFrame::default(),
                 false => ControllerFrame {
-                    brake_trigger: Trigger::Resistance(self.settings.preset.brake_resistance),
-                    throttle_trigger: Trigger::Resistance(self.settings.preset.throttle_resistance),
+                    brake_trigger: Trigger::Resistance(self.settings.feel.brake_resistance),
+                    throttle_trigger: Trigger::Resistance(self.settings.feel.throttle_resistance),
                     ..ControllerFrame::default()
                 },
             };

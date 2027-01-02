@@ -74,6 +74,12 @@ impl Resistance {
         }
     }
 
+    /// How far a point in the travel is from the wall to fully pressed, from 0 to 1.
+    pub(crate) fn past_wall(&self, travel: f32) -> f32 {
+        let wall = f32::from(self.wall) / 100.0;
+        ((travel - wall) / (1.0 - wall)).max(0.0)
+    }
+
     /// The same curve with a share of its force, from 0 to 1. The wall stays where it is.
     pub(crate) fn scaled(self, share: f32) -> Self {
         let scale = |force: u8| (f32::from(force) * share).round() as u8;

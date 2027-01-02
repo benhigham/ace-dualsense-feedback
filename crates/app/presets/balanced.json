@@ -1,13 +1,30 @@
 {
-  "brakeResistance": { "initial": 35, "atWall": 75, "end": 100, "wall": 85 },
-  "throttleResistance": { "initial": 20, "atWall": 45, "end": 60, "wall": 90 },
+  "brakeResistance": {
+    "light": { "initial": 20, "atWall": 45, "end": 65, "wall": 85 },
+    "standard": { "initial": 35, "atWall": 75, "end": 100, "wall": 85 }
+  },
+  "throttleResistance": {
+    "light": { "initial": 10, "atWall": 30, "end": 40, "wall": 90 },
+    "standard": { "initial": 20, "atWall": 45, "end": 60, "wall": 90 }
+  },
   "abs": {
     "style": "pulse",
     "attackMs": 30,
     "releaseMs": 100,
     "frequencyHz": 16,
     "dutyCycle": 40,
-    "pulse": { "force": 80, "depth": 80 },
+    "pulse": {
+      "light": {
+        "subtle": { "force": 80, "push": 25, "depth": 80, "depthAtFullPress": 80 },
+        "standard": { "force": 55, "push": 100, "depth": 80, "depthAtFullPress": 80 },
+        "strong": { "force": 55, "push": 100, "depth": 90, "depthAtFullPress": 90 }
+      },
+      "standard": {
+        "subtle": { "force": 80, "push": 25, "depth": 80, "depthAtFullPress": 92 },
+        "standard": { "force": 80, "push": 100, "depth": 80, "depthAtFullPress": 92 },
+        "strong": { "force": 80, "push": 100, "depth": 90, "depthAtFullPress": 96 }
+      }
+    },
     "burst": { "amplitude": 100, "durationMs": 20, "frequencyHz": 60 },
     "vibration": { "amplitude": 90 }
   },
@@ -17,7 +34,18 @@
     "releaseMs": 135,
     "frequencyHz": 8,
     "dutyCycle": 40,
-    "pulse": { "force": 80, "depth": 85 },
+    "pulse": {
+      "light": {
+        "subtle": { "force": 80, "push": 25, "depth": 85, "depthAtFullPress": 85 },
+        "standard": { "force": 60, "push": 100, "depth": 85, "depthAtFullPress": 85 },
+        "strong": { "force": 60, "push": 100, "depth": 92, "depthAtFullPress": 92 }
+      },
+      "standard": {
+        "subtle": { "force": 80, "push": 25, "depth": 85, "depthAtFullPress": 92 },
+        "standard": { "force": 80, "push": 100, "depth": 85, "depthAtFullPress": 92 },
+        "strong": { "force": 80, "push": 100, "depth": 92, "depthAtFullPress": 96 }
+      }
+    },
     "burst": { "amplitude": 100, "durationMs": 20, "frequencyHz": 60 },
     "vibration": { "amplitude": 90 },
     "resistanceDrop": { "depth": 100 }
@@ -28,7 +56,18 @@
     "releaseMs": 60,
     "frequencyHz": 25,
     "dutyCycle": 50,
-    "pulse": { "force": 55, "depth": 60 },
+    "pulse": {
+      "light": {
+        "subtle": { "force": 40, "push": 50, "depth": 70, "depthAtFullPress": 70 },
+        "standard": { "force": 40, "push": 100, "depth": 70, "depthAtFullPress": 70 },
+        "strong": { "force": 40, "push": 100, "depth": 78, "depthAtFullPress": 78 }
+      },
+      "standard": {
+        "subtle": { "force": 55, "push": 25, "depth": 60, "depthAtFullPress": 60 },
+        "standard": { "force": 55, "push": 100, "depth": 60, "depthAtFullPress": 60 },
+        "strong": { "force": 55, "push": 100, "depth": 78, "depthAtFullPress": 78 }
+      }
+    },
     "burst": { "amplitude": 100, "durationMs": 20, "frequencyHz": 60 },
     "vibration": { "amplitude": 90 }
   },
@@ -38,7 +77,18 @@
     "releaseMs": 100,
     "frequencyHz": 20,
     "dutyCycle": 40,
-    "pulse": { "force": 60, "depth": 70 },
+    "pulse": {
+      "light": {
+        "subtle": { "force": 60, "push": 25, "depth": 70, "depthAtFullPress": 70 },
+        "standard": { "force": 45, "push": 100, "depth": 70, "depthAtFullPress": 70 },
+        "strong": { "force": 45, "push": 100, "depth": 84, "depthAtFullPress": 84 }
+      },
+      "standard": {
+        "subtle": { "force": 60, "push": 25, "depth": 70, "depthAtFullPress": 70 },
+        "standard": { "force": 60, "push": 100, "depth": 70, "depthAtFullPress": 70 },
+        "strong": { "force": 60, "push": 100, "depth": 84, "depthAtFullPress": 84 }
+      }
+    },
     "burst": { "amplitude": 100, "durationMs": 20, "frequencyHz": 60 },
     "vibration": { "amplitude": 90 },
     "resistanceDrop": { "depth": 100 }
@@ -47,7 +97,18 @@
     "style": "pulse",
     "attackMs": 30,
     "releaseMs": 100,
-    "pulse": { "force": 78, "depth": 80 },
+    "pulse": {
+      "light": {
+        "subtle": { "force": 78, "push": 25, "depth": 80, "depthAtFullPress": 80 },
+        "standard": { "force": 55, "push": 100, "depth": 80, "depthAtFullPress": 80 },
+        "strong": { "force": 55, "push": 100, "depth": 90, "depthAtFullPress": 90 }
+      },
+      "standard": {
+        "subtle": { "force": 78, "push": 25, "depth": 80, "depthAtFullPress": 80 },
+        "standard": { "force": 78, "push": 100, "depth": 80, "depthAtFullPress": 80 },
+        "strong": { "force": 78, "push": 100, "depth": 90, "depthAtFullPress": 90 }
+      }
+    },
     "burst": { "amplitude": 100, "durationMs": 15, "frequencyHz": 60 }
   }
 }

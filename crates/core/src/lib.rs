@@ -39,7 +39,7 @@ const TC_HOLD: Duration = Duration::from_millis(100);
 /// Everything the player can change that the core needs to know.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
-    pub preset: Preset,
+    pub feel: Feel,
     /// Whether the player lets the app use the force mode. Without it, pulses stay chosen, but
     /// something else plays instead, and a resistance drop changes the held curve.
     pub force_mode: bool,
@@ -48,15 +48,16 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            preset: Preset::default(),
+            feel: Feel::default(),
             force_mode: true,
         }
     }
 }
 
-/// How the feedback feels on every output. The default is Balanced.
+/// How the feedback feels on every output: a preset's values for the steps that the player has
+/// chosen. The default is Balanced with every level at Standard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Preset {
+pub struct Feel {
     pub brake_resistance: Resistance,
     pub throttle_resistance: Resistance,
     /// What the brake trigger does while ABS works.
@@ -71,7 +72,7 @@ pub struct Preset {
     pub limiter: LimiterEffect,
 }
 
-impl Default for Preset {
+impl Default for Feel {
     fn default() -> Self {
         Self {
             brake_resistance: Resistance {
@@ -87,6 +88,7 @@ impl Default for Preset {
                 wall: 90,
             },
             abs: AidEffect {
+                on: true,
                 style: AidStyle::Pulse,
                 steady: SteadySettings {
                     fade: Fade {
@@ -96,7 +98,9 @@ impl Default for Preset {
                     frequency: 16,
                     pulse: Pulse {
                         force: 80,
+                        push: 100,
                         depth: 80,
+                        depth_at_full_press: 92,
                     },
                     duty_cycle: 40,
                     burst: Burst::IN_EACH_BEAT,
@@ -104,6 +108,7 @@ impl Default for Preset {
                 },
             },
             wheel_lock: SlipEffect {
+                on: true,
                 style: SlipStyle::Pulse,
                 steady: SteadySettings {
                     fade: Fade {
@@ -113,7 +118,9 @@ impl Default for Preset {
                     frequency: 8,
                     pulse: Pulse {
                         force: 80,
+                        push: 100,
                         depth: 85,
+                        depth_at_full_press: 92,
                     },
                     duty_cycle: 40,
                     burst: Burst::IN_EACH_BEAT,
@@ -122,6 +129,7 @@ impl Default for Preset {
                 drop_depth: 100,
             },
             tc: AidEffect {
+                on: true,
                 style: AidStyle::Pulse,
                 steady: SteadySettings {
                     fade: Fade {
@@ -131,7 +139,9 @@ impl Default for Preset {
                     frequency: 25,
                     pulse: Pulse {
                         force: 55,
+                        push: 100,
                         depth: 60,
+                        depth_at_full_press: 60,
                     },
                     duty_cycle: 50,
                     burst: Burst::IN_EACH_BEAT,
@@ -139,6 +149,7 @@ impl Default for Preset {
                 },
             },
             wheelspin: SlipEffect {
+                on: true,
                 style: SlipStyle::Pulse,
                 steady: SteadySettings {
                     fade: Fade {
@@ -148,7 +159,9 @@ impl Default for Preset {
                     frequency: 20,
                     pulse: Pulse {
                         force: 60,
+                        push: 100,
                         depth: 70,
+                        depth_at_full_press: 70,
                     },
                     duty_cycle: 40,
                     burst: Burst::IN_EACH_BEAT,
@@ -157,6 +170,7 @@ impl Default for Preset {
                 drop_depth: 100,
             },
             limiter: LimiterEffect {
+                on: true,
                 style: LimiterStyle::Pulse,
                 fade: Fade {
                     attack: Duration::from_millis(30),
@@ -164,7 +178,9 @@ impl Default for Preset {
                 },
                 pulse: Pulse {
                     force: 78,
+                    push: 100,
                     depth: 80,
+                    depth_at_full_press: 80,
                 },
                 burst: Burst::ON_EACH_CUT,
             },
@@ -271,29 +287,29 @@ impl Core {
             State::Driving => self.events,
             State::Idle | State::Resuming => Events::default(),
         };
-        let preset = &settings.preset;
-        (preset.abs.steady).update(&mut self.abs, now, events.abs);
-        (preset.wheel_lock.steady).update(&mut self.wheel_lock, now, events.wheel_lock);
-        (preset.tc.steady).update(&mut self.tc, now, events.tc);
-        (preset.wheelspin.steady).update(&mut self.wheelspin, now, events.wheelspin);
-        (self.limiter).update(now, &preset.limiter, &events);
+        let feel = &settings.feel;
+        (feel.abs.steady).update(&mut self.abs, now, events.abs);
+        (feel.wheel_lock.steady).update(&mut self.wheel_lock, now, events.wheel_lock);
+        (feel.tc.steady).update(&mut self.tc, now, events.tc);
+        (feel.wheelspin.steady).update(&mut self.wheelspin, now, events.wheelspin);
+        (self.limiter).update(now, &feel.limiter, &events);
         let force_mode = capabilities.force_mode && settings.force_mode;
         let frame = ControllerFrame {
             brake_trigger: EffectNow::strongest(
                 &[
-                    preset.abs.now(&self.abs, force_mode),
-                    preset.wheel_lock.now(&self.wheel_lock, force_mode),
+                    feel.abs.now(&self.abs, force_mode),
+                    feel.wheel_lock.now(&self.wheel_lock, force_mode),
                 ],
-                self.easing.trigger(preset.brake_resistance),
+                self.easing.trigger(feel.brake_resistance),
                 positions.brake,
             ),
             throttle_trigger: EffectNow::strongest(
                 &[
-                    preset.tc.now(&self.tc, force_mode),
-                    preset.wheelspin.now(&self.wheelspin, force_mode),
-                    self.limiter.effect(&preset.limiter, force_mode),
+                    feel.tc.now(&self.tc, force_mode),
+                    feel.wheelspin.now(&self.wheelspin, force_mode),
+                    self.limiter.effect(&feel.limiter, force_mode),
                 ],
-                self.easing.trigger(preset.throttle_resistance),
+                self.easing.trigger(feel.throttle_resistance),
                 positions.throttle,
             ),
             ..ControllerFrame::default()

@@ -5,6 +5,7 @@ pub mod connection;
 pub mod controller;
 pub mod dualsense;
 mod fields;
+pub mod levels;
 #[cfg(windows)]
 pub mod live;
 pub mod log;

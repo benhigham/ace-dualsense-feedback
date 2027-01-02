@@ -1,4 +1,4 @@
-//! The small window that shows the status and the preset, and a page of app settings,
+//! The small window that shows the status, the preset and the levels, and a page of app settings,
 //! which can also record a drive for a bug report.
 //!
 //! It receives statuses over a channel, and the recorder does its work on other threads, so however
@@ -16,6 +16,7 @@ use eframe::egui::{
     accesskit::Live, vec2,
 };
 
+use crate::levels::{EffectsStep, Levels, ResistanceStep};
 use crate::log::Log;
 use crate::message::{AMBER, BACKGROUND, BLUE, Message, TITLE};
 use crate::player_settings::PlayerSettings;
@@ -33,8 +34,9 @@ const REPORT_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new");
 
 const QUIET_TEXT: Color32 = Color32::from_rgb(150, 157, 170);
 
-/// The room for what a control is for.
+/// The room for what a control is for, and for all the steps of a level.
 const NAME_WIDTH: f32 = 130.0;
+const STEPS_WIDTH: f32 = 270.0;
 
 /// Why the window closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -349,6 +351,38 @@ impl StatusWindow {
         });
     }
 
+    fn show_levels(&self, ui: &mut Ui) {
+        let before = self.remote.shared.lock().unwrap().settings.levels();
+        let Levels {
+            mut brake_resistance,
+            mut throttle_resistance,
+            mut trigger_effects,
+        } = before;
+        let resistances = &ResistanceStep::NAMED;
+        show_level(ui, "Brake resistance", resistances, &mut brake_resistance);
+        show_level(
+            ui,
+            "Throttle resistance",
+            resistances,
+            &mut throttle_resistance,
+        );
+        show_level(
+            ui,
+            "Trigger effects",
+            &EffectsStep::NAMED,
+            &mut trigger_effects,
+        );
+        let levels = Levels {
+            brake_resistance,
+            throttle_resistance,
+            trigger_effects,
+        };
+        if levels != before {
+            let settings = &mut self.remote.shared.lock().unwrap().settings;
+            settings.set_levels(levels);
+        }
+    }
+
     /// Says what went wrong with remembering the player's choices, if anything.
     fn show_problem(&self, ui: &mut Ui) {
         let problem = self.remote.shared.lock().unwrap().settings.problem();
@@ -431,7 +465,8 @@ fn show_named(ui: &mut Ui, name: &str, least: f32, show: impl FnOnce(&mut Ui, &R
     let beside_name = ui.available_width() - NAME_WIDTH - ui.spacing().item_spacing.x;
     if beside_name < least {
         let label = ui.label(name);
-        ui.horizontal(|ui| show(ui, &label));
+        // Even then, the control may need more than one line.
+        ui.horizontal_wrapped(|ui| show(ui, &label));
         return;
     }
     ui.horizontal(|ui| {
@@ -442,6 +477,20 @@ fn show_named(ui: &mut Ui, name: &str, least: f32, show: impl FnOnce(&mut Ui, &R
             ui.label(name)
         });
         show(ui, &name.inner);
+    });
+}
+
+/// Shows the steps of a level, from which the player picks one.
+fn show_level<T: Copy + PartialEq>(ui: &mut Ui, name: &str, steps: &[(&str, T)], level: &mut T) {
+    show_named(ui, name, STEPS_WIDTH, |ui, _| {
+        for &(step_name, step) in steps {
+            let radio = ui.radio_value(level, step, step_name);
+            // Otherwise, screen readers wouldn't say which level it's for.
+            ui.ctx().accesskit_node_builder(radio.id, |node| {
+                node.set_label(format!("{name}: {step_name}"));
+            });
+            keep_in_view(&radio);
+        }
     });
 }
 
@@ -494,7 +543,12 @@ impl eframe::App for StatusWindow {
                         self.show_status(ui);
                         ui.separator();
                         match self.page {
-                            Page::Main => self.show_preset(ui),
+                            Page::Main => {
+                                if BuiltIn::ANY_CHOICE {
+                                    self.show_preset(ui);
+                                }
+                                self.show_levels(ui);
+                            }
                             Page::AppSettings => self.show_app_settings(ui),
                         }
                         self.show_problem(ui);

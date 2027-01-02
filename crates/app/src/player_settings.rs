@@ -1,4 +1,4 @@
-//! Everything the player has chosen: the preset and the app settings. They're remembered
+//! Everything the player has chosen: the preset, the levels and the app settings. They're remembered
 //! between runs, in the folder for all the player's files.
 
 use std::cell::Cell;
@@ -12,6 +12,7 @@ use feedback_core::Settings;
 use serde_json::json;
 
 use crate::fields::{self, Fields};
+use crate::levels::{EffectsStep, Levels, ResistanceStep};
 use crate::message::TITLE;
 use crate::presets::BuiltIn;
 
@@ -60,6 +61,7 @@ pub struct PlayerSettings {
 #[derive(Clone, Copy)]
 struct Values {
     preset: BuiltIn,
+    levels: Levels,
     keep_in_tray: bool,
     record_a_drive: bool,
 }
@@ -68,6 +70,7 @@ impl Default for Values {
     fn default() -> Self {
         Self {
             preset: BuiltIn::default(),
+            levels: Levels::default(),
             keep_in_tray: true,
             record_a_drive: false,
         }
@@ -100,12 +103,26 @@ impl Values {
         let lost = Cell::new(false);
         let file = Fields::new(&json, &lost);
         let new = Self::default();
+        let levels = file.part("levels");
+        let resistance = |name, otherwise| levels.choice(name, &ResistanceStep::NAMED, otherwise);
         let values = Self {
             preset: file.choice(
                 "preset",
                 &BuiltIn::ALL.map(|preset| (preset.name(), preset)),
                 new.preset,
             ),
+            levels: Levels {
+                brake_resistance: resistance("brakeResistance", new.levels.brake_resistance),
+                throttle_resistance: resistance(
+                    "throttleResistance",
+                    new.levels.throttle_resistance,
+                ),
+                trigger_effects: levels.choice(
+                    "triggerEffects",
+                    &EffectsStep::NAMED,
+                    new.levels.trigger_effects,
+                ),
+            },
             keep_in_tray: file.switch("keepInTray", new.keep_in_tray),
             record_a_drive: file.switch("recordADrive", new.record_a_drive),
         };
@@ -113,8 +130,14 @@ impl Values {
     }
 
     fn json(&self) -> serde_json::Value {
+        let levels = self.levels;
         json!({
             "preset": self.preset.name(),
+            "levels": {
+                "brakeResistance": name_of(&ResistanceStep::NAMED, levels.brake_resistance),
+                "throttleResistance": name_of(&ResistanceStep::NAMED, levels.throttle_resistance),
+                "triggerEffects": name_of(&EffectsStep::NAMED, levels.trigger_effects),
+            },
             "keepInTray": self.keep_in_tray,
             "recordADrive": self.record_a_drive,
         })
@@ -122,10 +145,17 @@ impl Values {
 
     fn for_core(&self) -> Settings {
         Settings {
-            preset: self.preset.preset(),
+            feel: self.preset.preset().at(self.levels),
             ..Settings::default()
         }
     }
+}
+
+/// What a step is called, which is also how the file says it.
+fn name_of<T: PartialEq>(named: &[(&'static str, T)], step: T) -> &'static str {
+    let (name, _) =
+        (named.iter().find(|(_, other)| *other == step)).expect("every step has a name");
+    name
 }
 
 /// If a choice can't be saved, it only lasts until the app closes, and `problem` says so.
@@ -160,6 +190,16 @@ impl PlayerSettings {
         self.save();
     }
 
+    pub fn levels(&self) -> Levels {
+        self.values.levels
+    }
+
+    pub fn set_levels(&mut self, levels: Levels) {
+        self.values.levels = levels;
+        self.latest.set(self.values.for_core());
+        self.save();
+    }
+
     /// Whether there's a tray icon, where that's possible, and closing the window leaves the app
     /// running there.
     pub fn keep_in_tray(&self) -> bool {
@@ -184,8 +224,8 @@ impl PlayerSettings {
     pub fn problem(&self) -> Option<String> {
         Some(match self.problem.as_ref()? {
             Problem::LostAll => {
-                "Your settings couldn't be read, so you have Balanced, and the app \
-                 settings are back to how they started."
+                "Your settings couldn't be read, so you have Balanced with every level at \
+                 Standard, and the app settings are back to how they started."
                     .into()
             }
             Problem::LostSome => "Some of your settings couldn't be read, so those are back to \
