@@ -230,8 +230,30 @@ Two blind trials, on the bench and then in ACE. The ratings are in [the maintain
 - **There's a slight dip at 80-85% of the travel.** It was noted on one version, but three of them are identical there. The push has nearly run out by the wall, and the letting go only deepens after it.
 - **No Firm resistance.** The ratings leaned towards too much, and the brake has no force left to add at the end.
 
+## Session 3: Strong, and a Subtle for TC at Light resistance
+
+Two blind trials, on the bench and then in ACE. The ratings are in [the maintainer's comment](https://github.com/benhigham/ace-dualsense-feedback/issues/101#issuecomment-8309399885).
+
+| Strong, at Standard resistance | Result |
+| --- | --- |
+| Lets go further | **Chosen.** The clear favourite in ACE |
+| Harder pushes and lets go further | The bench pick for wheel lock, TC and wheelspin, and smoother than the one above |
+| Both, half as much | Clear, but not the favourite of any effect |
+| Harder pushes | Weak for ABS at full press, and for TC and the limiter. TC and wheelspin fade out above 90-95% |
+| Standard | TC and the limiter were weak next to the others |
+
+| TC at Light resistance | Result |
+| --- | --- |
+| Half of the push, lets go 70% | **Chosen as Subtle.** The clear favourite in ACE |
+| Light's Standard from session 2, and three quarters of its push | Clear, but "holds a fair bit of resistance in the trigger" |
+| The full push, for 70% as long | Clear |
+| Session 2's muddy one again | Subtle but clear this time |
+
+- **Letting go is what's felt, in all three sessions.** So softer pushes make an effect subtler, and letting go further makes it stronger. Harder pushes do little.
+- **Bench ratings drift.** The same TC was muddy in session 2 and subtle but clear in session 3.
+- **TC's Standard at Light resistance now lets go 70% too.** At 60% it would let go less than its own Subtle.
+
 ## Still open
 
-- **Strong,** and **a Subtle for TC at Light resistance.** Session 3 tries both.
-- **Strong at Light resistance** starts as Standard's effects, and hasn't been chosen by feel.
-- **Subtle and Strong with the new depth near full press** haven't been driven.
+- **Not felt yet,** and to be checked in the app: at Light resistance, TC at Standard and every effect at Strong. Also Subtle with the new depth near full press.
+- **TC at Standard resistance** was weak at full press in sessions 1 and 3. Letting go 70% there too is the obvious thing to try if it's still weak in the app.

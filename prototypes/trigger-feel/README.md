@@ -47,7 +47,7 @@ Starting values are from the [existing-apps research](https://github.com/benhigh
 
 ## Issue #101: how should the trigger effects feel as the levels change?
 
-Sessions 1 and 2 are done: see [the findings](FINDINGS.md#issue-101-subtler-trigger-effects). The program now opens on session 3, which has two blind trials. The page hides the values, and the letters are shuffled the first time the program runs. `trigger-feel-trial-3.json` keeps the order.
+All three sessions are done: see [the findings](FINDINGS.md#issue-101-subtler-trigger-effects). The program still opens on session 3, which has two blind trials. The page hides the values, and the letters are shuffled the first time the program runs. `trigger-feel-trial-3.json` keeps the order.
 
 | Trial | Versions | What it asks |
 | --- | --- | --- |
