@@ -16,7 +16,7 @@
     "dutyCycle": 40,
     "pulse": {
       "light": {
-        "subtle": { "force": 80, "push": 25, "depth": 80, "depthAtFullPress": 80 },
+        "subtle": { "force": 55, "push": 60, "depth": 80, "depthAtFullPress": 80 },
         "standard": { "force": 55, "push": 100, "depth": 80, "depthAtFullPress": 80 },
         "strong": { "force": 55, "push": 100, "depth": 90, "depthAtFullPress": 90 }
       },
@@ -38,7 +38,7 @@
     "dutyCycle": 40,
     "pulse": {
       "light": {
-        "subtle": { "force": 80, "push": 25, "depth": 85, "depthAtFullPress": 85 },
+        "subtle": { "force": 60, "push": 50, "depth": 85, "depthAtFullPress": 85 },
         "standard": { "force": 60, "push": 100, "depth": 85, "depthAtFullPress": 85 },
         "strong": { "force": 60, "push": 100, "depth": 92, "depthAtFullPress": 92 }
       },

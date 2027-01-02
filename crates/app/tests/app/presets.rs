@@ -93,7 +93,8 @@ fn pulses(feel: &Feel) -> [Pulse; 5] {
     ]
 }
 
-/// They were chosen on the real controller, in issue #101.
+/// They were chosen in issue #101, from trials on the real controller. It says which ones weren't
+/// felt there.
 #[test]
 fn balanced_has_the_chosen_values_at_every_step() {
     use EffectsStep::{Standard, Strong, Subtle};
@@ -126,8 +127,8 @@ fn balanced_has_the_chosen_values_at_every_step() {
             ResistanceStep::Light,
             Subtle,
             [
-                [80, 25, 80, 80],
-                [80, 25, 85, 85],
+                [55, 60, 80, 80],
+                [60, 50, 85, 85],
                 [40, 50, 70, 70],
                 [60, 25, 70, 70],
                 [78, 25, 80, 80],
@@ -215,6 +216,50 @@ fn no_step_lets_go_less_than_standard() {
                 let goes_as_far = pulse.depth >= standard.depth
                     && pulse.depth_at_full_press >= standard.depth_at_full_press;
                 assert!(goes_as_far, "{preset:?}, {levels:?}: {pulse:?}");
+            }
+        }
+    }
+}
+
+/// How hard a pulse pushes back at a point in the travel, out of 255. The core works it out in the
+/// same way, once the effect has faded in.
+fn pushes_back(pulse: Pulse, resistance: Resistance, travel: f32) -> u8 {
+    let resistance = resistance.force_at(travel);
+    let [force, push] = [pulse.force, pulse.push].map(|percent| f32::from(percent) / 100.0);
+    ((resistance + (force - resistance).max(0.0) * push) * 255.0).round() as u8
+}
+
+/// Comparing the values isn't enough, because a higher force with less push can be softer or harder,
+/// depending on the resistance.
+#[test]
+fn subtle_never_pushes_harder_than_standard() {
+    for preset in BuiltIn::ALL {
+        for levels in every_combination() {
+            let [subtle, standard] =
+                [EffectsStep::Subtle, EffectsStep::Standard].map(|trigger_effects| {
+                    preset.preset().at(Levels {
+                        trigger_effects,
+                        ..levels
+                    })
+                });
+            let (brake, throttle) = (standard.brake_resistance, standard.throttle_resistance);
+            let effects = [
+                ("ABS", brake),
+                ("wheel lock", brake),
+                ("TC", throttle),
+                ("wheelspin", throttle),
+                ("limiter", throttle),
+            ];
+            let pulses = pulses(&subtle).into_iter().zip(pulses(&standard));
+            for ((effect, resistance), (subtle, standard)) in effects.into_iter().zip(pulses) {
+                for percent in 0..=100_u8 {
+                    let [subtle, standard] = [subtle, standard]
+                        .map(|pulse| pushes_back(pulse, resistance, f32::from(percent) / 100.0));
+                    assert!(
+                        subtle <= standard,
+                        "{preset:?}, {levels:?}: {effect} at {percent}%, {subtle} > {standard}"
+                    );
+                }
             }
         }
     }
