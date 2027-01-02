@@ -49,12 +49,13 @@ impl Limiter {
     /// The effect as it is now.
     pub(crate) fn effect(&self, effect: &LimiterEffect, force_mode: bool) -> EffectNow {
         let pulses = effect.style == LimiterStyle::Pulse && force_mode;
-        self.event.effect(if pulses {
+        let doing = if pulses {
             effect.pulse.doing(self.engine_cut)
         } else {
             let burst = burst_of(effect);
             burst.doing(self.engine_cut || self.burst_for < burst.duration)
-        })
+        };
+        self.event.effect(effect.on, doing)
     }
 }
 

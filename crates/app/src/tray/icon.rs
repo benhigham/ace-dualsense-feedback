@@ -85,7 +85,7 @@ struct Shown {
     menu: Menu,
     /// The first line of the menu.
     status: MenuItem,
-    /// The presets, with a tick beside the one in use.
+    /// The presets, with a tick beside the one in use. The menu only has them if there's a choice.
     presets: [(BuiltIn, CheckMenuItem); BuiltIn::ALL.len()],
     icon: Option<TrayIcon>,
     look: Look,
@@ -119,8 +119,11 @@ impl Shown {
             let item = CheckMenuItem::with_id(name, format!("&{name}"), true, in_use, None);
             (preset, item)
         });
-        let menu = Menu::with_items(&[&status, &PredefinedMenuItem::separator()])?;
-        menu.append_items(&presets.each_ref().map(|(_, item)| item as &dyn IsMenuItem))?;
+        let menu = Menu::with_items(&[&status])?;
+        if BuiltIn::ANY_CHOICE {
+            menu.append(&PredefinedMenuItem::separator())?;
+            menu.append_items(&presets.each_ref().map(|(_, item)| item as &dyn IsMenuItem))?;
+        }
         menu.append_items(&[
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id(OPEN, "&Open", true, None),

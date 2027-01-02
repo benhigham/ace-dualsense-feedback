@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ace_dualsense_feedback::levels::{EffectsStep, Levels, ResistanceStep};
 use ace_dualsense_feedback::player_settings::{LatestSettings, PlayerSettings};
 use ace_dualsense_feedback::presets::BuiltIn;
 use ace_dualsense_feedback::recorder::Recorder;
@@ -173,17 +174,11 @@ impl Window {
         settings
     }
 
-    /// The preset that the picker shows.
-    fn preset(&self) -> Option<String> {
-        let picker = (self.harness).get_by_role_and_label(Role::ComboBox, PRESET);
-        picker.accesskit_node().value()
-    }
-
-    fn choose_preset(&mut self, preset: &str) {
-        let picker = (self.harness).get_by_role_and_label(Role::ComboBox, PRESET);
-        picker.click();
-        self.harness.run();
-        self.click(preset);
+    /// The steps that the window shows as chosen.
+    fn chosen(&self) -> Vec<&'static str> {
+        (LEVELS.iter().copied())
+            .filter(|step| self.is_ticked(step))
+            .collect()
     }
 
     /// Opens the window as `open_in` does, and then the app settings.
@@ -241,7 +236,22 @@ const NEW_VERSION: &str = "Driving (new ACE version)";
 const NOT_SUPPORTED: &str = "This version of ACE isn't supported yet";
 
 const SETTINGS: &str = "App settings";
-const PRESET: &str = "Preset";
+/// The controls for how the feedback feels, as screen readers name them.
+const LEVELS: &[&str] = &[
+    "Brake resistance: Light",
+    "Brake resistance: Standard",
+    "Throttle resistance: Light",
+    "Throttle resistance: Standard",
+    "Trigger effects: Off",
+    "Trigger effects: Subtle",
+    "Trigger effects: Standard",
+    "Trigger effects: Strong",
+];
+const AT_STANDARD: [&str; 3] = [
+    "Brake resistance: Standard",
+    "Throttle resistance: Standard",
+    "Trigger effects: Standard",
+];
 const DONE: &str = "Done";
 const KEEP_IN_TRAY: &str = "Keep running in the tray when I close the window";
 const RECORD: &str = "Record a drive";
@@ -322,7 +332,7 @@ fn no_controller_replaces_every_other_status_and_says_what_to_do() {
         let detail = "Connect your DualSense via USB. If it's already connected, close DSX or \
                       similar apps, which can hide it.";
         assert!(window.harness.query_by_label(detail).is_some());
-        assert_eq!(window.controls(), names(&[SETTINGS, PRESET]));
+        assert_eq!(window.controls(), names(&[&[SETTINGS], LEVELS].concat()));
         window.show(status, headline);
     }
 }
@@ -344,7 +354,7 @@ fn a_new_version_can_still_be_reported_while_paused() {
         status(drive("0.11").status(100, 3), "window-new-paused"),
         READY,
     );
-    let expected = names(&[SETTINGS, REPORT, PRESET]);
+    let expected = names(&[&[SETTINGS, REPORT], LEVELS].concat());
     assert_eq!(window.controls(), expected);
     let note = window
         .harness
@@ -353,7 +363,7 @@ fn a_new_version_can_still_be_reported_while_paused() {
 
     let exited = drive("0.11").event(100, "game process exited");
     window.show(status(exited, "window-new-exited"), WAITING);
-    assert_eq!(window.controls(), names(&[SETTINGS, PRESET]));
+    assert_eq!(window.controls(), names(&[&[SETTINGS], LEVELS].concat()));
 }
 
 #[test]
@@ -393,7 +403,7 @@ fn every_control_has_a_name_and_works_from_the_keyboard() {
             NEW_VERSION | NOT_SUPPORTED => &[REPORT][..],
             _ => &[],
         };
-        let main = [&[SETTINGS], report, &[PRESET]].concat();
+        let main = [&[SETTINGS], report, LEVELS].concat();
         assert_eq!(window.controls(), names(&main), "with {headline:?}");
         for control in report.iter().rev().chain([&SETTINGS]) {
             window.tab_back_to(control);
@@ -827,75 +837,76 @@ fn says_so_when_the_switch_cannot_be_remembered_and_still_records() {
     assert!(window.recorder.is_on());
 }
 
-/// What the settings file has, for a value that's this far in.
-fn saved(folder: &Path, place: &str) -> Value {
-    let json = fs::read(folder.join("settings.json")).unwrap();
-    let json: Value = serde_json::from_slice(&json).unwrap();
-    json.pointer(place).unwrap().clone()
-}
-
 #[test]
-fn a_new_player_has_balanced() {
+fn a_new_player_has_balanced_with_every_level_at_standard() {
     let window = Window::open_in(&empty_folder("window-new-player"), 1.0);
-    assert_eq!(window.preset().as_deref(), Some("Balanced"));
+    assert_eq!(window.chosen(), AT_STANDARD);
     assert_eq!(window.settings(), Settings::default());
     // Nothing has been lost, so there's nothing to say.
     assert!(window.harness.query_by_label_contains("read").is_none());
 }
 
+/// A choice of one thing isn't a choice. Once there's a second preset, this has to test choosing.
 #[test]
-fn a_chosen_preset_is_used_at_once_and_remembered() {
-    let folder = empty_folder("window-preset").join("ACE DualSense Feedback");
-    let mut window = Window::open_in(&folder, 1.0);
-    window.choose_preset("Light");
-    for window in [window, Window::open_in(&folder, 1.0)] {
-        assert_eq!(window.preset().as_deref(), Some("Light"));
-        assert_eq!(window.remote.preset(), BuiltIn::Light, "in the tray");
-        assert_eq!(window.settings().preset, BuiltIn::Light.preset());
+fn there_is_no_preset_picker_while_balanced_is_the_only_one() {
+    assert_eq!(BuiltIn::ALL, [BuiltIn::Balanced]);
+    let window = Window::open(1.0);
+    assert!(window.harness.query_by_label("Preset").is_none());
+}
+
+/// What the core gets for these levels.
+fn balanced_at(levels: Levels) -> Settings {
+    Settings {
+        feel: BuiltIn::Balanced.preset().at(levels),
+        ..Settings::default()
     }
 }
 
 #[test]
-fn a_preset_chosen_in_the_tray_is_used_at_once_and_the_window_follows() {
-    let folder = empty_folder("window-tray-preset");
+fn a_chosen_step_is_used_at_once_and_remembered() {
+    let folder = empty_folder("window-levels").join("ACE DualSense Feedback");
     let mut window = Window::open_in(&folder, 1.0);
-    assert!(!window.harness.ctx.has_requested_repaint());
-    window.remote.choose_preset(BuiltIn::Light);
-    // Before the window draws, because it doesn't while it's hidden.
-    assert_eq!(window.settings().preset, BuiltIn::Light.preset());
-    assert_eq!(saved(&folder, "/preset"), "Light");
-    assert!(window.harness.ctx.has_requested_repaint());
-    window.harness.run();
-    assert_eq!(window.preset().as_deref(), Some("Light"));
+    let mut expected = Levels::default();
+    window.click("Brake resistance: Light");
+    expected.brake_resistance = ResistanceStep::Light;
+    assert_eq!(window.settings(), balanced_at(expected));
+    window.click("Throttle resistance: Light");
+    expected.throttle_resistance = ResistanceStep::Light;
+    assert_eq!(window.settings(), balanced_at(expected));
+    for (step, effects) in [
+        ("Trigger effects: Off", EffectsStep::Off),
+        ("Trigger effects: Subtle", EffectsStep::Subtle),
+        ("Trigger effects: Strong", EffectsStep::Strong),
+    ] {
+        window.click(step);
+        expected.trigger_effects = effects;
+        for window in [&window, &Window::open_in(&folder, 1.0)] {
+            let chosen = [
+                "Brake resistance: Light",
+                "Throttle resistance: Light",
+                step,
+            ];
+            assert_eq!(window.chosen(), chosen);
+            assert_eq!(window.settings(), balanced_at(expected));
+        }
+    }
+    window.click("Throttle resistance: Standard");
+    expected.throttle_resistance = ResistanceStep::Standard;
+    assert_eq!(window.settings(), balanced_at(expected));
 }
 
 #[test]
-fn the_preset_works_from_the_keyboard() {
-    let mut window = Window::open_in(&empty_folder("window-feel-keyboard"), 1.0);
-    window.tab_back_to(PRESET);
-    window.press_enter();
-    window.release_enter();
-    window.harness.key_press(Key::Tab);
-    window.harness.run();
-    window.harness.key_press(Key::Escape);
-    window.harness.run();
-    let is_open = window.harness.query_by_label("Light").is_some();
-    assert!(!is_open, "Escape didn't close the list");
-    assert_eq!(window.focused().as_deref(), Some(PRESET), "after Escape");
-
-    window.press_enter();
-    window.release_enter();
-    for preset in ["Balanced", "Light"] {
-        window.harness.key_press(Key::Tab);
+fn the_levels_work_from_the_keyboard() {
+    let mut window = Window::open_in(&empty_folder("window-levels-keyboard"), 1.0);
+    window.tab_back_to("Trigger effects: Strong");
+    for step in LEVELS.iter().rev() {
+        assert_eq!(window.focused().as_deref(), Some(*step));
+        window.press_enter();
+        window.release_enter();
+        assert!(window.chosen().contains(step), "{step}");
+        (window.harness).key_press_modifiers(Modifiers::SHIFT, Key::Tab);
         window.harness.run();
-        assert_eq!(window.focused().as_deref(), Some(preset));
     }
-    window.press_enter();
-    window.release_enter();
-    assert_eq!(window.preset().as_deref(), Some("Light"));
-    let is_open = window.harness.query_by_label("Balanced").is_some();
-    assert!(!is_open, "the list is still there");
-    assert_eq!(window.focused().as_deref(), Some(PRESET), "it goes back");
 }
 
 #[test]
@@ -904,8 +915,8 @@ fn a_damaged_settings_file_gives_balanced_and_says_so_until_it_is_saved_again() 
     fs::write(folder.join("settings.json"), "{\"preset\": \"Li").unwrap();
     let mut window = Window::open_in(&folder, 1.0);
     assert_eq!(window.settings(), Settings::default());
-    let note = "Your settings couldn't be read, so you have Balanced, and the app settings are \
-                back to how they started.";
+    let note = "Your settings couldn't be read, so you have Balanced with every level at Standard, \
+                and the app settings are back to how they started.";
     let node = window.harness.get_by_label(note);
     assert_eq!(node.accesskit_node().live(), Live::Polite);
     window.click(SETTINGS);
@@ -922,7 +933,12 @@ fn a_setting_that_makes_no_sense_only_loses_itself() {
     let folder = empty_folder("window-lost-some");
     let note = "Some of your settings couldn't be read, so those are back to how they started.";
     let good = json!({
-        "preset": "Light",
+        "preset": "Balanced",
+        "levels": {
+            "brakeResistance": "Light",
+            "throttleResistance": "Light",
+            "triggerEffects": "Strong",
+        },
         "recordADrive": true,
         "fromTheFuture": [1, 2],
     });
@@ -935,14 +951,41 @@ fn a_setting_that_makes_no_sense_only_loses_itself() {
         let window = Window::open_in(&folder, 1.0);
         let lost = window.harness.query_by_label(note).is_some();
         let on = window.recorder.is_on();
-        (window.remote.preset(), on, lost)
+        (window.chosen(), on, lost)
     };
-    let (light, balanced) = (BuiltIn::Light, BuiltIn::Balanced);
-    for (place, value, expected) in [
-        ("", json!(null), (light, true, false)),
-        ("/preset", json!("Mine"), (balanced, true, true)),
-        ("/recordADrive", json!("yes"), (light, false, true)),
+    let [brake, throttle, effects] = AT_STANDARD;
+    let light_brake = "Brake resistance: Light";
+    let light_throttle = "Throttle resistance: Light";
+    let strong = "Trigger effects: Strong";
+    let kept = [light_brake, light_throttle, strong];
+    for (place, value, expected, on, lost) in [
+        ("", json!(null), kept, true, false),
+        ("/preset", json!("Mine"), kept, true, true),
+        ("/levels", json!("Strong"), AT_STANDARD, true, true),
+        (
+            "/levels/brakeResistance",
+            json!("Strong"),
+            [brake, light_throttle, strong],
+            true,
+            true,
+        ),
+        (
+            "/levels/throttleResistance",
+            json!(50),
+            [light_brake, throttle, strong],
+            true,
+            true,
+        ),
+        (
+            "/levels/triggerEffects",
+            json!("Firm"),
+            [light_brake, light_throttle, effects],
+            true,
+            true,
+        ),
+        ("/recordADrive", json!("yes"), kept, false, true),
     ] {
+        let expected = (expected.to_vec(), on, lost);
         assert_eq!(open_with(place, value), expected, "{place:?}");
     }
 }
@@ -952,20 +995,21 @@ fn the_main_window_says_so_too_when_a_choice_cannot_be_remembered() {
     let in_the_way = empty_folder("window-forgets-preset").join("in the way");
     fs::write(&in_the_way, "a file where the folder should be").unwrap();
     let mut window = Window::open_in(&in_the_way, 1.0);
-    window.choose_preset("Light");
+    window.click("Trigger effects: Off");
     window.wait_for_note("won't be remembered");
-    assert_eq!(window.settings().preset, BuiltIn::Light.preset());
+    assert!(!window.settings().feel.abs.on);
 }
 
 /// Zooming in with Ctrl and + leaves less room, as a smaller window would.
 #[test]
-fn the_preset_is_never_cut_off_at_the_side() {
+fn the_levels_are_never_cut_off_at_the_side() {
     let mut window = Window::open(1.0);
     for width in [440.0, 300.0, 220.0] {
         window.harness.set_size([width, 370.0].into());
         window.harness.run();
-        let picker = (window.harness).get_by_role_and_label(Role::ComboBox, PRESET);
-        let rect = picker.rect();
-        assert!(rect.right() <= width, "it's at {rect:?} in {width}");
+        for step in LEVELS {
+            let rect = window.harness.get_by_label(step).rect();
+            assert!(rect.right() <= width, "{step} is at {rect:?} in {width}");
+        }
     }
 }

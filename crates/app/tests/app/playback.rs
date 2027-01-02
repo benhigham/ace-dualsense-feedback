@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use ace_dualsense_feedback::capture::Capture;
 use ace_dualsense_feedback::connection::Connection;
+use ace_dualsense_feedback::levels::{EffectsStep, Levels, ResistanceStep};
 use ace_dualsense_feedback::playback::Ending;
 use ace_dualsense_feedback::playback::{Speed, play};
 use ace_dualsense_feedback::player_settings::PlayerSettings;
@@ -164,11 +165,17 @@ impl Connection for Player {
 
     fn send(&mut self, at: Duration, frame: ControllerFrame) -> io::Result<()> {
         if at.as_millis() == 600 {
-            self.settings.set_preset(BuiltIn::Light);
+            self.settings.set_levels(LIGHT_BRAKE);
         }
         self.capture.send(at, frame)
     }
 }
+
+const LIGHT_BRAKE: Levels = Levels {
+    brake_resistance: ResistanceStep::Light,
+    throttle_resistance: ResistanceStep::Standard,
+    trigger_effects: EffectsStep::Standard,
+};
 
 #[test]
 fn a_change_to_the_settings_is_in_the_next_steps_frame() {
@@ -193,7 +200,8 @@ fn a_change_to_the_settings_is_in_the_next_steps_frame() {
             .1
             .brake_trigger
     };
-    let held = |preset: BuiltIn| Trigger::Resistance(preset.preset().brake_resistance);
-    assert_eq!(brake_at(600), held(BuiltIn::Balanced));
-    assert_eq!(brake_at(604), held(BuiltIn::Light));
+    let balanced = BuiltIn::Balanced.preset();
+    let held = |levels| Trigger::Resistance(balanced.at(levels).brake_resistance);
+    assert_eq!(brake_at(600), held(Levels::default()));
+    assert_eq!(brake_at(604), held(LIGHT_BRAKE));
 }

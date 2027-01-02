@@ -154,7 +154,7 @@ fn abs_follows_the_controllers_own_trigger_and_not_aces_brake() {
 
     let forces = brake_forces(&device.effects());
     // Balanced's forces when it's fully pressed.
-    assert_eq!(forces.iter().min(), Some(&51));
+    assert_eq!(forces.iter().min(), Some(&20));
     assert_eq!(forces.iter().max(), Some(&255));
 }
 

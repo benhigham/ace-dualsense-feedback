@@ -95,10 +95,10 @@ impl FeltEvent {
         Duration::from_nanos((self.felt_for.as_nanos() % beat.as_nanos()) as u64)
     }
 
-    /// The event's effect, given what it does at full strength.
-    pub(crate) fn effect(&self, doing: Doing) -> EffectNow {
+    /// The event's effect, given what it does at full strength. If it's off, it's never felt.
+    pub(crate) fn effect(&self, on: bool, doing: Doing) -> EffectNow {
         EffectNow {
-            level: self.level,
+            level: if on { self.level } else { 0.0 },
             doing,
         }
     }
@@ -109,10 +109,12 @@ impl FeltEvent {
 pub(crate) enum Doing {
     /// Leaves the trigger with its held curve, as between bursts.
     Nothing,
-    /// Pushes back with a force, unless the resistance is higher. It takes the force mode.
-    PushingBack { force: u8 },
-    /// Takes away a share of the resistance. It takes the force mode.
-    LettingGo { depth: u8 },
+    /// Goes this much of the way from the resistance up to a force, unless the resistance is
+    /// higher. It takes the force mode.
+    PushingBack { force: u8, push: u8 },
+    /// Takes away a share of the resistance, which changes between the wall and full press. It
+    /// takes the force mode.
+    LettingGo { depth: u8, at_full_press: u8 },
     /// Takes away a share of the resistance by changing the held curve.
     WeakeningCurve { depth: u8 },
     Vibrating {
@@ -148,13 +150,24 @@ impl EffectNow {
         let force = |force: f32| Trigger::Force((force * 255.0).round() as u8);
         match self.doing {
             Doing::Nothing => without,
-            Doing::PushingBack { force: full } => {
-                force(resistance + (share(full) - resistance).max(0.0) * self.level)
+            Doing::PushingBack { force: full, push } => {
+                let above = (share(full) - resistance).max(0.0) * share(push);
+                force(resistance + above * self.level)
             }
-            Doing::LettingGo { depth } => force(resistance * self.left_without(depth)),
+            Doing::LettingGo {
+                depth,
+                at_full_press,
+            } => {
+                let past_wall = match without {
+                    Trigger::Resistance(curve) => curve.past_wall(position),
+                    _ => 0.0,
+                };
+                let deeper = (share(at_full_press) - share(depth)) * past_wall;
+                force(resistance * self.left_without(share(depth) + deeper))
+            }
             Doing::WeakeningCurve { depth } => match without {
                 Trigger::Resistance(curve) => {
-                    Trigger::Resistance(curve.scaled(self.left_without(depth)))
+                    Trigger::Resistance(curve.scaled(self.left_without(share(depth))))
                 }
                 other => other,
             },
@@ -172,9 +185,9 @@ impl EffectNow {
         }
     }
 
-    /// The share of the resistance that's left when up to `depth` of it goes.
-    fn left_without(&self, depth: u8) -> f32 {
-        1.0 - share(depth) * self.level
+    /// The share of the resistance that's left when up to `depth` of it goes, from 0 to 1.
+    fn left_without(&self, depth: f32) -> f32 {
+        1.0 - depth * self.level
     }
 }
 

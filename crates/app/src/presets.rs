@@ -5,28 +5,30 @@ use std::cell::Cell;
 use std::ops::RangeInclusive;
 
 use feedback_core::{
-    AidEffect, AidStyle, Burst, Fade, LimiterEffect, LimiterStyle, Preset, Pulse, Resistance,
+    AidEffect, AidStyle, Burst, Fade, Feel, LimiterEffect, LimiterStyle, Pulse, Resistance,
     SlipEffect, SlipStyle, SteadySettings,
 };
 
 use crate::fields::{self, Fields};
+use crate::levels::{EffectsStep, Levels, ResistanceStep};
 
 /// A preset that comes with the app.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BuiltIn {
     #[default]
     Balanced,
-    Light,
 }
 
 impl BuiltIn {
     /// In the order that players see them.
-    pub const ALL: [Self; 2] = [Self::Balanced, Self::Light];
+    pub const ALL: [Self; 1] = [Self::Balanced];
+
+    /// Whether there's more than one to choose from. The window and the tray only show them then.
+    pub const ANY_CHOICE: bool = Self::ALL.len() > 1;
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Balanced => "Balanced",
-            Self::Light => "Light",
         }
     }
 
@@ -34,12 +36,107 @@ impl BuiltIn {
     pub fn json(self) -> &'static str {
         match self {
             Self::Balanced => include_str!("../presets/balanced.json"),
-            Self::Light => include_str!("../presets/light.json"),
         }
     }
 
     pub fn preset(self) -> Preset {
-        read(self.json().as_bytes()).expect("the tests read every built-in preset")
+        let json = self.json().as_bytes();
+        let preset = match self {
+            // It's what fills the gaps in the others, so it can't have any itself.
+            Self::Balanced => read_over(json, |_| Feel::default()),
+        };
+        preset.expect("the tests read every built-in preset")
+    }
+}
+
+/// A preset, which has its own values for every step of the levels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preset {
+    /// One for each of `Steps::with_values`.
+    feels: Vec<(Steps, Feel)>,
+}
+
+/// A step of a trigger's resistance, with a step of the effects that are matched to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Steps {
+    resistance: ResistanceStep,
+    effects: EffectsStep,
+}
+
+impl Steps {
+    /// Every pair that a preset has values for. Off has none of its own.
+    fn with_values() -> impl Iterator<Item = Self> {
+        ResistanceStep::NAMED
+            .into_iter()
+            .flat_map(|(_, resistance)| {
+                let effects = EffectsStep::NAMED.into_iter().map(|(_, effects)| effects);
+                effects
+                    .filter(|effects| *effects != EffectsStep::Off)
+                    .map(move |effects| Self {
+                        resistance,
+                        effects,
+                    })
+            })
+    }
+
+    /// The part of a preset file's pulse that's for these steps.
+    fn pulse<'a>(self, pulse: &Fields<'a>) -> Fields<'a> {
+        self.resistance(pulse).part(match self.effects {
+            EffectsStep::Subtle => "subtle",
+            EffectsStep::Standard | EffectsStep::Off => "standard",
+            EffectsStep::Strong => "strong",
+        })
+    }
+
+    /// The part that's for the resistance step, of a resistance or a pulse.
+    fn resistance<'a>(self, file: &Fields<'a>) -> Fields<'a> {
+        file.part(match self.resistance {
+            ResistanceStep::Light => "light",
+            ResistanceStep::Standard => "standard",
+        })
+    }
+}
+
+impl Preset {
+    /// What the core needs for these levels. The triggers don't affect each other, so each one's
+    /// effects are matched to its own resistance.
+    pub fn at(&self, levels: Levels) -> Feel {
+        let effects = levels.trigger_effects;
+        let [brake, throttle] =
+            [levels.brake_resistance, levels.throttle_resistance].map(|resistance| {
+                self.both_triggers(Steps {
+                    resistance,
+                    effects,
+                })
+            });
+        let mut feel = Feel {
+            brake_resistance: brake.brake_resistance,
+            abs: brake.abs,
+            wheel_lock: brake.wheel_lock,
+            ..throttle
+        };
+        if effects == EffectsStep::Off {
+            for on in [
+                &mut feel.abs.on,
+                &mut feel.wheel_lock.on,
+                &mut feel.tc.on,
+                &mut feel.wheelspin.on,
+                &mut feel.limiter.on,
+            ] {
+                *on = false;
+            }
+        }
+        feel
+    }
+
+    /// The values for two steps, with both triggers' resistance at the same one.
+    fn both_triggers(&self, mut steps: Steps) -> Feel {
+        if steps.effects == EffectsStep::Off {
+            steps.effects = EffectsStep::Standard;
+        }
+        let (_, feel) = (self.feels.iter().find(|(other, _)| *other == steps))
+            .expect("a preset has values for every pair of steps");
+        *feel
     }
 }
 
@@ -72,91 +169,112 @@ const LIMITER_STYLES: [(&str, LimiterStyle); 2] = [
 
 /// Reads a preset file, which may come from another version of the app or have been edited by hand.
 /// Numbers out of range are limited, and unknown settings are skipped. Any that are missing or make
-/// no sense come from Balanced. It only fails if the file isn't JSON with named values.
+/// no sense come from Balanced at the same steps. It only fails if the file isn't JSON with named
+/// values.
 pub fn read(json: &[u8]) -> serde_json::Result<Preset> {
+    let balanced = BuiltIn::Balanced.preset();
+    read_over(json, |steps| balanced.both_triggers(steps))
+}
+
+/// Reads a preset file, with `otherwise` for the values that it doesn't have at each step.
+fn read_over(json: &[u8], otherwise: impl Fn(Steps) -> Feel) -> serde_json::Result<Preset> {
     let file = fields::parse(json)?;
     // Nothing needs to say so until players can import presets.
     let lost = Cell::new(false);
     let file = Fields::new(&file, &lost);
-    let balanced = Preset::default();
-    Ok(Preset {
-        brake_resistance: resistance(&file.part("brakeResistance"), balanced.brake_resistance),
-        throttle_resistance: resistance(
-            &file.part("throttleResistance"),
-            balanced.throttle_resistance,
-        ),
-        abs: aid(&file.part("abs"), balanced.abs),
-        wheel_lock: slip(&file.part("wheelLock"), balanced.wheel_lock),
-        tc: aid(&file.part("tc"), balanced.tc),
-        wheelspin: slip(&file.part("wheelspin"), balanced.wheelspin),
-        limiter: limiter(&file.part("limiter"), balanced.limiter),
-    })
+    let feels = Steps::with_values()
+        .map(|steps| (steps, feel(&file, steps, otherwise(steps))))
+        .collect();
+    Ok(Preset { feels })
 }
 
-fn resistance(file: &Fields, balanced: Resistance) -> Resistance {
+fn feel(file: &Fields, steps: Steps, otherwise: Feel) -> Feel {
+    let held = |name, otherwise| resistance(&steps.resistance(&file.part(name)), otherwise);
+    Feel {
+        brake_resistance: held("brakeResistance", otherwise.brake_resistance),
+        throttle_resistance: held("throttleResistance", otherwise.throttle_resistance),
+        abs: aid(&file.part("abs"), steps, otherwise.abs),
+        wheel_lock: slip(&file.part("wheelLock"), steps, otherwise.wheel_lock),
+        tc: aid(&file.part("tc"), steps, otherwise.tc),
+        wheelspin: slip(&file.part("wheelspin"), steps, otherwise.wheelspin),
+        limiter: limiter(&file.part("limiter"), steps, otherwise.limiter),
+    }
+}
+
+fn resistance(file: &Fields, otherwise: Resistance) -> Resistance {
     Resistance {
-        initial: file.number("initial", PERCENT, balanced.initial),
-        at_wall: file.number("atWall", PERCENT, balanced.at_wall),
-        end: file.number("end", PERCENT, balanced.end),
-        wall: file.number("wall", WALL, balanced.wall),
+        initial: file.number("initial", PERCENT, otherwise.initial),
+        at_wall: file.number("atWall", PERCENT, otherwise.at_wall),
+        end: file.number("end", PERCENT, otherwise.end),
+        wall: file.number("wall", WALL, otherwise.wall),
     }
 }
 
-fn aid(file: &Fields, balanced: AidEffect) -> AidEffect {
+fn aid(file: &Fields, steps: Steps, otherwise: AidEffect) -> AidEffect {
     AidEffect {
-        style: file.choice("style", &AID_STYLES, balanced.style),
-        steady: steady(file, balanced.steady),
+        on: file.switch("on", otherwise.on),
+        style: file.choice("style", &AID_STYLES, otherwise.style),
+        steady: steady(file, steps, otherwise.steady),
     }
 }
 
-fn slip(file: &Fields, balanced: SlipEffect) -> SlipEffect {
+fn slip(file: &Fields, steps: Steps, otherwise: SlipEffect) -> SlipEffect {
     let drop = file.part("resistanceDrop");
     SlipEffect {
-        style: file.choice("style", &SLIP_STYLES, balanced.style),
-        steady: steady(file, balanced.steady),
-        drop_depth: drop.number("depth", PERCENT, balanced.drop_depth),
+        on: file.switch("on", otherwise.on),
+        style: file.choice("style", &SLIP_STYLES, otherwise.style),
+        steady: steady(file, steps, otherwise.steady),
+        drop_depth: drop.number("depth", PERCENT, otherwise.drop_depth),
     }
 }
 
-fn limiter(file: &Fields, balanced: LimiterEffect) -> LimiterEffect {
+fn limiter(file: &Fields, steps: Steps, otherwise: LimiterEffect) -> LimiterEffect {
     LimiterEffect {
-        style: file.choice("style", &LIMITER_STYLES, balanced.style),
-        fade: fade(file, balanced.fade),
-        pulse: pulse(&file.part("pulse"), balanced.pulse),
-        burst: burst(&file.part("burst"), balanced.burst),
+        on: file.switch("on", otherwise.on),
+        style: file.choice("style", &LIMITER_STYLES, otherwise.style),
+        fade: fade(file, otherwise.fade),
+        pulse: pulse(file, steps, otherwise.pulse),
+        burst: burst(&file.part("burst"), otherwise.burst),
     }
 }
 
-fn steady(file: &Fields, balanced: SteadySettings) -> SteadySettings {
+fn steady(file: &Fields, steps: Steps, otherwise: SteadySettings) -> SteadySettings {
     let vibration = file.part("vibration");
     SteadySettings {
-        fade: fade(file, balanced.fade),
-        frequency: file.number("frequencyHz", FREQUENCY, balanced.frequency),
-        pulse: pulse(&file.part("pulse"), balanced.pulse),
-        duty_cycle: file.number("dutyCycle", DUTY_CYCLE, balanced.duty_cycle),
-        burst: burst(&file.part("burst"), balanced.burst),
-        vibration_amplitude: vibration.number("amplitude", PERCENT, balanced.vibration_amplitude),
+        fade: fade(file, otherwise.fade),
+        frequency: file.number("frequencyHz", FREQUENCY, otherwise.frequency),
+        pulse: pulse(file, steps, otherwise.pulse),
+        duty_cycle: file.number("dutyCycle", DUTY_CYCLE, otherwise.duty_cycle),
+        burst: burst(&file.part("burst"), otherwise.burst),
+        vibration_amplitude: vibration.number("amplitude", PERCENT, otherwise.vibration_amplitude),
     }
 }
 
-fn fade(file: &Fields, balanced: Fade) -> Fade {
+fn fade(file: &Fields, otherwise: Fade) -> Fade {
     Fade {
-        attack: file.milliseconds("attackMs", ATTACK_MS, balanced.attack),
-        release: file.milliseconds("releaseMs", RELEASE_MS, balanced.release),
+        attack: file.milliseconds("attackMs", ATTACK_MS, otherwise.attack),
+        release: file.milliseconds("releaseMs", RELEASE_MS, otherwise.release),
     }
 }
 
-fn pulse(file: &Fields, balanced: Pulse) -> Pulse {
+fn pulse(file: &Fields, steps: Steps, otherwise: Pulse) -> Pulse {
+    let file = steps.pulse(&file.part("pulse"));
     Pulse {
-        force: file.number("force", PERCENT, balanced.force),
-        depth: file.number("depth", PERCENT, balanced.depth),
+        force: file.number("force", PERCENT, otherwise.force),
+        push: file.number("push", PERCENT, otherwise.push),
+        depth: file.number("depth", PERCENT, otherwise.depth),
+        depth_at_full_press: file.number(
+            "depthAtFullPress",
+            PERCENT,
+            otherwise.depth_at_full_press,
+        ),
     }
 }
 
-fn burst(file: &Fields, balanced: Burst) -> Burst {
+fn burst(file: &Fields, otherwise: Burst) -> Burst {
     Burst {
-        amplitude: file.number("amplitude", PERCENT, balanced.amplitude),
-        duration: file.milliseconds("durationMs", BURST_MS, balanced.duration),
-        frequency: file.number("frequencyHz", BURST_FREQUENCY, balanced.frequency),
+        amplitude: file.number("amplitude", PERCENT, otherwise.amplitude),
+        duration: file.milliseconds("durationMs", BURST_MS, otherwise.duration),
+        frequency: file.number("frequencyHz", BURST_FREQUENCY, otherwise.frequency),
     }
 }

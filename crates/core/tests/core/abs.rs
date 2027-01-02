@@ -32,14 +32,14 @@ fn full_abs(position: f32) -> Ace {
 }
 
 #[test]
-fn the_forces_match_the_prototypes_at_each_trigger_position() {
+fn the_forces_follow_the_trigger_and_it_lets_go_further_past_the_wall() {
     for (position, letting_go, pushing_back) in [
         (0.0, 18, 204),
         (0.3, 25, 204),
         (0.6, 32, 204),
         (0.85, 38, 204),
-        (0.95, 47, 234),
-        (1.0, 51, 255),
+        (0.95, 28, 234),
+        (1.0, 20, 255),
     ] {
         let mut ace = full_abs(position);
         let forces: BTreeSet<_> = (0..250)

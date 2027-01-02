@@ -14,6 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ace_dualsense_feedback::OnlyCopy;
+use ace_dualsense_feedback::levels::{Levels, ResistanceStep};
 use ace_dualsense_feedback::presets::BuiltIn;
 use feedback_core::Trigger;
 use feedback_core::usb::{RELEASE, Report, TriggerEffect};
@@ -350,13 +351,13 @@ fn drives_the_controller_only_while_ace_runs() {
 }
 
 #[test]
-fn drives_with_the_preset_from_last_time() {
+fn drives_with_the_levels_from_last_time() {
     let _guard = one_at_a_time();
     let app_data = new_folder("exe-settings");
     let controller = connect(&app_data);
     let folder = app_data.join("ACE DualSense Feedback");
     fs::create_dir_all(&folder).unwrap();
-    let settings = r#"{ "preset": "Light" }"#;
+    let settings = r#"{ "levels": { "brakeResistance": "Light" } }"#;
     fs::write(folder.join("settings.json"), settings).unwrap();
     let exe = Exe::start(&app_data);
     exe.lines.wait_for("Idle");
@@ -364,10 +365,13 @@ fn drives_with_the_preset_from_last_time() {
     ace.menu();
     ace.load();
     ace.drive();
-    let light = BuiltIn::Light.preset();
-    let [throttle, brake] = [light.throttle_resistance, light.brake_resistance]
+    let feel = BuiltIn::Balanced.preset().at(Levels {
+        brake_resistance: ResistanceStep::Light,
+        ..Levels::default()
+    });
+    let [throttle, brake] = [feel.throttle_resistance, feel.brake_resistance]
         .map(|resistance| TriggerEffect::from(Trigger::Resistance(resistance)));
-    wait_for_last(&controller, "had Light", |report| {
+    wait_for_last(&controller, "had a light brake", |report| {
         report[11..22] == *throttle.bytes() && report[22..33] == *brake.bytes()
     });
 }
